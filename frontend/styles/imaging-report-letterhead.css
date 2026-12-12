@@ -1,0 +1,174 @@
+.imaging-letterhead-sheet {
+  position: relative;
+  isolation: isolate;
+}
+
+.imaging-letterhead-sheet > .imaging-letterhead-artwork,
+.imaging-editor-paper-layer > .imaging-letterhead-artwork {
+  display: block;
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 210mm;
+  max-width: none;
+  height: 297mm;
+  max-height: none;
+  object-fit: fill;
+  z-index: -1;
+  pointer-events: none;
+  user-select: none;
+}
+
+.imaging-letterhead-sheet.imaging-word-document,
+.imaging-letterhead-sheet.page {
+  padding-top: var(--imaging-letterhead-header);
+  padding-bottom: var(--imaging-letterhead-footer);
+}
+
+.imaging-letterhead-sheet.imaging-hide-letterhead .imaging-letterhead-artwork {
+  display: none;
+}
+
+/* The document header sits within the dashboard in the editor. Its borders
+   and spacing must also win over the generic app table styles there. */
+.imaging-letterhead-sheet .imaging-blood-patient-header {
+  width: calc(100% + 8mm);
+  margin: 0 -4mm 10px;
+  border: 0;
+  border-bottom: 1.5px solid #000;
+  border-radius: 0;
+  border-collapse: collapse;
+  border-spacing: 0;
+  background: transparent;
+  overflow: visible;
+  color: #000;
+  font: 14px/1.1 Aptos, "Segoe UI", Calibri, Arial, sans-serif;
+  break-inside: avoid;
+}
+
+.imaging-blood-patient-header > tbody > tr > td {
+  padding: 7px 8px;
+  border: 0;
+  border-right: 1px solid #c6cbd0;
+  font: inherit;
+  vertical-align: top;
+}
+
+.imaging-blood-patient-header > tbody > tr > td:last-child { border-right: 0; }
+.imaging-patient-overview { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.imaging-patient-meta { flex: 1 1 auto; min-width: 0; }
+.imaging-patient-name { margin-bottom: 5px; font-size: 18px; font-weight: 700; line-height: 1.1; text-transform: uppercase; }
+.imaging-patient-info { margin-bottom: 3px; font-size: 12px; line-height: 1.2; }
+.imaging-header-qr {
+  flex: 0 0 81px;
+  width: 81px;
+  height: 81px;
+  box-sizing: border-box;
+  margin-top: 1px;
+  border: 1.5px solid #000;
+  background: #fff;
+}
+.imaging-header-qr img { display: block; width: 100%; height: 100%; }
+.imaging-collection-heading { margin-bottom: 5px; font-size: 15px; font-weight: 700; line-height: 1.18; }
+.imaging-collection-location { min-height: 32px; font-size: 12px; line-height: 1.32; white-space: pre-line; }
+.imaging-referral { margin-top: 9px; font-size: 13px; line-height: 1.25; }
+.imaging-blood-patient-header > tbody > tr > td.imaging-barcode { padding-left: 5px; text-align: right; }
+.imaging-barcode img { width: auto; max-width: 100%; height: 32px; margin: 0 0 6px; }
+.imaging-patient-date { font-size: 10.5px; line-height: 1.48; white-space: nowrap; }
+
+.imaging-sheet-pagination > thead,
+.imaging-sheet-pagination > tfoot {
+  display: none;
+}
+
+@media screen {
+  .imaging-standalone-preview {
+    box-sizing: border-box;
+    width: max-content;
+    min-width: 100%;
+    margin: 0;
+    padding: 16px;
+    background: #e9efee;
+  }
+
+  .imaging-standalone-preview > .imaging-letterhead-sheet {
+    width: 210mm;
+    margin: 0 auto;
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18);
+  }
+
+  .imaging-preview-actions {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 2;
+    padding: 9px;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 5px 16px rgba(15, 23, 42, 0.18);
+  }
+  .imaging-preview-actions button {
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: #0f766e;
+    color: #fff;
+    font: 700 12px Aptos, "Segoe UI", Calibri, Arial, sans-serif;
+    cursor: pointer;
+  }
+  .imaging-preview-actions button:disabled { opacity: .55; cursor: default; }
+  .imaging-output-message:empty { display: none; }
+  .imaging-output-message { padding-top: 5px; font: 12px Aptos, "Segoe UI", Calibri, Arial, sans-serif; }
+
+  .imaging-sheet-pagination,
+  .imaging-sheet-pagination > tbody,
+  .imaging-sheet-pagination > tbody > tr,
+  .imaging-sheet-pagination > tbody > tr > td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+}
+
+@media print {
+  .imaging-standalone-preview { margin: 0; background: #fff; }
+  .imaging-preview-screen-sheet, .imaging-preview-actions { display: none !important; }
+
+  .imaging-letterhead-sheet.imaging-word-document,
+  .imaging-letterhead-sheet.page {
+    width: auto;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    isolation: auto;
+  }
+
+  .imaging-letterhead-sheet > .imaging-letterhead-artwork {
+    position: fixed;
+    z-index: 0;
+  }
+  .imaging-letterhead-sheet > .imaging-letterhead-screen-only { display: none; }
+
+  /* Repeating table sections reserve the artwork space on each printed page. */
+  .imaging-sheet-pagination {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .imaging-sheet-pagination > thead { display: table-header-group; break-inside: avoid; }
+  .imaging-sheet-pagination > tfoot { display: table-footer-group; break-inside: avoid; }
+  .imaging-sheet-pagination > tbody > tr { break-inside: auto; }
+  .imaging-sheet-pagination > thead td,
+  .imaging-sheet-pagination > tfoot td,
+  .imaging-sheet-pagination > tbody > tr > td {
+    padding: 0;
+    border: 0;
+    vertical-align: top;
+  }
+
+  .imaging-sheet-pagination > tbody > tr > td { padding-inline: 14mm; }
+  .imaging-sheet-pagination > thead td { height: var(--imaging-letterhead-header); }
+  .imaging-sheet-pagination > tfoot td { height: var(--imaging-letterhead-footer); }
+}

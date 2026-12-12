@@ -378,9 +378,7 @@
                         <option value="na">NA</option>
                         <option value="receptionist">Receptionist</option>
                         <option value="blood_sample_technician">Blood Sample Technician</option>
-                        <option value="usg_technician">USG Technician</option>
-                        <option value="mri_technician">MRI Technician</option>
-                        <option value="ct_technician">CT Technician</option>
+                        <option value="diagnostic_technician">Other Technician</option>
                         <option value="manager">Lab Manager</option>
                         <option value="admin">Admin</option>
                       </select>
@@ -401,6 +399,13 @@
                       </datalist>
                       <span class="helper">Choose a suggested title or type any custom employee title for the ID card.</span>
                     </label>
+                  </div>
+                  <div id="userDiagnosticModalities" role="group" aria-labelledby="userDiagnosticModalitiesHeading" hidden>
+                    <div class="section-title tight">
+                      <h2 id="userDiagnosticModalitiesHeading">Assigned modalities</h2>
+                      <span>Select the queues and reports this technician can work on. Use the catalogue category “Other Diagnostic” for studies in the Other queue.</span>
+                    </div>
+                    <div id="userDiagnosticModalityOptions" class="permission-grid"></div>
                   </div>
                   <div class="inline-grid">
                     <label class="field">
@@ -1136,6 +1141,7 @@
 
   <script src="scripts/reportEligibility.js"></script>
   <script src="scripts/common.js"></script>
+  <script src="scripts/diagnostic-modalities.js"></script>
   <script src="scripts/admin.js"></script>
 </body>
 </html>

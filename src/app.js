@@ -23,7 +23,16 @@ function createApp() {
 
   app.use(cors());
   app.use(express.json({ limit: "10mb" }));
-  app.use(express.static(path.join(appRoot, "frontend")));
+  // The desktop shell can keep a previously loaded navigation script in its
+  // cache after an in-place update. Always revalidate the application shell
+  // assets so permission and sidebar fixes take effect on the next open.
+  app.use(express.static(path.join(appRoot, "frontend"), {
+    setHeaders(res, filePath) {
+      if (/\.(?:html|js|css)$/i.test(filePath)) {
+        res.setHeader("Cache-Control", "no-store");
+      }
+    },
+  }));
   app.use("/vendor/pdfjs", express.static(path.join(appRoot, "node_modules", "pdfjs-dist", "build")));
 
   app.get("/health", (_req, res) => {

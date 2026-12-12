@@ -1,8 +1,8 @@
 const express = require("express");
 const { all, get, run } = require("../db/helpers");
-const { allowPermissions, allowRoles } = require("../middleware/auth");
+const { allowPermissions, hasPermission } = require("../middleware/auth");
 const { logAction } = require("../services/logService");
-const { ACCESS_CONTROLS, PERMISSIONS, ROLES } = require("../config/constants");
+const { ACCESS_CONTROLS, PERMISSIONS } = require("../config/constants");
 
 const doctorRouter = express.Router();
 
@@ -89,11 +89,13 @@ doctorRouter.get("/", async (req, res, next) => {
 
 doctorRouter.post("/", async (req, res, next) => {
   try {
-    if (!req.user.accessControls?.[ACCESS_CONTROLS.ADD_DOCTOR] && !req.body.isAutoCreate) {
-      return res.status(403).json({ message: "Doctor entry is disabled for this user" });
-    }
-
     const isAutoCreate = req.body.isAutoCreate === true;
+    const mayManageDoctors = hasPermission(req.user, PERMISSIONS.MANAGE_DOCTORS);
+    const mayRegisterOrEditPatient = hasPermission(req.user, PERMISSIONS.MANAGE_PATIENTS)
+      || Boolean(req.user.accessControls?.[ACCESS_CONTROLS.EDIT_PATIENT_DETAILS]);
+    if (!mayManageDoctors && !(isAutoCreate && mayRegisterOrEditPatient)) {
+      return res.status(403).json({ message: "Permission denied for doctor entry" });
+    }
     const name = String(req.body.name || "").trim().replace(/\s+/g, " ");
     const phone = String(req.body.phone || "").trim();
     const specialization = String(req.body.specialization || "General").trim() || "General";
@@ -143,7 +145,7 @@ doctorRouter.post("/", async (req, res, next) => {
   }
 });
 
-doctorRouter.put("/:id", allowRoles(ROLES.ADMIN, ROLES.MANAGER), allowPermissions(PERMISSIONS.MANAGE_DOCTORS), async (req, res, next) => {
+doctorRouter.put("/:id", allowPermissions(PERMISSIONS.MANAGE_DOCTORS), async (req, res, next) => {
   try {
     const { name, phone, specialization, commissionPercent, commissionRules, active } = req.body;
     await run(
@@ -167,7 +169,7 @@ doctorRouter.put("/:id", allowRoles(ROLES.ADMIN, ROLES.MANAGER), allowPermission
   }
 });
 
-doctorRouter.delete("/:id", allowRoles(ROLES.ADMIN, ROLES.MANAGER), allowPermissions(PERMISSIONS.MANAGE_DOCTORS), async (req, res, next) => {
+doctorRouter.delete("/:id", allowPermissions(PERMISSIONS.MANAGE_DOCTORS), async (req, res, next) => {
   try {
     const doctorId = parseInt(req.params.id);
     const doctor = await get("SELECT * FROM doctors WHERE id = ?", [doctorId]);

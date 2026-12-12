@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
-const { PERMISSIONS, ROLES } = require("../src/config/constants");
+const { PERMISSIONS, ROLES, ROLE_PERMISSION_DEFAULTS } = require("../src/config/constants");
 
 function getRoleHome() {
   const source = fs.readFileSync(path.join(__dirname, "../frontend/scripts/common.js"), "utf8");
@@ -20,8 +20,7 @@ test("each assigned N/A workspace permission has a reachable landing tab", () =>
     [PERMISSIONS.MANAGE_PATIENTS, "reception.html#new-visit"],
     [PERMISSIONS.MANAGE_BILLING, "reception.html#billing"],
     [PERMISSIONS.COLLECT_DUE_PAYMENTS, "reception.html#due-collection"],
-    [PERMISSIONS.ENTER_RESULTS, "reception.html#results-entry"],
-    [PERMISSIONS.FINALIZE_REPORTS, "reception.html#results-entry"],
+    [PERMISSIONS.ENTER_BLOOD_RESULTS, "reception.html#results-entry"],
     [PERMISSIONS.VIEW_REPORTS, "reception.html#reports"],
     [PERMISSIONS.PRINT_REPORTS, "reception.html#reports"],
     [PERMISSIONS.DOWNLOAD_REPORTS, "reception.html#reports"],
@@ -37,9 +36,34 @@ test("reception navigation exposes every permitted N/A workspace", () => {
   const source = fs.readFileSync(path.join(__dirname, "../frontend/scripts/reception.js"), "utf8");
   assert.match(source, /const receptionWorkspacePermissions = \[/);
   assert.match(source, /href === "#new-visit" && hasPermission\("manage_patients"\)/);
-  assert.match(source, /href === "#results-entry" && \(hasPermission\("enter_results"\) \|\| hasPermission\("finalize_reports"\)\)/);
+  assert.match(source, /href === "#results-entry" && hasPermission\("enter_blood_results"\)/);
   assert.match(source, /href === "#reports" && \["view_reports", "print_reports", "download_reports", "share_whatsapp_pdf"\]/);
   assert.match(source, /href === "#test-catalog" && hasPermission\("manage_tests"\)/);
+});
+
+test("blood result entry is a distinct permission from diagnostic report preparation", () => {
+  assert.ok(ROLE_PERMISSION_DEFAULTS[ROLES.BLOOD_SAMPLE_TECHNICIAN].includes(PERMISSIONS.ENTER_BLOOD_RESULTS));
+  for (const role of [
+    ROLES.USG_TECHNICIAN,
+    ROLES.CT_TECHNICIAN,
+    ROLES.MRI_TECHNICIAN,
+    ROLES.X_RAY_TECHNICIAN,
+    ROLES.NCV_TECHNICIAN,
+    ROLES.PFT_TECHNICIAN,
+    ROLES.CARDIOLOGY_TECHNICIAN,
+    ROLES.UROFLOWMETRY_TECHNICIAN,
+    ROLES.EEG_TECHNICIAN,
+    ROLES.ENDOSCOPY_TECHNICIAN,
+    ROLES.DIAGNOSTIC_TECHNICIAN,
+  ]) {
+    assert.ok(!ROLE_PERMISSION_DEFAULTS[role].includes(PERMISSIONS.ENTER_BLOOD_RESULTS), role);
+  }
+
+  const roleHome = getRoleHome();
+  assert.equal(
+    roleHome(ROLES.BLOOD_SAMPLE_TECHNICIAN, { permissions: [PERMISSIONS.VIEW_REPORTS] }),
+    "reception.html#reports",
+  );
 });
 
 test("permission edits refresh an active user session instead of invalidating it", () => {

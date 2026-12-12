@@ -6,9 +6,11 @@ const { logAction } = require("../services/logService");
 const { getPublicPortalAvailability } = require("../services/publicPortalAvailabilityService");
 const { buildReportHtml } = require("../utils/reportFormatter");
 const { buildBillHtml } = require("../utils/billFormatter");
+const { buildImagingTextReportHtml } = require("../utils/imagingTextReportFormatter");
 const {
   getPatientPortalReportUrl,
   getPatientPortalBillUrl,
+  getPatientPortalImagingTextReportUrl,
   getPatientPortalUrl,
   getTestReportPreviewUrl,
   shouldIncludePortalLetterhead,
@@ -89,6 +91,24 @@ async function getPortalReports(visit) {
       fileName: imagingReport.original_name,
       mimeType: imagingReport.mime_type,
       url: `/api/patient-reports/${encodeURIComponent(visit.patient_portal_token)}/imaging-reports/${imagingReport.id}`,
+    });
+  }
+
+  const typedImagingReports = await all(
+    `SELECT itr.id, itr.visit_test_id, itr.title, t.name AS test_name
+       FROM imaging_text_reports itr
+       JOIN visit_tests vt ON vt.id = itr.visit_test_id
+       JOIN tests t ON t.id = vt.test_id
+      WHERE vt.visit_id = ? AND itr.status = 'finalized'
+      ORDER BY t.name ASC, itr.id ASC`,
+    [visit.id]
+  );
+  for (const imagingReport of typedImagingReports) {
+    reports.push({
+      id: `imaging-text-${imagingReport.id}`,
+      type: "imaging",
+      label: `${imagingReport.title || imagingReport.test_name} report`,
+      url: `/api/patient-reports/${encodeURIComponent(visit.patient_portal_token)}/imaging-text-reports/${encodeURIComponent(imagingReport.visit_test_id)}`,
     });
   }
 
@@ -450,6 +470,54 @@ patientPortalRouter.get("/:token/imaging-reports/:fileId", async (req, res, next
       "Content-Disposition": `inline; filename="${safeFileName}"`,
     });
     res.send(reportFile.file_data);
+  } catch (error) {
+    next(error);
+  }
+});
+
+patientPortalRouter.get("/:token/imaging-text-reports/:visitTestId", async (req, res, next) => {
+  try {
+    const visit = await resolvePortalVisit(req, res);
+    if (!visit) return;
+    const reports = await getPortalReports(visit);
+    const access = getPortalAccess(visit, reports);
+    if (!access.paymentComplete) {
+      return res.status(403).json({ message: "This report can be viewed after the bill is paid in full." });
+    }
+    const report = await get(
+      `SELECT itr.id, itr.title, itr.report_text, itr.status, itr.finalized_at,
+              vt.id AS visit_test_id, t.name AS test_name, t.category,
+              v.bill_no, v.created_at AS registered_at,
+              p.id AS patient_id, p.patient_code, p.name AS patient_name, p.age, p.gender, d.name AS doctor_name,
+              v.sample_source, COALESCE(NULLIF(v.associate_label, ''), a.name) AS associate_name
+         FROM imaging_text_reports itr
+         JOIN visit_tests vt ON vt.id = itr.visit_test_id
+         JOIN tests t ON t.id = vt.test_id
+         JOIN visits v ON v.id = vt.visit_id
+         JOIN patients p ON p.id = v.patient_id
+         LEFT JOIN doctors d ON d.id = v.doctor_id
+         LEFT JOIN associates a ON a.id = v.associate_id
+        WHERE itr.visit_test_id = ? AND vt.visit_id = ? AND itr.status = 'finalized'`,
+      [req.params.visitTestId, visit.id]
+    );
+    if (!report) return res.status(404).json({ message: "Report not found." });
+
+    const businessSettings = await getBusinessSettings({ includeLetterhead: true, includeBusinessLogo: true });
+    await logAction({
+      action: "patient_portal_imaging_text_report_viewed",
+      entityType: "imaging_text_report",
+      entityId: String(report.id),
+      meta: { visitId: visit.id, testName: report.test_name },
+    });
+    setPrivateHeaders(res);
+    res.type("html").send(buildImagingTextReportHtml({
+      study: report,
+      report,
+      businessSettings,
+      digitalReportUrl: getPatientPortalImagingTextReportUrl(
+        req, visit.patient_portal_token, businessSettings.patientPortalBaseUrl, report.visit_test_id
+      ),
+    }));
   } catch (error) {
     next(error);
   }

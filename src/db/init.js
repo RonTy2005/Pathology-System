@@ -11,6 +11,7 @@ const { createPatientPortalToken } = require("../utils/patientPortal");
 const { getCanonicalSchemaTargetForLegacyTest, getFallbackReportParameters } = require("../services/reportSchemaService");
 const { repairKnownCombinationSchemas } = require("../services/reportCombinationRepair");
 const { repairCellReportSchemas } = require("../services/cellReportService");
+const { getTestDepartmentRole } = require("../services/testAssignmentService");
 
 function buildNow() {
   return new Date().toISOString();
@@ -57,6 +58,7 @@ async function createTables() {
       employment_title TEXT,
       permissions TEXT,
       access_controls TEXT,
+      diagnostic_modalities TEXT,
       profile_image TEXT,
       id_card_updated_at TEXT,
       active INTEGER DEFAULT 1,
@@ -70,6 +72,7 @@ async function createTables() {
   await ensureColumn("users", "employment_title", "TEXT");
   await ensureColumn("users", "permissions", "TEXT");
   await ensureColumn("users", "access_controls", "TEXT");
+  await ensureColumn("users", "diagnostic_modalities", "TEXT");
   await ensureColumn("users", "profile_image", "TEXT");
   await ensureColumn("users", "id_card_updated_at", "TEXT");
   await ensureColumn("users", "active", "INTEGER DEFAULT 1");
@@ -464,6 +467,27 @@ async function createTables() {
       uploaded_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (visit_test_id) REFERENCES visit_tests(id) ON DELETE CASCADE,
       FOREIGN KEY (uploaded_by) REFERENCES users(id)
+    )
+  `);
+
+  // Typed reports are kept separately from uploaded PDF/image reports.  A
+  // radiology technician may draft and print a report inside LabShield while
+  // another centre may still prefer uploading a signed external document.
+  await run(`
+    CREATE TABLE IF NOT EXISTS imaging_text_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      visit_test_id INTEGER UNIQUE NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      report_text TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_by INTEGER NOT NULL,
+      updated_by INTEGER NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      finalized_at TEXT,
+      FOREIGN KEY (visit_test_id) REFERENCES visit_tests(id) ON DELETE CASCADE,
+      FOREIGN KEY (created_by) REFERENCES users(id),
+      FOREIGN KEY (updated_by) REFERENCES users(id)
     )
   `);
 
@@ -10354,6 +10378,59 @@ async function ensureCtScanBrainBillingService() {
   );
 }
 
+// These are reporting/billing services rather than pathology templates. They
+// intentionally have no laboratory parameters: the USG technician prepares
+// their typed report in the diagnostic-report workspace.
+async function ensureUltrasoundCatalogueTests() {
+  const studies = [
+    { name: "USG W/A (Whole Abdomen)", code: "USG-WA", aliases: ["USG Whole Abdomen", "USG W/A", "USG Abdomen", "Whole Abdomen USG"] },
+    { name: "USG U/A (Upper Abdomen)", code: "USG-UA", aliases: ["USG Upper Abdomen", "USG U/A", "Upper Abdomen USG"] },
+    { name: "USG L/A (Lower Abdomen)", code: "USG-LA", aliases: ["USG Lower Abdomen", "USG L/A", "Lower Abdomen USG"] },
+    { name: "USG KUB (Kidneys, Ureters & Bladder)", code: "USG-KUB", aliases: ["USG KUB", "KUB Ultrasound", "USG Kidney Ureter Bladder"] },
+    { name: "USG Pelvis (Pelvic Ultrasound)", code: "USG-PELVIS", aliases: ["USG Pelvis", "Pelvic Ultrasound", "USG Pelvic Scan"] },
+    { name: "TVS (Transvaginal Sonography)", code: "TVS", aliases: ["TVS", "Transvaginal Sonography", "Trans Vaginal Sonography", "Transvaginal Ultrasound"] },
+    { name: "TVS Follicular Study (Follicular Monitoring)", code: "TVS-FOLLICULAR", aliases: ["TVS Follicular Study", "Follicular Study", "Follicular Monitoring", "USG Follicular Study"] },
+    { name: "USG Obstetric Scan", code: "USG-OBS", aliases: ["USG Obstetric", "Obstetric Ultrasound", "Pregnancy Ultrasound", "USG Pregnancy Scan"] },
+    { name: "USG NT Scan (Nuchal Translucency)", code: "USG-NT", aliases: ["USG NT Scan", "Nuchal Translucency Scan", "NT Scan"] },
+    { name: "USG Anomaly Scan", code: "USG-ANOMALY", aliases: ["Anomaly Scan", "USG Anomaly"] },
+    { name: "USG Growth Scan", code: "USG-GROWTH", aliases: ["Growth Scan", "USG Growth"] },
+    { name: "USG BPP (Biophysical Profile)", code: "USG-BPP", aliases: ["USG BPP", "Biophysical Profile", "Biophysical Profile Scan"] },
+  ];
+
+  for (const study of studies) {
+    const names = [study.name, ...study.aliases];
+    const namePlaceholders = names.map(() => "LOWER(?)").join(", ");
+    const existing = await get(
+      `SELECT id, name, code
+       FROM tests
+       WHERE LOWER(TRIM(COALESCE(name, ''))) IN (${namePlaceholders})
+          OR LOWER(TRIM(COALESCE(code, ''))) = LOWER(?)
+       ORDER BY id ASC
+       LIMIT 1`,
+      [...names, study.code]
+    );
+
+    if (existing) {
+      // Preserve the laboratory's chosen price and existing code, while
+      // making the service visible to the USG queue and clearly named in the
+      // catalogue.
+      await run(
+        `UPDATE tests
+         SET name = ?, category = ?, sample_type = ?, turnaround_hours = ?, active = 1
+         WHERE id = ?`,
+        [study.name, "Radiology", "Imaging", 24, existing.id]
+      );
+      continue;
+    }
+
+    await run(
+      `INSERT INTO tests (name, code, category, sample_type, price, turnaround_hours, active, created_at)
+       VALUES (?, ?, ?, ?, 0, ?, 1, ?)`,
+      [study.name, study.code, "Radiology", "Imaging", 24, buildNow()]
+    );
+  }
+}
+
 async function ensureSodiumTestConfiguration() {
   await ensureSingleParameterTestConfiguration({
     names: ["Sodium (Serum)", "Sodium, Serum", "Serum Sodium", "Sodium"],
@@ -10826,6 +10903,31 @@ async function applyOneTimeMigration(name, work) {
 // blocked another uncoded test from being saved. Keep uncoded tests as NULL.
 async function normalizeBlankTestCodes() {
   await run("UPDATE tests SET code = NULL WHERE TRIM(COALESCE(code, '')) = ''");
+}
+
+// Earlier versions assigned every booked test to the account that registered
+// the patient. A blood test booked by a USG technician was therefore hidden
+// from the blood technician. Repair only unfinished pathology tests.
+async function repairMisroutedPendingPathologyTests() {
+  const bloodTechnicians = await all(
+    "SELECT id FROM users WHERE role = ? AND active = 1 ORDER BY id ASC",
+    [ROLES.BLOOD_SAMPLE_TECHNICIAN]
+  );
+  const defaultAssignee = bloodTechnicians[0]?.id || null;
+  const rows = await all(
+    `SELECT vt.id, t.name, t.category, u.role AS assigned_role
+       FROM visit_tests vt
+       JOIN tests t ON t.id = vt.test_id
+       LEFT JOIN users u ON u.id = vt.assigned_to
+      WHERE COALESCE(vt.status, 'pending') NOT IN ('reported', 'finalized')
+        AND COALESCE(vt.is_outside, 0) = 0`
+  );
+
+  for (const row of rows) {
+    if (getTestDepartmentRole(row) !== ROLES.BLOOD_SAMPLE_TECHNICIAN) continue;
+    if (row.assigned_role === ROLES.BLOOD_SAMPLE_TECHNICIAN) continue;
+    await run("UPDATE visit_tests SET assigned_to = ? WHERE id = ?", [defaultAssignee, row.id]);
+  }
 }
 
 function normalizeCatalogueDisplayName(value) {
@@ -12791,6 +12893,37 @@ async function ensureUserDefaults() {
   ]);
 }
 
+// Earlier releases used the general enter_results key for blood-result entry.
+// Preserve access only for administrative and blood technician accounts that
+// already had that specific capability. Diagnostic modality accounts are kept
+// out of the blood workflow until an administrator grants it explicitly.
+async function grantLegacyBloodResultEntryPermission() {
+  const users = await all(
+    "SELECT id, role, permissions FROM users WHERE role IN (?, ?, ?)",
+    [ROLES.SUPERADMIN, ROLES.ADMIN, ROLES.BLOOD_SAMPLE_TECHNICIAN],
+  );
+
+  for (const user of users) {
+    let permissions;
+    try {
+      permissions = JSON.parse(user.permissions || "[]");
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(permissions)
+      || permissions.includes(PERMISSIONS.ENTER_BLOOD_RESULTS)
+      || !permissions.includes(PERMISSIONS.ENTER_RESULTS)) {
+      continue;
+    }
+
+    permissions.push(PERMISSIONS.ENTER_BLOOD_RESULTS);
+    await run("UPDATE users SET permissions = ? WHERE id = ?", [
+      JSON.stringify(permissions),
+      user.id,
+    ]);
+  }
+}
+
 async function initializeDatabase() {
   try {
     await createTables();
@@ -13242,6 +13375,7 @@ async function initializeDatabase() {
     await ensureBunTestConfiguration();
     await ensureSerumUreaTestConfiguration();
     await ensureCtScanBrainBillingService();
+    await ensureUltrasoundCatalogueTests();
     await ensureSodiumTestConfiguration();
     await ensureIronTestConfiguration();
     await ensureLacticAcidTestConfiguration();
@@ -13295,8 +13429,10 @@ async function initializeDatabase() {
     await applyOneTimeMigration("catalogue-abbreviation-first-v1", normalizeAbbreviationFirstCatalogueNames);
     await applyOneTimeMigration("catalogue-abbreviation-first-v2", normalizeAbbreviationFirstCatalogueNames);
     await applyOneTimeMigration("catalogue-abbreviation-first-v3", normalizeAbbreviationFirstCatalogueNames);
+    await applyOneTimeMigration("repair-misrouted-pathology-tests-v1", repairMisroutedPendingPathologyTests);
     await retireDuplicateCatalogueTests();
     await ensureUserDefaults();
+    await applyOneTimeMigration("blood-result-entry-permission-v1", grantLegacyBloodResultEntryPermission);
   } catch (error) {
     if (error.code !== "SQLITE_IOERR") {
       throw error;
@@ -13744,6 +13880,7 @@ async function initializeDatabase() {
     await ensureBunTestConfiguration();
     await ensureSerumUreaTestConfiguration();
     await ensureCtScanBrainBillingService();
+    await ensureUltrasoundCatalogueTests();
     await ensureSodiumTestConfiguration();
     await ensureIronTestConfiguration();
     await ensureLacticAcidTestConfiguration();
@@ -13797,9 +13934,11 @@ async function initializeDatabase() {
     await applyOneTimeMigration("catalogue-abbreviation-first-v1", normalizeAbbreviationFirstCatalogueNames);
     await applyOneTimeMigration("catalogue-abbreviation-first-v2", normalizeAbbreviationFirstCatalogueNames);
     await applyOneTimeMigration("catalogue-abbreviation-first-v3", normalizeAbbreviationFirstCatalogueNames);
+    await applyOneTimeMigration("repair-misrouted-pathology-tests-v1", repairMisroutedPendingPathologyTests);
     await retireDuplicateCatalogueTests();
     await ensureUserDefaults();
     await applyOneTimeMigration("bill-collection-permission-v1", grantLegacyDueCollectionPermission);
+    await applyOneTimeMigration("blood-result-entry-permission-v1", grantLegacyBloodResultEntryPermission);
   }
 }
 
@@ -13852,5 +13991,7 @@ module.exports.ensureWoundSwabAfbStainTestConfiguration = ensureWoundSwabAfbStai
 module.exports.ensureWoundSwabGramStainTestConfiguration = ensureWoundSwabGramStainTestConfiguration;
 module.exports.ensure17HydroxyprogesteroneTestConfiguration = ensure17HydroxyprogesteroneTestConfiguration;
 module.exports.ensureCtScanBrainBillingService = ensureCtScanBrainBillingService;
+module.exports.ensureUltrasoundCatalogueTests = ensureUltrasoundCatalogueTests;
 module.exports.ensureFastingPostPrandialBloodSugarTestConfiguration = ensureFastingPostPrandialBloodSugarTestConfiguration;
 module.exports.ensureAfbReportSpecimenEntryConfiguration = ensureAfbReportSpecimenEntryConfiguration;
+module.exports.grantLegacyBloodResultEntryPermission = grantLegacyBloodResultEntryPermission;

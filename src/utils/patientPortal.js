@@ -73,6 +73,10 @@ function getPatientPortalReportUrl(req, token, savedBaseUrl, reportTest = null) 
   return reportUrl.toString();
 }
 
+function getPatientPortalImagingTextReportUrl(req, token, savedBaseUrl, visitTestId) {
+  return `${getPatientPortalBaseUrl(req, savedBaseUrl)}/api/patient-reports/${encodeURIComponent(token)}/imaging-text-reports/${encodeURIComponent(String(visitTestId))}`;
+}
+
 function shouldIncludePortalLetterhead(letterheadDataUrl) {
   // Public patient reports always carry the laboratory's uploaded pad. This is
   // intentionally independent of the staff-facing print style, which may be
@@ -97,6 +101,7 @@ module.exports = {
   getPatientPortalBaseUrl,
   getPatientPortalUrl,
   getPatientPortalReportUrl,
+  getPatientPortalImagingTextReportUrl,
   shouldIncludePortalLetterhead,
   getPatientPortalBillUrl,
   getTestReportPreviewUrl,

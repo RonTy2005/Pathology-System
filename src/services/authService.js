@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const { get, run } = require("../db/helpers");
 const { PERMISSIONS, ROLE_ACCESS_CONTROL_DEFAULTS, ROLE_PERMISSION_DEFAULTS } = require("../config/constants");
+const { forTechnician } = require("../../frontend/scripts/diagnostic-modalities");
 
 const sessions = new Map();
 const KNOWN_PERMISSIONS = new Set(Object.values(PERMISSIONS));
@@ -70,6 +71,7 @@ function buildSession(token, user, createdAt = Date.now()) {
       fullName: user.full_name,
       permissions,
       accessControls,
+      diagnosticModalities: forTechnician(user.role, user.diagnostic_modalities),
     },
     createdAt,
   };
@@ -91,7 +93,7 @@ async function getSession(token) {
   if (cached) return cached;
 
   const stored = await get(
-    `SELECT s.token, s.created_at, u.id, u.username, u.role, u.full_name, u.permissions, u.access_controls
+    `SELECT s.token, s.created_at, u.id, u.username, u.role, u.full_name, u.permissions, u.access_controls, u.diagnostic_modalities
      FROM user_sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND u.active = 1`,
@@ -125,7 +127,7 @@ async function invalidateUserSessions(userId) {
 // already reads this same user record from the database on the next request.
 async function refreshUserSessions(userId) {
   const user = await get(
-    `SELECT id, username, role, full_name, permissions, access_controls
+    `SELECT id, username, role, full_name, permissions, access_controls, diagnostic_modalities
      FROM users
      WHERE id = ? AND active = 1`,
     [userId]
@@ -143,7 +145,7 @@ async function refreshUserSessions(userId) {
 
 async function authenticate(username, password) {
   const user = await get(
-    `SELECT id, username, password, role, full_name, permissions, access_controls, active
+    `SELECT id, username, password, role, full_name, permissions, access_controls, diagnostic_modalities, active
      FROM users
      WHERE username = ?`,
     [username]

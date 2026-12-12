@@ -101,7 +101,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await run("INSERT INTO visit_tests (id, visit_id, test_id, assigned_to, status) VALUES (1, 1, 1, 7, 'pending'), (2, 1, 2, 7, 'completed')");
     await run("INSERT INTO reports VALUES (1, 1, 'SAMPLE-RPT', 7, 0, NULL)");
     const { visitRouter, getReportBundle } = require('../src/routes/visitRoutes');
-    const user = { id: 7, role: ROLES.BLOOD_SAMPLE_TECHNICIAN, permissions: [PERMISSIONS.ENTER_RESULTS, PERMISSIONS.FINALIZE_REPORTS], access_controls: ['multiple_report_edit'] };
+    const user = { id: 7, role: ROLES.BLOOD_SAMPLE_TECHNICIAN, permissions: [PERMISSIONS.ENTER_BLOOD_RESULTS, PERMISSIONS.FINALIZE_REPORTS], access_controls: ['multiple_report_edit'] };
     function request(method, path, body = {}, requestUser = user, params = { id: '1' }) {
       const route = visitRouter.stack.find(layer => layer.route?.path === path && layer.route.methods[method]).route;
       return new Promise((resolve, reject) => {
@@ -147,6 +147,12 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await request('post', '/:id/results', payload);
     const denied = await request('post', '/:id/results', payload, { ...user, permissions: [] });
     assert.equal(denied.statusCode, 403);
+    const legacyPermissionDenied = await request('post', '/:id/results', payload, {
+      ...user,
+      role: ROLES.DIAGNOSTIC_TECHNICIAN,
+      permissions: [PERMISSIONS.ENTER_RESULTS, PERMISSIONS.FINALIZE_REPORTS],
+    });
+    assert.equal(legacyPermissionDenied.statusCode, 403);
     const unassigned = await request('post', '/:id/results', payload, { ...user, id: 8 });
     assert.equal(unassigned.statusCode, 403);
     await run("CREATE TRIGGER fail_result_write BEFORE INSERT ON results WHEN NEW.value = 'FAIL' BEGIN SELECT RAISE(ABORT, 'Simulated save failure'); END");

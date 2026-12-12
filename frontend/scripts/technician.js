@@ -21,7 +21,7 @@ if (hasPermission("manage_patients") || canOpenDueCollection || canOpenReports |
   receptionLink.hidden = false;
 }
 
-if (!hasPermission("enter_results")) {
+if (!hasPermission("enter_blood_results")) {
   const assignmentsTab = document.querySelector('[data-tab="assignments"]');
   if (assignmentsTab) assignmentsTab.style.display = 'none';
 }
@@ -172,7 +172,7 @@ async function loadVisit(visitId) {
           </div>
           ${test.status === "reported" ? `<div class="inline-note">Already included in finalized report.</div>` : ""}
           <div class="stack" id="parameters-${test.id}"></div>
-          ${renderResultAdditionalText(test, !hasPermission("enter_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit")))}
+          ${renderResultAdditionalText(test, !hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit")))}
           <button class="secondary-btn" type="submit" ${test.status === "reported" && !hasAccessControl("multiple_report_edit") ? "disabled" : ""}>Save results</button>
         </form>
       `
@@ -203,7 +203,7 @@ async function loadVisit(visitId) {
     });
   });
 
-  if (!hasPermission("enter_results")) {
+  if (!hasPermission("enter_blood_results")) {
     visitDetails.querySelectorAll("button[type='submit']").forEach(btn => btn.disabled = true);
     saveAllResultsBtn.disabled = true;
   } else {
@@ -214,7 +214,7 @@ async function loadVisit(visitId) {
     finalizeBtn.style.display = "none";
   } else {
     finalizeBtn.style.display = "";
-    finalizeBtn.disabled = false;
+    finalizeBtn.disabled = !hasPermission("finalize_reports");
   }
 
   printBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
@@ -244,7 +244,7 @@ async function loadPatientVisit(visitId) {
           </div>
           ${test.status === "reported" ? `<div class="inline-note">Already included in finalized report.</div>` : ""}
           <div class="stack" id="patient-parameters-${test.id}"></div>
-          ${renderResultAdditionalText(test, !hasPermission("enter_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit")))}
+          ${renderResultAdditionalText(test, !hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit")))}
           <button class="secondary-btn" type="submit" ${test.status === "reported" && !hasAccessControl("multiple_report_edit") ? "disabled" : ""}>Save results</button>
         </form>
       `
@@ -275,7 +275,7 @@ async function loadPatientVisit(visitId) {
     });
   });
 
-  if (!hasPermission("enter_results")) {
+  if (!hasPermission("enter_blood_results")) {
     patientVisitDetails.querySelectorAll("button[type='submit']").forEach(btn => btn.disabled = true);
     patientSaveAllResultsBtn.disabled = true;
   } else {
@@ -286,7 +286,7 @@ async function loadPatientVisit(visitId) {
     patientFinalizeBtn.style.display = "none";
   } else {
     patientFinalizeBtn.style.display = "";
-    patientFinalizeBtn.disabled = false;
+    patientFinalizeBtn.disabled = !hasPermission("finalize_reports");
   }
 
   patientPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;

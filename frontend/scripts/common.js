@@ -170,6 +170,60 @@ async function loadBusinessBranding() {
 
 loadBusinessBranding();
 
+// Every signed-in workspace shares the same app shell.  Keep its navigation
+// available but collapsible, including on technician-only pages, without
+// duplicating a toggle button in each role-specific HTML file.
+const SIDEBAR_COLLAPSE_KEY = "labshield.sidebar.collapsed";
+
+function setSidebarCollapsed(collapsed) {
+  document.body.classList.toggle("sidebar-collapsed", collapsed);
+  const button = document.getElementById("sidebarToggle");
+  if (button) {
+    const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+  try { localStorage.setItem(SIDEBAR_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch (_error) { /* Storage can be unavailable in private mode. */ }
+}
+
+function initialiseSidebarToggle() {
+  if (document.documentElement.classList.contains("patient-management-embed")) return;
+  const shell = document.querySelector(".app-shell");
+  const sidebar = shell?.querySelector(":scope > .sidebar");
+  const header = sidebar?.querySelector(":scope > div:first-child");
+  if (!shell || !sidebar || !header || document.getElementById("sidebarToggle")) return;
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.id = "sidebarToggle";
+  toggle.className = "sidebar-toggle";
+  toggle.innerHTML = '<span class="sidebar-toggle-icon" aria-hidden="true"></span>';
+  sidebar.classList.add("sidebar-with-toggle");
+  header.appendChild(toggle);
+
+  sidebar.querySelectorAll(".sidebar-nav a").forEach((link) => {
+    const label = link.textContent.trim();
+    if (label) {
+      link.dataset.sidebarLabel = label;
+      link.setAttribute("title", label);
+    }
+  });
+  const logout = sidebar.querySelector("#logoutBtn");
+  if (logout && !logout.title) logout.title = "Logout";
+
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "1"; } catch (_error) { /* use expanded navigation */ }
+  setSidebarCollapsed(collapsed);
+  toggle.addEventListener("click", () => setSidebarCollapsed(!document.body.classList.contains("sidebar-collapsed")));
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initialiseSidebarToggle, { once: true });
+} else {
+  initialiseSidebarToggle();
+}
+
 // Keep the current workspace visible during a brief client/server LAN outage.
 // Electron reports the connection state without reloading the page.
 function showDesktopConnectionStatus(status) {
@@ -218,10 +272,14 @@ function refreshSessionUser() {
   if (!sessionUserRefresh) {
     sessionUserRefresh = API.request("/api/auth/me").then(({ user }) => {
       const previous = getUser();
+      // API responses can return the same permission items in a different
+      // order. Canonicalize them before comparison so normal navigation never
+      // looks like an access update and triggers an unnecessary page reload.
       const accessSnapshot = (value) => JSON.stringify({
-        role: value?.role,
-        permissions: value?.permissions,
-        accessControls: value?.accessControls,
+        role: value?.role || "",
+        diagnosticModalities: [...(value?.diagnosticModalities || [])].sort(),
+        permissions: [...new Set(Array.isArray(value?.permissions) ? value.permissions : [])].sort(),
+        accessControls: Object.fromEntries(Object.entries(value?.accessControls || {}).sort(([left], [right]) => left.localeCompare(right))),
       });
       const changed = accessSnapshot(previous) !== accessSnapshot(user);
       if (changed) localStorage.setItem("labUser", JSON.stringify(user));
@@ -242,6 +300,74 @@ function hasPermission(permission) {
   const user = getUser();
   if (!user || !Array.isArray(user.permissions)) return false;
   return user.permissions.includes(permission);
+}
+
+// Pages shared by technicians deliberately keep optional workspace links in
+// the markup.  Reveal them only after checking the permissions in the active
+// session, rather than relying on a role-specific hard-coded sidebar.
+function showPermissionNavigation() {
+  const user = getUser();
+  const permissions = new Set(Array.isArray(user?.permissions) ? user.permissions : []);
+  const hasEveryPermission = (value) => String(value || "")
+    .split(",")
+    .map((permission) => permission.trim())
+    .filter(Boolean)
+    .every((permission) => permissions.has(permission));
+  const hasAnyPermission = (value) => String(value || "")
+    .split(",")
+    .map((permission) => permission.trim())
+    .filter(Boolean)
+    .some((permission) => permissions.has(permission));
+
+  document.querySelectorAll("[data-requires-permissions]").forEach((element) => {
+    element.hidden = !hasEveryPermission(element.dataset.requiresPermissions);
+  });
+  document.querySelectorAll("[data-requires-any-permission]").forEach((element) => {
+    element.hidden = !hasAnyPermission(element.dataset.requiresAnyPermission);
+  });
+}
+
+// Diagnostic technicians can use reception functions when those permissions
+// are granted. Keep their own queue and report-writing workspace in that
+// sidebar too, so opening Billing/Reports never appears to remove it.
+function ensureDiagnosticWorkspaceNavigation(user = getUser()) {
+  if (!window.location.pathname.endsWith("reception.html")) return;
+  const workspaceByRole = {
+    diagnostic_technician: { href: "diagnostic_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "Study Queue", reports: "Prepare Reports" },
+    // Overview is deliberately an in-page Reception workspace. It prevents a
+    // technician from leaving Reception just to see their department totals.
+    usg_technician: { href: "usg_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "USG Scan Queue", reports: "Prepare USG Reports" },
+    ct_technician: { href: "ct_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "CT Scan Queue", reports: "Prepare CT Reports" },
+    mri_technician: { href: "mri_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "MRI Scan Queue", reports: "Prepare MRI Reports" },
+    xray_technician: { href: "diagnostic_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "X-Ray Study Queue", reports: "Prepare X-Ray Reports" },
+    ncv_technician: { href: "diagnostic_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "NCV Study Queue", reports: "Prepare NCV Reports" },
+    pft_technician: { href: "diagnostic_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "PFT / Spirometry Queue", reports: "Prepare PFT Reports" },
+    cardiology_technician: { href: "diagnostic_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "Cardiology Study Queue", reports: "Prepare Cardiology Reports" },
+    uroflowmetry_technician: { href: "diagnostic_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "Uroflowmetry Queue", reports: "Prepare Uroflowmetry Reports" },
+    eeg_technician: { href: "diagnostic_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "EEG Study Queue", reports: "Prepare EEG Reports" },
+    endoscopy_technician: { href: "diagnostic_technician.html", overview: "Overview", overviewHref: "#technician-overview", queue: "Endoscopy Study Queue", reports: "Prepare Endoscopy Reports" },
+  };
+  const workspace = workspaceByRole[user?.role];
+  const navigation = document.querySelector(".sidebar-nav");
+  if (!workspace || !navigation || navigation.querySelector("[data-diagnostic-workspace-link]")) return;
+
+  const queueLink = document.createElement("a");
+  queueLink.href = workspace.href;
+  queueLink.dataset.diagnosticWorkspaceLink = "queue";
+  queueLink.textContent = workspace.queue;
+  const reportLink = document.createElement("a");
+  reportLink.href = `${workspace.href}#report-maker`;
+  reportLink.dataset.diagnosticWorkspaceLink = "report-maker";
+  reportLink.textContent = workspace.reports;
+  const overviewLink = workspace.overview && document.createElement("a");
+  if (overviewLink) {
+    overviewLink.href = workspace.overviewHref || `${workspace.href}#overview`;
+    overviewLink.dataset.diagnosticWorkspaceLink = "overview";
+    overviewLink.textContent = workspace.overview;
+  }
+  navigation.prepend(reportLink);
+  navigation.prepend(queueLink);
+  if (overviewLink) navigation.prepend(overviewLink);
 }
 
 // html2pdf temporarily places full-screen capture nodes in the application
@@ -365,7 +491,20 @@ function protectPage(allowedRoles) {
   }
 
   refreshSessionUser()
-    .then(({ changed }) => { if (changed) window.location.reload(); })
+    .then(({ user: refreshedUser, changed }) => {
+      if (!changed) return;
+      // Apply an access update in place. Reloading here caused a visible
+      // second refresh every time a technician switched between their own
+      // department workspace and a permitted Reception tab.
+      ensureDiagnosticWorkspaceNavigation(refreshedUser);
+      showPermissionNavigation();
+      document.dispatchEvent(new CustomEvent("labshield:session-updated", { detail: { user: refreshedUser } }));
+      if (allowedRoles?.length && !hasRoleAccess(allowedRoles, refreshedUser?.role)) {
+        window.location.href = refreshedUser?.role === "diagnostic_technician"
+          ? getRoleHome(refreshedUser.role, refreshedUser)
+          : "login.html";
+      }
+    })
     .catch(() => {});
 
   if (user.role === "superadmin" && localStorage.getItem("labSetupRequired") === "1"
@@ -413,6 +552,9 @@ function protectPage(allowedRoles) {
       }
     });
   }
+
+  ensureDiagnosticWorkspaceNavigation(user);
+  showPermissionNavigation();
 
   // Reception and Admin already expose the catalogue in their own navigation.
   // Give other permitted roles an in-workspace launcher for the same catalogue.
@@ -462,10 +604,12 @@ function protectPage(allowedRoles) {
       });
     });
 
-    const activeLink = document.querySelector(".sidebar-nav a.active");
-    if (activeLink) {
-      const href = activeLink.getAttribute("href") || "";
-      if (href.startsWith("#")) showSection(href.slice(1));
+  const requestedHash = window.location.hash;
+  const requestedLink = requestedHash && document.querySelector(`.sidebar-nav a[href="${requestedHash}"]`);
+  const activeLink = requestedLink || document.querySelector(".sidebar-nav a.active");
+  if (activeLink) {
+    const href = activeLink.getAttribute("href") || "";
+    if (href.startsWith("#")) showSection(href.slice(1));
     } else if (navLinks.length > 0) {
       const firstHref = navLinks[0].getAttribute("href") || "";
       if (firstHref.startsWith("#")) showSection(firstHref.slice(1));
@@ -490,15 +634,27 @@ function getRoleHome(role, user) {
       if (hasPermission("manage_patients")) return "reception.html#new-visit";
       if (hasPermission("manage_billing")) return "reception.html#billing";
       if (hasPermission("collect_due_payments")) return "reception.html#due-collection";
-      if (hasPermission("enter_results") || hasPermission("finalize_reports")) return "reception.html#results-entry";
+      if (hasPermission("enter_blood_results")) return "reception.html#results-entry";
       if (hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports") || hasPermission("share_whatsapp_pdf")) return "reception.html#reports";
       if (hasPermission("manage_tests")) return "reception.html#test-catalog";
       if (user?.accessControls?.edit_patient_details) return "reception.html#patient-management";
       return "login.html";
-    case "blood_sample_technician": return "reception.html#results-entry";
+    case "blood_sample_technician":
+      if (hasPermission("enter_blood_results")) return "reception.html#results-entry";
+      if (hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports") || hasPermission("share_whatsapp_pdf")) return "reception.html#reports";
+      if (hasPermission("manage_patients")) return "reception.html#new-visit";
+      return "login.html";
     case "ct_technician": return "ct_technician.html";
     case "mri_technician": return "mri_technician.html";
     case "usg_technician": return "usg_technician.html";
+    case "diagnostic_technician":
+    case "xray_technician":
+    case "ncv_technician":
+    case "pft_technician":
+    case "cardiology_technician":
+    case "uroflowmetry_technician":
+    case "eeg_technician":
+    case "endoscopy_technician": return "diagnostic_technician.html";
     default: return "login.html";
   }
 }

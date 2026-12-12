@@ -41,6 +41,7 @@ test('a user assigned Test Catalogue access opens the catalogue in their existin
   assert.match(adminLogic, /\["manage_tests", "Test Catalogue"\]/);
   assert.match(adminLogic, /if \(hash === "#window-test-catalog"\) return canManageTests\(\);/);
   assert.match(adminLogic, /if \(isCatalogueWorkspaceUser\(\)\) return false;/);
+  assert.match(adminLogic, /renderTestList\(testCatalogSearch\?\.value \|\| ""\)/);
   assert.doesNotMatch(admin, /Open full test builder/);
 });
 

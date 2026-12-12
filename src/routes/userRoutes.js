@@ -4,6 +4,7 @@ const { allowPermissions, allowRoles } = require("../middleware/auth");
 const { hashPassword, refreshUserSessions, normalizeAccessControls, normalizePermissions } = require("../services/authService");
 const { logAction } = require("../services/logService");
 const { DEFAULT_SUPERADMIN_USERNAME, PERMISSIONS, ROLES } = require("../config/constants");
+const { forTechnician } = require("../../frontend/scripts/diagnostic-modalities");
 
 const userRouter = express.Router();
 
@@ -15,13 +16,27 @@ function canRecoverUserCredentials(user) {
   return isProtectedDefaultAdmin(user);
 }
 
+function validateDiagnosticModalities(role, submitted, current) {
+  if (role !== ROLES.DIAGNOSTIC_TECHNICIAN) return null;
+  const selected = submitted === undefined && current
+    ? forTechnician(current.role, current.diagnostic_modalities)
+    : submitted;
+  const modalities = forTechnician(role, selected);
+  if (!Array.isArray(selected) || !modalities.length || modalities.length !== new Set(selected).size) {
+    const error = new Error("Select at least one valid modality for the Other Technician account");
+    error.statusCode = 400;
+    throw error;
+  }
+  return JSON.stringify(modalities);
+}
+
 userRouter.use(allowRoles(ROLES.ADMIN));
 userRouter.use(allowPermissions(PERMISSIONS.MANAGE_USERS));
 
 userRouter.get("/", async (_req, res, next) => {
   try {
     const users = await all(
-`SELECT id, username, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, profile_image, id_card_updated_at, active, created_at
+`SELECT id, username, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, diagnostic_modalities, profile_image, id_card_updated_at, active, created_at
        FROM users
        ORDER BY created_at DESC`
     );
@@ -36,6 +51,7 @@ userRouter.get("/", async (_req, res, next) => {
         employment_title: user.employment_title,
         permissions: normalizePermissions(user.role, user.permissions),
         access_controls: normalizeAccessControls(user.role, user.access_controls),
+        diagnostic_modalities: forTechnician(user.role, user.diagnostic_modalities),
         hasProfileImage: Boolean(user.profile_image),
         id_card_updated_at: user.id_card_updated_at,
         active: user.active,
@@ -51,7 +67,7 @@ userRouter.get("/", async (_req, res, next) => {
 userRouter.get("/:id", async (req, res, next) => {
   try {
     const user = await get(
-      `SELECT id, username, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, profile_image, id_card_updated_at, active, created_at
+      `SELECT id, username, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, diagnostic_modalities, profile_image, id_card_updated_at, active, created_at
        FROM users
        WHERE id = ?`,
       [req.params.id]
@@ -66,6 +82,7 @@ userRouter.get("/:id", async (req, res, next) => {
         ...user,
         permissions: normalizePermissions(user.role, user.permissions),
         access_controls: normalizeAccessControls(user.role, user.access_controls),
+        diagnostic_modalities: forTechnician(user.role, user.diagnostic_modalities),
         is_protected_system_admin: isProtectedDefaultAdmin(user),
       },
     });
@@ -77,6 +94,7 @@ userRouter.get("/:id", async (req, res, next) => {
 userRouter.post("/", async (req, res, next) => {
   try {
     const { username, password, role, fullName, joiningDate, employmentTitle, permissions, accessControls, profileImage } = req.body;
+    const diagnosticModalities = validateDiagnosticModalities(role, req.body.diagnosticModalities);
     let { employeeCode } = req.body;
     
     if (!employeeCode) {
@@ -88,8 +106,8 @@ userRouter.post("/", async (req, res, next) => {
     const normalizedPermissions = normalizePermissions(role, permissions);
     const normalizedAccessControls = normalizeAccessControls(role, accessControls);
     const created = await run(
-      `INSERT INTO users (username, password, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, profile_image, id_card_updated_at, active, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)`,
+      `INSERT INTO users (username, password, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, diagnostic_modalities, profile_image, id_card_updated_at, active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)`,
       [
         username,
         hashPassword(password),
@@ -100,12 +118,13 @@ userRouter.post("/", async (req, res, next) => {
         employmentTitle || null,
         JSON.stringify(normalizedPermissions),
         JSON.stringify(normalizedAccessControls),
+        diagnosticModalities,
         profileImage || null,
         profileImage ? new Date().toISOString() : null,
       ]
     );
     const user = await get(
-      `SELECT id, username, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, profile_image, id_card_updated_at, active, created_at
+      `SELECT id, username, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, diagnostic_modalities, profile_image, id_card_updated_at, active, created_at
        FROM users
        WHERE id = ?`,
       [created.id]
@@ -124,6 +143,7 @@ userRouter.post("/", async (req, res, next) => {
         ...user,
         permissions: normalizePermissions(user.role, user.permissions),
         access_controls: normalizeAccessControls(user.role, user.access_controls),
+        diagnostic_modalities: forTechnician(user.role, user.diagnostic_modalities),
       },
     });
   } catch (error) {
@@ -147,8 +167,13 @@ userRouter.patch("/:id", async (req, res, next) => {
     }
 
     const role = req.body.role || current.role;
-    const permissions = normalizePermissions(role, req.body.permissions ?? current.permissions);
-    const accessControls = normalizeAccessControls(role, req.body.accessControls ?? current.access_controls);
+    const diagnosticModalities = validateDiagnosticModalities(role, req.body.diagnosticModalities, current);
+    const convertingLegacyTechnician = role === ROLES.DIAGNOSTIC_TECHNICIAN && current.role !== role
+      && forTechnician(current.role).length > 0;
+    const permissions = normalizePermissions(role,
+      req.body.permissions ?? (convertingLegacyTechnician ? normalizePermissions(current.role, current.permissions) : current.permissions));
+    const accessControls = normalizeAccessControls(role,
+      req.body.accessControls ?? (convertingLegacyTechnician ? normalizeAccessControls(current.role, current.access_controls) : current.access_controls));
     const profileImage = Object.prototype.hasOwnProperty.call(req.body, "profileImage")
       ? req.body.profileImage
       : current.profile_image;
@@ -170,6 +195,7 @@ userRouter.patch("/:id", async (req, res, next) => {
            role = COALESCE(?, role),
            permissions = ?,
            access_controls = ?,
+           diagnostic_modalities = ?,
            profile_image = ?,
            id_card_updated_at = ?,
            active = COALESCE(?, active)
@@ -181,9 +207,10 @@ userRouter.patch("/:id", async (req, res, next) => {
         req.body.employeeCode || null,
         req.body.joiningDate || null,
         req.body.employmentTitle || null,
-        req.body.role,
+        role,
         JSON.stringify(permissions),
         JSON.stringify(accessControls),
+        diagnosticModalities,
         profileImage || null,
         Object.prototype.hasOwnProperty.call(req.body, "profileImage") ? new Date().toISOString() : current.id_card_updated_at,
         req.body.active,

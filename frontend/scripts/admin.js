@@ -118,10 +118,17 @@ const clearDoctorFormBtn = document.getElementById("clearDoctorFormBtn");
 const ROLE_DEFAULTS = {
   na: [],
   receptionist: ["manage_patients", "manage_billing", "collect_due_payments", "view_reports"],
-  blood_sample_technician: ["manage_patients", "manage_billing", "view_reports", "enter_results", "finalize_reports", "print_reports"],
-  usg_technician: ["manage_patients", "manage_billing", "view_reports", "enter_results", "finalize_reports", "print_reports"],
-  mri_technician: ["manage_patients", "manage_billing", "view_reports", "enter_results", "finalize_reports", "print_reports"],
+  blood_sample_technician: ["manage_patients", "manage_billing", "view_reports", "enter_blood_results", "finalize_reports", "print_reports"],
+  usg_technician: ["manage_patients", "manage_billing", "view_reports", "print_reports"],
+  mri_technician: ["manage_patients", "manage_billing", "view_reports", "print_reports"],
   ct_technician: ["view_reports"],
+  xray_technician: ["view_reports", "print_reports"],
+  ncv_technician: ["view_reports", "print_reports"],
+  pft_technician: ["view_reports", "print_reports"],
+  cardiology_technician: ["view_reports", "print_reports"],
+  uroflowmetry_technician: ["view_reports", "print_reports"],
+  eeg_technician: ["view_reports", "print_reports"],
+  endoscopy_technician: ["view_reports", "print_reports"],
   manager: [
     "manage_patients",
     "manage_billing",
@@ -142,7 +149,7 @@ const ROLE_DEFAULTS = {
     "view_reports",
     "download_reports",
     "share_whatsapp_pdf",
-    "enter_results",
+    "enter_blood_results",
     "finalize_reports",
     "print_reports",
     "manage_users",
@@ -161,8 +168,8 @@ const PERMISSION_LABELS = [
   ["view_reports", "View reports"],
   ["download_reports", "Download report PDF"],
   ["share_whatsapp_pdf", "WhatsApp report PDF"],
-  ["enter_results", "Enter test results"],
-  ["finalize_reports", "Finalize reports"],
+  ["enter_blood_results", "Enter blood test results"],
+  ["finalize_reports", "Finalize blood reports"],
   ["print_reports", "Print reports"],
   ["manage_users", "Manage users"],
   ["manage_tests", "Test Catalogue"],
@@ -176,7 +183,6 @@ const ACCESS_CONTROL_LABELS = [
   ["multiple_report_print", "Multiple report printing of a patient"],
   ["multiple_report_edit", "Editing report of a patient multiple times"],
   ["multiple_bill_print", "Multiple bill print of a patient"],
-  ["add_doctor", "Entry of new doctor"],
   ["add_associate", "Entry of associate"],
   ["edit_patient_details", "Edit patient details"],
 ];
@@ -1625,6 +1631,15 @@ function getSelectedPermissions() {
   return Array.from(permissionGrid.querySelectorAll('input[data-permission]:checked')).map(cb => cb.dataset.permission);
 }
 
+function renderUserModalityOptions(selected = []) {
+  document.getElementById("userDiagnosticModalityOptions").innerHTML = DiagnosticModalities.MODALITIES.map(({ key, label }) => `
+    <label class="permission-item">
+      <input type="checkbox" value="${key}" ${selected.includes(key) ? "checked" : ""} />
+      <span>${label}</span>
+    </label>
+  `).join("");
+}
+
 function resetUserForm() {
   document.getElementById("userForm").reset();
   document.getElementById("editingUserId").value = "";
@@ -1639,6 +1654,7 @@ function resetUserForm() {
   usernameInput.placeholder = "";
   passwordInput.placeholder = "";
   credentialHelp.textContent = "Set the username and password for the new employee account.";
+  renderUserModalityOptions();
   applyRoleDefaults(document.getElementById("role").value);
 }
 
@@ -1716,6 +1732,7 @@ function getPermissionsForEdit(user) {
 }
 
 function applyRoleDefaults(role) {
+  document.getElementById("userDiagnosticModalities").hidden = role !== DiagnosticModalities.TECHNICIAN_ROLE;
   renderPermissionGrid(role, ROLE_DEFAULTS[role] || []);
   renderAccessControlGrid(ROLE_ACCESS_CONTROL_DEFAULTS[role] || {});
 }
@@ -2150,9 +2167,14 @@ function renderUsers() {
   if (!userList) return;
 
   const query = normalizeSearchText(employeeSearch?.value);
+  const modalityLabels = (user) => {
+    const keys = DiagnosticModalities.forTechnician(user.role, user.diagnostic_modalities);
+    return DiagnosticModalities.MODALITIES.filter(({ key }) => keys.includes(key)).map(({ label }) => label);
+  };
+  const roleLabel = (user) => modalityLabels(user).length ? "Other Technician" : user.role;
   const filteredUsers = usersCache.filter((user) => {
     if (!query) return true;
-    return [user.full_name, user.username, user.employee_code, user.employment_title, user.role]
+    return [user.full_name, user.username, user.employee_code, user.employment_title, user.role, roleLabel(user), ...modalityLabels(user)]
       .some((value) => normalizeSearchText(value).includes(query));
   });
 
@@ -2181,7 +2203,8 @@ function renderUsers() {
             ${user.is_protected_system_admin ? '<span class="pill warning" style="margin-left: 8px;">Super Admin</span>' : ""}
             ${user.active ? "" : '<span class="pill danger" style="margin-left: 8px;">Inactive</span>'}
             <br />
-            <span>${user.username} • ${user.employment_title || user.role} • ${user.employee_code || "-"} • Joined ${formatDate(user.joining_date)}</span><br />
+            <span>${user.username} • ${user.employment_title || roleLabel(user)} • ${user.employee_code || "-"} • Joined ${formatDate(user.joining_date)}</span><br />
+            ${modalityLabels(user).length ? `<small>Modalities · ${modalityLabels(user).join(", ")}</small><br />` : ""}
             <small>${summarizePermissions(user.permissions) || "No permissions set"}</small>
           </div>
 
@@ -2211,11 +2234,14 @@ function renderUsers() {
       document.getElementById("employeeCode").value = user.employee_code || "";
       document.getElementById("joiningDate").value = user.joining_date || "";
       document.getElementById("employmentTitle").value = user.employment_title || "";
-      document.getElementById("role").value = user.role;
+      const modalities = DiagnosticModalities.forTechnician(user.role, user.diagnostic_modalities);
+      const role = modalities.length ? DiagnosticModalities.TECHNICIAN_ROLE : user.role;
+      document.getElementById("role").value = role;
       usernameInput.value = user.username || "";
       document.getElementById("saveUserBtn").textContent = "Update user";
       selectedProfileImage = user.profile_image || "";
-      applyRoleDefaults(user.role);
+      renderUserModalityOptions(modalities);
+      applyRoleDefaults(role);
       setPermissionSelection(getPermissionsForEdit(user));
       renderAccessControlGrid(user.access_controls || {});
       configureCredentialFieldsForEdit(user);
@@ -2548,7 +2574,10 @@ async function loadAssociateLedger(associateId) {
 async function loadTests() {
   const data = await API.request("/api/tests");
   testsCache = data.tests || [];
-  renderTestList();
+  // A catalogue action (save, delete, or return to the editor) refreshes the
+  // data. Keep the active query so the visible list never silently falls back
+  // to the first alphabetical records while the search box still shows text.
+  renderTestList(testCatalogSearch?.value || "");
 }
 
 function renderTestList(query = "") {
@@ -2751,6 +2780,15 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
     accessControls: getSelectedAccessControls(),
     profileImage: selectedProfileImage || null,
   };
+
+  if (payload.role === DiagnosticModalities.TECHNICIAN_ROLE) {
+    payload.diagnosticModalities = Array.from(document.querySelectorAll("#userDiagnosticModalityOptions input:checked"), (box) => box.value);
+    if (!payload.diagnosticModalities.length) {
+      showMessage("userMessage", "Select at least one modality for this technician.", true);
+      document.querySelector("#userDiagnosticModalityOptions input")?.focus();
+      return;
+    }
+  }
 
   if (!editingUserId) {
     payload.username = usernameInput.value.trim();
@@ -3663,6 +3701,7 @@ document.addEventListener("hashchange", function() {
 
 (async function init() {
   try {
+    renderUserModalityOptions();
     applyRoleDefaults(document.getElementById("role").value);
     setCardUser(null);
     setDefaultFinancialDateRange();

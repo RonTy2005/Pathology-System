@@ -19,6 +19,34 @@ function getLanUrls(port) {
 async function bootstrap() {
   await initializeDatabase();
   const app = createApp();
+  let cloudPilot = null;
+
+  // Off by default. The single-visit pilot is for fictional test data only;
+  // it must not change existing report URLs or start a bulk migration.
+  if (process.env.LABSHIELD_CLOUD_PILOT === '1') {
+    try {
+      const { run, get, all } = require('./src/db/helpers');
+      const { getBillBundle, getReportBundle } = require('./src/routes/visitRoutes');
+      const { getBusinessSettings } = require('./src/services/businessSettingsService');
+      const { buildBillHtml } = require('./src/utils/billFormatter');
+      const { buildReportHtml } = require('./src/utils/reportFormatter');
+      const { buildImagingTextReportHtml } = require('./src/utils/imagingTextReportFormatter');
+      const portal = require('./src/utils/patientPortal');
+      const { startCloudSyncPilot } = require('./src/services/cloudSyncPilot');
+      cloudPilot = await startCloudSyncPilot({ run, get, all,
+        portalUrl: process.env.LABSHIELD_CLOUD_PILOT_URL,
+        labId: process.env.LABSHIELD_CLOUD_PILOT_LAB,
+        credential: process.env.LABSHIELD_CLOUD_PILOT_CREDENTIAL,
+        visitId: Number(process.env.LABSHIELD_CLOUD_PILOT_VISIT_ID),
+        dependencies: { getBillBundle, getReportBundle, getBusinessSettings, buildBillHtml, buildReportHtml, buildImagingTextReportHtml, ...portal },
+        onError: () => console.warn('Cloud pilot upload failed; the test visit remains queued.'),
+      });
+      cloudPilot.flush().catch(() => console.warn('Cloud pilot upload failed; the test visit remains queued.'));
+      console.log('Cloud synchronization pilot enabled for one test visit.');
+    } catch (_error) {
+      console.warn('Cloud synchronization pilot could not start; existing local workflows remain available.');
+    }
+  }
 
   const httpServer = app.listen(PORT, HOST, () => {
     const discovery = startLanDiscoveryService({
@@ -37,6 +65,7 @@ async function bootstrap() {
   });
 
   const shutdown = () => {
+    cloudPilot?.stop();
     httpServer.labLmsDiscovery?.stop?.().finally(() => {
       httpServer.close(() => process.exit(0));
     });

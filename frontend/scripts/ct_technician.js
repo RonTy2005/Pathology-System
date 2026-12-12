@@ -1,23 +1,12 @@
 document.addEventListener("DOMContentLoaded", async () => {
-  const user = getUser();
-  if (!user || (user.role !== "ct_technician" && !isAdministrativeRole(user.role))) {
-    window.location.href = "login.html";
-    return;
-  }
+  const user = protectPage(["admin", "ct_technician"]);
+  if (!user) return;
 
   // Set user info in header pill
   const currentUser = document.getElementById("currentUser");
   if (currentUser) currentUser.textContent = user.fullName || user.username;
-  showPermissionNavigation();
-
   const ctList = document.getElementById("ctList");
   const refreshBtn = document.getElementById("refreshBtn");
-  const logoutBtn = document.getElementById("logoutBtn");
-
-  logoutBtn.addEventListener("click", () => {
-    clearSession();
-    window.location.href = "login.html";
-  });
 
   async function loadScans() {
     ctList.innerHTML = '<div class="loader-container"><div class="loader"></div></div>';
@@ -95,6 +84,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   refreshBtn.addEventListener("click", loadScans);
+  window.refreshImagingQueue = loadScans;
 
   // Initial load
   loadScans();

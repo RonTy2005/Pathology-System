@@ -1,23 +1,32 @@
 document.addEventListener("DOMContentLoaded", async () => {
-  const user = getUser();
-  if (!user || (user.role !== "usg_technician" && !isAdministrativeRole(user.role))) {
-    window.location.href = "login.html";
-    return;
-  }
+  const user = protectPage(["admin", "usg_technician"]);
+  if (!user) return;
 
   // Set user info in header pill
   const currentUser = document.getElementById("currentUser");
   if (currentUser) currentUser.textContent = user.fullName || user.username;
-  showPermissionNavigation();
-
   const usgList = document.getElementById("usgList");
   const refreshBtn = document.getElementById("refreshBtn");
-  const logoutBtn = document.getElementById("logoutBtn");
-
-  logoutBtn.addEventListener("click", () => {
-    clearSession();
-    window.location.href = "login.html";
+  const pageHeading = document.querySelector(".page-header h1");
+  const pageEyebrow = document.querySelector(".page-header .eyebrow");
+  const setWorkspaceHeading = (view) => {
+    const headings = {
+      overview: ["USG Department", "Overview"],
+      "usg-queue": ["USG Department", "USG Scan Queue"],
+      "report-maker": ["USG Department", "Prepare USG Reports"],
+    };
+    const [eyebrow, heading] = headings[view] || headings["usg-queue"];
+    if (pageEyebrow) pageEyebrow.textContent = eyebrow;
+    if (pageHeading) pageHeading.textContent = heading;
+  };
+  document.addEventListener("labshield:imaging-view-changed", (event) => setWorkspaceHeading(event.detail?.view));
+  document.querySelector('a[href="#overview"]')?.addEventListener("click", () => {
+    // Common navigation swaps the local sections. Do not touch location or
+    // route through a second workspace: the Overview must be instant.
+    setWorkspaceHeading("overview");
   });
+  document.querySelector('[data-imaging-view="queue"]')?.addEventListener("click", () => setWorkspaceHeading("usg-queue"));
+  setWorkspaceHeading(window.location.hash === "#overview" ? "overview" : window.location.hash === "#report-maker" ? "report-maker" : "usg-queue");
 
   async function loadScans() {
     usgList.innerHTML = '<div class="loader-container"><div class="loader"></div></div>';
@@ -32,9 +41,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   function updateStats(scans) {
     const total = scans.length;
     const done = scans.filter(s => s.scan_done).length;
-    document.getElementById("statTotal").textContent = total;
-    document.getElementById("statDone").textContent = done;
-    document.getElementById("statPending").textContent = total - done;
+    const finalized = scans.filter((scan) => scan.text_report_status === "finalized").length;
+    const reportPending = scans.filter((scan) => scan.scan_done && scan.text_report_status !== "finalized").length;
+    const setNumber = (id, value) => {
+      const element = document.getElementById(id);
+      if (element) element.textContent = value;
+    };
+    setNumber("statTotal", total);
+    setNumber("statDone", done);
+    setNumber("statPending", total - done);
+    setNumber("overviewTotal", total);
+    setNumber("overviewDone", done);
+    setNumber("overviewReportPending", reportPending);
+    setNumber("overviewFinalized", finalized);
   }
 
   function renderScans(scans) {
@@ -95,6 +114,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   refreshBtn.addEventListener("click", loadScans);
+  window.refreshImagingQueue = loadScans;
 
   // Initial load
   loadScans();

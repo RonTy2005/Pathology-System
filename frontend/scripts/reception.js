@@ -1,4 +1,8 @@
-protectPage(["admin", "manager", "receptionist", "blood_sample_technician", "usg_technician", "mri_technician", "ct_technician", "na"]);
+protectPage([
+  "admin", "manager", "receptionist", "blood_sample_technician", "usg_technician", "mri_technician", "ct_technician",
+  "xray_technician", "ncv_technician", "pft_technician", "cardiology_technician", "uroflowmetry_technician",
+  "eeg_technician", "endoscopy_technician", "diagnostic_technician", "na",
+]);
 
 const embeddedPatientManagement = new URLSearchParams(window.location.search).get("workspace") === "patient-management"
   && ["admin", "superadmin", "manager"].includes(getUser()?.role);
@@ -9,8 +13,7 @@ const receptionWorkspacePermissions = [
   "manage_billing",
   "collect_due_payments",
   "manage_tests",
-  "enter_results",
-  "finalize_reports",
+  "enter_blood_results",
   "view_reports",
   "print_reports",
   "download_reports",
@@ -1535,10 +1538,64 @@ document.getElementById("printGeneratedBillBtn").addEventListener("click", () =>
   }
 });
 
+async function loadTechnicianDepartmentOverview() {
+  const departmentByRole = {
+    diagnostic_technician: { label: "Assigned modalities", department: "all" },
+    usg_technician: { label: "USG", endpoint: "/api/visits/usg-scans" },
+    ct_technician: { label: "CT", endpoint: "/api/visits/ct-scans" },
+    mri_technician: { label: "MRI", endpoint: "/api/visits/mri-scans" },
+    xray_technician: { label: "X-Ray", department: "xray" },
+    ncv_technician: { label: "NCV", department: "ncv" },
+    pft_technician: { label: "PFT / Spirometry", department: "pft" },
+    cardiology_technician: { label: "Cardiology", department: "cardiology" },
+    uroflowmetry_technician: { label: "Uroflowmetry", department: "uroflowmetry" },
+    eeg_technician: { label: "EEG", department: "eeg" },
+    endoscopy_technician: { label: "Endoscopy", department: "endoscopy" },
+  };
+  const department = departmentByRole[getUser()?.role];
+  if (!department) return;
+
+  const setText = (id, value) => {
+    const element = document.getElementById(id);
+    if (element) element.textContent = String(value);
+  };
+  setText("technicianOverviewTitle", "Overview");
+  setText("technicianOverviewDescription", department.department === "all"
+    ? "Activity across your assigned modalities from the last 48 hours"
+    : `${department.label} department activity from the last 48 hours`);
+  ["technicianOverviewTotal", "technicianOverviewDone", "technicianOverviewReportPending", "technicianOverviewFinalized"]
+    .forEach((id) => setText(id, "…"));
+
+  try {
+    const endpoint = department.endpoint
+      || `/api/visits/diagnostic-queue?department=${encodeURIComponent(department.department)}`;
+    const data = await API.request(endpoint);
+    const studies = Array.isArray(data?.visits) ? data.visits : [];
+    const completed = studies.filter((study) => Boolean(study.scan_done));
+    const finalized = studies.filter((study) => study.text_report_status === "finalized");
+    setText("technicianOverviewTotal", studies.length);
+    setText("technicianOverviewDone", completed.length);
+    setText("technicianOverviewReportPending", completed.filter((study) => study.text_report_status !== "finalized").length);
+    setText("technicianOverviewFinalized", finalized.length);
+  } catch (error) {
+    console.error("Unable to load department overview", error);
+    ["technicianOverviewTotal", "technicianOverviewDone", "technicianOverviewReportPending", "technicianOverviewFinalized"]
+      .forEach((id) => setText(id, "–"));
+    setText("technicianOverviewDescription", "Unable to load department activity right now. Please try again.");
+  }
+}
+
 function initializeNavigation() {
   const user = getUser();
-  const technicianRoles = ["blood_sample_technician", "usg_technician", "mri_technician", "ct_technician"];
+  const technicianRoles = [
+    "blood_sample_technician", "usg_technician", "mri_technician", "ct_technician",
+    "xray_technician", "ncv_technician", "pft_technician", "cardiology_technician",
+    "uroflowmetry_technician", "eeg_technician", "endoscopy_technician", "diagnostic_technician",
+  ];
   const isTechnician = technicianRoles.includes(user?.role);
+  // Blood technicians continue using the established result-entry workflow.
+  // Other departmental technicians have their own departmental overview.
+  const isDiagnosticTechnician = isTechnician && user?.role !== "blood_sample_technician";
   const canEditPatients = hasAccessControl("edit_patient_details");
   const canManagePatientVisits = hasPermission("manage_patients") && !isTechnician;
   const patientManagementDescription = document.getElementById("patientManagementDescription");
@@ -1554,12 +1611,23 @@ function initializeNavigation() {
   const hasRegistrationOnlyAccess = isTechnician
     && hasPermission("manage_patients")
     && !hasPermission("manage_billing")
-    && !hasPermission("enter_results")
+    && !hasPermission("enter_blood_results")
     && !hasPermission("view_reports")
     && !hasPermission("print_reports")
     && !hasPermission("download_reports");
+  const technicianFallbackSection = () => {
+    if (isDiagnosticTechnician) return "#technician-overview";
+    if (hasPermission("manage_patients")) return "#new-visit";
+    if (hasPermission("manage_billing")) return "#billing";
+    if (hasPermission("collect_due_payments")) return "#due-collection";
+    if (hasPermission("enter_blood_results")) return "#results-entry";
+    if (["view_reports", "print_reports", "download_reports", "share_whatsapp_pdf"].some((permission) => hasPermission(permission))) return "#reports";
+    if (hasPermission("manage_tests")) return "#test-catalog";
+    return "#patient-management";
+  };
   const sections = {
     "#reception-summary": document.getElementById("reception-summary"),
+    "#technician-overview": document.getElementById("technician-overview"),
     "#new-visit": document.getElementById("new-visit"),
     "#billing": document.getElementById("billing"),
     "#patient-management": document.getElementById("patient-management"),
@@ -1573,6 +1641,7 @@ function initializeNavigation() {
 
   const sectionTitles = {
     "#reception-summary": "Daily Overview",
+    "#technician-overview": "Overview",
     "#new-visit": "Register a new patient",
     "#billing": "Billing",
     "#patient-management": "Patient Management",
@@ -1591,7 +1660,7 @@ function initializeNavigation() {
   };
   const sectionAnyPermissions = {
     "#patient-management": ["manage_patients", "manage_billing"],
-    "#results-entry": ["enter_results", "finalize_reports"],
+    "#results-entry": ["enter_blood_results"],
     "#reports": ["view_reports", "print_reports", "download_reports", "share_whatsapp_pdf"],
     "#due-collection": ["collect_due_payments"],
   };
@@ -1604,13 +1673,17 @@ function initializeNavigation() {
         || (href === "#test-catalog" && hasPermission("manage_tests"))
         || (href === "#billing" && hasPermission("manage_billing"))
         || (href === "#due-collection" && hasPermission("collect_due_payments"))
-        || (href === "#results-entry" && (hasPermission("enter_results") || hasPermission("finalize_reports")))
+        || (href === "#results-entry" && hasPermission("enter_blood_results"))
         || (href === "#reports" && ["view_reports", "print_reports", "download_reports", "share_whatsapp_pdf"].some((permission) => hasPermission(permission)))
         || (href === "#patient-management" && (hasPermission("manage_patients") || hasPermission("manage_billing") || canEditPatients));
     }
+    if (href === "#technician-overview") return isTechnician;
     // Technicians with billing access can view bill history, not edit patient records.
     if (href === "#patient-management" && isTechnician && !hasPermission("manage_billing") && !canEditPatients) return false;
-    if (href === "#reception-summary" && hasRegistrationOnlyAccess) return false;
+    // Reception Overview is for reception staff. Technicians keep their own
+    // department overview and should land on the first workspace they were
+    // explicitly permitted to use.
+    if (href === "#reception-summary" && isTechnician) return false;
 
     const permissions = sectionPermissions[href] || [];
     const anyPermissions = sectionAnyPermissions[href] || [];
@@ -1626,15 +1699,9 @@ function initializeNavigation() {
   }
 
   function activateSection(href) {
-    const fallbackHref = embeddedPatientManagement ? "#patient-management" : user?.role === "na"
-      ? (hasPermission("manage_patients") ? "#new-visit"
-        : hasPermission("manage_billing") ? "#billing"
-          : hasPermission("collect_due_payments") ? "#due-collection"
-            : (hasPermission("enter_results") || hasPermission("finalize_reports")) ? "#results-entry"
-              : ["view_reports", "print_reports", "download_reports", "share_whatsapp_pdf"].some((permission) => hasPermission(permission)) ? "#reports"
-                : hasPermission("manage_tests") ? "#test-catalog"
-                  : "#patient-management")
-      : hasRegistrationOnlyAccess ? "#new-visit" : "#reception-summary";
+    const fallbackHref = embeddedPatientManagement ? "#patient-management"
+      : (user?.role === "na" || isTechnician) ? technicianFallbackSection()
+        : "#reception-summary";
     const normalizedHref = normalizeHref(href);
     let targetHref = (sections[normalizedHref] && sections[normalizedHref] !== null) ? normalizedHref : fallbackHref;
 
@@ -1658,6 +1725,14 @@ function initializeNavigation() {
     const pageTitle = document.getElementById("pageTitle");
     if (pageTitle && sectionTitles[targetHref]) {
       pageTitle.textContent = sectionTitles[targetHref];
+    }
+
+    // Keep the URL aligned with the visible panel without a document
+    // navigation. Previously a technician could be looking at Due Collection
+    // while the URL still said #new-visit; a later tab click or refresh then
+    // appeared as an unwanted reload into the wrong workspace.
+    if (!embeddedPatientManagement && window.location.hash !== targetHref) {
+      window.history.replaceState(null, "", targetHref);
     }
 
     const header = document.querySelector(".page-header");
@@ -1691,6 +1766,9 @@ function initializeNavigation() {
     if (targetHref === "#reception-summary" && typeof loadReceptionSummary === 'function') {
       loadReceptionSummary();
     }
+    if (targetHref === "#technician-overview") {
+      loadTechnicianDepartmentOverview();
+    }
     if (targetHref === "#patient-management") {
       reloadPatientSearch();
     }
@@ -1718,15 +1796,9 @@ function initializeNavigation() {
       });
     }
   });
-  const initialSection = embeddedPatientManagement ? "#patient-management" : window.location.hash || (user?.role === "na"
-    ? (hasPermission("manage_patients") ? "#new-visit"
-      : hasPermission("manage_billing") ? "#billing"
-        : hasPermission("collect_due_payments") ? "#due-collection"
-          : (hasPermission("enter_results") || hasPermission("finalize_reports")) ? "#results-entry"
-            : ["view_reports", "print_reports", "download_reports", "share_whatsapp_pdf"].some((permission) => hasPermission(permission)) ? "#reports"
-              : hasPermission("manage_tests") ? "#test-catalog"
-                : "#patient-management")
-    : (hasRegistrationOnlyAccess ? "#new-visit" : "#reception-summary"));
+  const initialSection = embeddedPatientManagement ? "#patient-management" : window.location.hash || (
+    (user?.role === "na" || isTechnician) ? technicianFallbackSection() : "#reception-summary"
+  );
   activateSection(initialSection);
 
   navLinks.forEach((link) => {
@@ -1735,7 +1807,7 @@ function initializeNavigation() {
     if (!canOpenSection(href)) {
       link.style.display = "none";
     }
-    if (href === "#reception-summary" && hasRegistrationOnlyAccess) {
+    if (href === "#reception-summary" && isTechnician) {
       link.style.display = "none";
     }
   });
@@ -1797,7 +1869,7 @@ function renderPatientSearchResults(patients) {
 
 function selectPatientForEdit(patient, preferredVisitId = null) {
   const canManagePatientVisits = hasPermission("manage_patients")
-    && !["blood_sample_technician", "usg_technician", "mri_technician", "ct_technician"].includes(getUser()?.role);
+    && !["blood_sample_technician", "usg_technician", "mri_technician", "ct_technician", "diagnostic_technician"].includes(getUser()?.role);
   const canEditPatientDetails = hasAccessControl("edit_patient_details");
   const billHistoryOnly = document.getElementById("patientBillHistoryOnly");
   if (!canManagePatientVisits && !canEditPatientDetails) {
@@ -1976,7 +2048,7 @@ document.getElementById("patientEditForm").addEventListener("submit", async (eve
   if (!selectedPatient) return;
 
   const canManagePatientVisits = hasPermission("manage_patients")
-    && !["blood_sample_technician", "usg_technician", "mri_technician", "ct_technician"].includes(getUser()?.role);
+    && !["blood_sample_technician", "usg_technician", "mri_technician", "ct_technician", "diagnostic_technician"].includes(getUser()?.role);
   if (!canManagePatientVisits) {
     if (!hasAccessControl("edit_patient_details")) return;
     try {
@@ -2312,7 +2384,7 @@ async function loadResultsVisit(visitId) {
           </div>
           ${test.status === "reported" ? `<div class="inline-note">Already included in finalized report.</div>` : ""}
           <div class="stack" id="results-parameters-${test.id}"></div>
-          ${renderResultAdditionalText(test, !hasPermission("enter_results") || test.status === "reported")}
+          ${renderResultAdditionalText(test, !hasPermission("enter_blood_results") || test.status === "reported")}
           <button class="secondary-btn" type="submit" ${test.status === "reported" ? "disabled" : ""}>
             ${test.is_outside ? "Mark as Received / Save" : "Save results"}
           </button>
@@ -2346,8 +2418,8 @@ async function loadResultsVisit(visitId) {
   });
 
   resultsActions.hidden = false;
-  resultsSaveAllBtn.disabled = false;
-  resultsFinalizeBtn.disabled = false;
+  resultsSaveAllBtn.disabled = !hasPermission("enter_blood_results");
+  resultsFinalizeBtn.disabled = !hasPermission("finalize_reports");
   resultsPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   resultsViewReportBtn.disabled = !canViewReports || !reportData?.report?.finalized;
 }
@@ -3219,11 +3291,19 @@ function copyQuoteToClipboard() {
   try {
     if (receptionAccessPending) return;
     if (window.location.hash === "" || window.location.hash === "#") {
-      window.location.hash = getUser()?.role === "na" && hasPermission("manage_billing")
+      const role = getUser()?.role;
+      const diagnosticRoles = [
+        "usg_technician", "mri_technician", "ct_technician", "xray_technician", "ncv_technician",
+        "pft_technician", "cardiology_technician", "uroflowmetry_technician", "eeg_technician", "endoscopy_technician",
+        "diagnostic_technician",
+      ];
+      window.location.hash = diagnosticRoles.includes(role)
+        ? "#technician-overview"
+        : role === "na" && hasPermission("manage_billing")
         ? "#billing"
-        : getUser()?.role === "na" && hasPermission("collect_due_payments")
+        : role === "na" && hasPermission("collect_due_payments")
           ? "#due-collection"
-          : getUser()?.role === "na" && hasAccessControl("edit_patient_details")
+          : role === "na" && hasAccessControl("edit_patient_details")
             ? "#patient-management"
             : "#new-visit";
     }

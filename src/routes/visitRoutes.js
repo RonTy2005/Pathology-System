@@ -6,11 +6,16 @@ const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES, VI
 const { logAction } = require("../services/logService");
 const { buildReportHtml } = require("../utils/reportFormatter");
 const { buildBillHtml } = require("../utils/billFormatter");
+const { buildBarcodeDataUrl, buildImagingTextReportHtml } = require("../utils/imagingTextReportFormatter");
 const { getBusinessSettings } = require("../services/businessSettingsService");
-const { createPatientPortalToken, getPatientPortalReportUrl, getPatientPortalBillUrl } = require("../utils/patientPortal");
+const { createPatientPortalToken, getPatientPortalReportUrl, getPatientPortalBillUrl, getPatientPortalImagingTextReportUrl } = require("../utils/patientPortal");
+const { sanitizeStoredReport, MAX_LENGTH: MAX_IMAGING_REPORT_LENGTH } = require("../../frontend/scripts/imaging-report-content");
+const { buildQrCodeDataUrl } = require("../utils/qrCode");
 const { applyCalculatedParameters } = require("../utils/resultCalculations");
 const { expandTestBundleConfigs, expandBundleReportTests } = require("../services/testBundleService");
 const { materializeRegistrationTests } = require("../services/registrationTestService");
+const { getAssignedTechnicianId, getAllowedModalities, getImagingDepartmentForStudy } = require("../services/testAssignmentService");
+const { MODALITIES } = require("../../frontend/scripts/diagnostic-modalities");
 const { isPathologyTest, isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 
 const visitRouter = express.Router();
@@ -21,6 +26,18 @@ const IMAGING_REPORT_MIME_TYPES = new Set([
   "image/png",
   "image/webp",
 ]);
+const imagingReportOutputPermissions = new Map([
+  ["print", PERMISSIONS.PRINT_REPORTS],
+  ["download", PERMISSIONS.DOWNLOAD_REPORTS],
+  ["whatsapp", PERMISSIONS.SHARE_WHATSAPP_PDF],
+]);
+
+function imagingReportOutputAccess(user) {
+  return {
+    preview: hasPermission(user, PERMISSIONS.VIEW_REPORTS),
+    ...Object.fromEntries(Array.from(imagingReportOutputPermissions, ([action, permission]) => [action, hasPermission(user, permission)])),
+  };
+}
 
 function normalizeReusableAdditionRow(row) {
   return {
@@ -57,22 +74,58 @@ async function rememberReportAdditionTemplates(testId, additionalReportText, add
   }
 }
 
-function imagingRoleForCategory(category) {
-  const categoryRoles = {
-    "CT Scan": ROLES.CT_TECHNICIAN,
-    Radiology: ROLES.USG_TECHNICIAN,
-    MRI: ROLES.MRI_TECHNICIAN,
-  };
-  return categoryRoles[category] || null;
-}
-
-function canManageImagingCategory(user, category) {
-  if ([ROLES.SUPERADMIN, ROLES.ADMIN].includes(user?.role)) {
-    return true;
+function requestedModalities(user, value) {
+  const key = String(value || "").trim().toLowerCase();
+  const allowed = getAllowedModalities(user);
+  if (key !== "all" && !MODALITIES.some((modality) => modality.key === key)) {
+    throw httpError("Choose a valid diagnostic department", 400);
   }
-
-  return user?.role === imagingRoleForCategory(category);
+  if (!allowed.length || (key !== "all" && !allowed.includes(key))) {
+    throw httpError("You can only access studies for your assigned modalities", 403);
+  }
+  return new Set(key === "all" ? allowed : [key]);
 }
+
+function studiesForModalities(studies, allowed) {
+  return studies.flatMap((study) => {
+    const modality = getImagingDepartmentForStudy(study.category, study.test_name)?.key;
+    return allowed.has(modality) ? [{ ...study, modality }] : [];
+  });
+}
+
+function canManageImagingCategory(user, category, testName) {
+  return getAllowedModalities(user).includes(getImagingDepartmentForStudy(category, testName)?.key);
+}
+
+async function getImagingStudy(visitTestId) {
+  return get(
+    `SELECT vt.id, vt.scan_done, vt.status AS visit_test_status, t.category,
+            t.name AS test_name, v.id AS visit_id, v.bill_no, v.created_at AS registered_at, v.patient_portal_token,
+            p.id AS patient_id, p.patient_code, p.name AS patient_name, p.age, p.gender, d.name AS doctor_name,
+            v.sample_source, COALESCE(NULLIF(v.associate_label, ''), a.name) AS associate_name,
+            itr.id AS text_report_id, itr.title AS text_report_title,
+            itr.report_text AS text_report_text, itr.status AS text_report_status,
+            itr.updated_at AS text_report_updated_at, itr.finalized_at AS text_report_finalized_at
+       FROM visit_tests vt
+       JOIN visits v ON v.id = vt.visit_id
+       JOIN patients p ON p.id = v.patient_id
+       JOIN tests t ON t.id = vt.test_id
+       LEFT JOIN doctors d ON d.id = v.doctor_id
+       LEFT JOIN associates a ON a.id = v.associate_id
+       LEFT JOIN imaging_text_reports itr ON itr.visit_test_id = vt.id
+      WHERE vt.id = ?`,
+    [visitTestId]
+  );
+}
+
+async function ensureImagingStudyPortalToken(study) {
+  if (study.patient_portal_token) return study.patient_portal_token;
+  const token = createPatientPortalToken();
+  await run("UPDATE visits SET patient_portal_token = ? WHERE id = ?", [token, study.visit_id]);
+  study.patient_portal_token = token;
+  return token;
+}
+
 
 function sanitizeImagingFileName(fileName) {
   const cleaned = String(fileName || "report")
@@ -125,12 +178,16 @@ visitRouter.get("/ct-scans", allowRoles(ROLES.ADMIN, ROLES.CT_TECHNICIAN), async
         irf.id AS report_file_id,
         irf.original_name AS report_file_name,
         irf.mime_type AS report_file_mime_type,
-        irf.uploaded_at AS report_uploaded_at
+        irf.uploaded_at AS report_uploaded_at,
+        itr.id AS text_report_id,
+        itr.status AS text_report_status,
+        itr.updated_at AS text_report_updated_at
       FROM visit_tests vt
       JOIN visits v ON v.id = vt.visit_id
       JOIN patients p ON p.id = v.patient_id
       JOIN tests t ON t.id = vt.test_id
       LEFT JOIN imaging_report_files irf ON irf.visit_test_id = vt.id
+      LEFT JOIN imaging_text_reports itr ON itr.visit_test_id = vt.id
       WHERE t.category = 'CT Scan'
         AND v.created_at >= DATE('now', '-2 days')
       ORDER BY datetime(v.created_at) ASC, v.id ASC
@@ -143,7 +200,10 @@ visitRouter.get("/ct-scans", allowRoles(ROLES.ADMIN, ROLES.CT_TECHNICIAN), async
 
 visitRouter.get("/usg-scans", allowRoles(ROLES.ADMIN, ROLES.USG_TECHNICIAN), async (req, res, next) => {
   try {
-    const visits = await all(`
+    // Do not rely only on the legacy "Radiology" category. Laboratories can
+    // add an USG service from the catalogue with a different category, and a
+    // name such as "USG Whole Abdomen" must still reach the USG queue.
+    const candidates = await all(`
       SELECT
         v.id AS visit_id,
         v.bill_no,
@@ -154,19 +214,24 @@ visitRouter.get("/usg-scans", allowRoles(ROLES.ADMIN, ROLES.USG_TECHNICIAN), asy
         vt.id AS visit_test_id,
         vt.scan_done,
         t.name AS test_name,
+        t.category,
         irf.id AS report_file_id,
         irf.original_name AS report_file_name,
         irf.mime_type AS report_file_mime_type,
-        irf.uploaded_at AS report_uploaded_at
+        irf.uploaded_at AS report_uploaded_at,
+        itr.id AS text_report_id,
+        itr.status AS text_report_status,
+        itr.updated_at AS text_report_updated_at
       FROM visit_tests vt
       JOIN visits v ON v.id = vt.visit_id
       JOIN patients p ON p.id = v.patient_id
       JOIN tests t ON t.id = vt.test_id
       LEFT JOIN imaging_report_files irf ON irf.visit_test_id = vt.id
-      WHERE t.category = 'Radiology'
-        AND v.created_at >= DATE('now', '-2 days')
+      LEFT JOIN imaging_text_reports itr ON itr.visit_test_id = vt.id
+      WHERE v.created_at >= DATE('now', '-2 days')
       ORDER BY datetime(v.created_at) ASC, v.id ASC
     `);
+    const visits = candidates.filter((study) => getImagingDepartmentForStudy(study.category, study.test_name)?.key === "usg");
     res.json({ visits });
   } catch (error) {
     next(error);
@@ -189,12 +254,16 @@ visitRouter.get("/mri-scans", allowRoles(ROLES.ADMIN, ROLES.MRI_TECHNICIAN), asy
         irf.id AS report_file_id,
         irf.original_name AS report_file_name,
         irf.mime_type AS report_file_mime_type,
-        irf.uploaded_at AS report_uploaded_at
+        irf.uploaded_at AS report_uploaded_at,
+        itr.id AS text_report_id,
+        itr.status AS text_report_status,
+        itr.updated_at AS text_report_updated_at
       FROM visit_tests vt
       JOIN visits v ON v.id = vt.visit_id
       JOIN patients p ON p.id = v.patient_id
       JOIN tests t ON t.id = vt.test_id
       LEFT JOIN imaging_report_files irf ON irf.visit_test_id = vt.id
+      LEFT JOIN imaging_text_reports itr ON itr.visit_test_id = vt.id
       WHERE t.category = 'MRI'
         AND v.created_at >= DATE('now', '-2 days')
       ORDER BY datetime(v.created_at) ASC, v.id ASC
@@ -205,11 +274,32 @@ visitRouter.get("/mri-scans", allowRoles(ROLES.ADMIN, ROLES.MRI_TECHNICIAN), asy
   }
 });
 
-visitRouter.patch("/tests/:visitTestId/scan-status", allowRoles(ROLES.ADMIN, ROLES.CT_TECHNICIAN, ROLES.USG_TECHNICIAN, ROLES.MRI_TECHNICIAN), async (req, res, next) => {
+visitRouter.get("/diagnostic-queue", allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES), async (req, res, next) => {
+  try {
+    const allowed = requestedModalities(req.user, req.query.department);
+    const candidates = await all(`
+      SELECT v.id AS visit_id, v.bill_no, v.created_at, p.name AS patient_name, p.age, p.gender,
+             vt.id AS visit_test_id, vt.scan_done, t.name AS test_name, t.category,
+             irf.id AS report_file_id, irf.original_name AS report_file_name, irf.mime_type AS report_file_mime_type,
+             irf.uploaded_at AS report_uploaded_at, itr.id AS text_report_id, itr.status AS text_report_status
+        FROM visit_tests vt
+        JOIN visits v ON v.id = vt.visit_id JOIN patients p ON p.id = v.patient_id JOIN tests t ON t.id = vt.test_id
+        LEFT JOIN imaging_report_files irf ON irf.visit_test_id = vt.id
+        LEFT JOIN imaging_text_reports itr ON itr.visit_test_id = vt.id
+       WHERE v.created_at >= DATE('now', '-2 days')
+       ORDER BY datetime(v.created_at) ASC, v.id ASC
+    `);
+    res.json({ visits: studiesForModalities(candidates, allowed) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+visitRouter.patch("/tests/:visitTestId/scan-status", allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES), async (req, res, next) => {
   try {
     const { scanDone } = req.body;
     const scan = await get(
-      `SELECT vt.id, t.category
+      `SELECT vt.id, t.category, t.name AS test_name
        FROM visit_tests vt
        JOIN tests t ON t.id = vt.test_id
        WHERE vt.id = ?`,
@@ -220,7 +310,7 @@ visitRouter.patch("/tests/:visitTestId/scan-status", allowRoles(ROLES.ADMIN, ROL
       throw httpError("Study not found", 404);
     }
 
-    if (!canManageImagingCategory(req.user, scan.category)) {
+    if (!canManageImagingCategory(req.user, scan.category, scan.test_name)) {
       throw httpError("You can only update studies for your department", 403);
     }
 
@@ -245,7 +335,7 @@ visitRouter.patch("/tests/:visitTestId/scan-status", allowRoles(ROLES.ADMIN, ROL
 
 visitRouter.put(
   "/tests/:visitTestId/imaging-report",
-  allowRoles(ROLES.ADMIN, ROLES.CT_TECHNICIAN, ROLES.USG_TECHNICIAN, ROLES.MRI_TECHNICIAN),
+  allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
   async (req, res, next) => {
     try {
       const study = await get(
@@ -260,7 +350,7 @@ visitRouter.put(
         throw httpError("Study not found", 404);
       }
 
-      if (!canManageImagingCategory(req.user, study.category)) {
+      if (!canManageImagingCategory(req.user, study.category, study.test_name)) {
         throw httpError("You can only upload reports for your department", 403);
       }
 
@@ -322,20 +412,244 @@ visitRouter.put(
 );
 
 visitRouter.get(
+  "/imaging-text-reports/pending",
+  allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
+  async (req, res, next) => {
+    try {
+      const allowed = requestedModalities(req.user, req.query.department);
+      const candidates = await all(
+        `SELECT vt.id AS visit_test_id, vt.status AS visit_test_status, v.bill_no, v.created_at,
+                p.name AS patient_name, p.age, p.gender, t.name AS test_name, t.category,
+                itr.id AS text_report_id, itr.title AS text_report_title,
+                itr.status AS text_report_status, itr.updated_at AS text_report_updated_at
+           FROM visit_tests vt
+           JOIN visits v ON v.id = vt.visit_id
+           JOIN patients p ON p.id = v.patient_id
+           JOIN tests t ON t.id = vt.test_id
+           LEFT JOIN imaging_text_reports itr ON itr.visit_test_id = vt.id
+          WHERE COALESCE(vt.scan_done, 0) = 1
+            AND (itr.id IS NULL OR itr.status <> 'finalized')
+          ORDER BY CASE WHEN itr.id IS NULL THEN 0 ELSE 1 END, datetime(v.created_at) ASC, vt.id ASC`
+      );
+      const studies = studiesForModalities(candidates, allowed);
+      res.json({ studies });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+visitRouter.get(
+  "/tests/:visitTestId/imaging-text-report",
+  allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
+  async (req, res, next) => {
+    try {
+      const study = await getImagingStudy(req.params.visitTestId);
+      if (!study) throw httpError("Study not found", 404);
+      if (!canManageImagingCategory(req.user, study.category, study.test_name)) {
+        throw httpError("You can only view reports for your department", 403);
+      }
+      const portalToken = await ensureImagingStudyPortalToken(study);
+      const businessSettings = await getBusinessSettings({ includeLetterhead: true, includeBusinessLogo: true });
+      const digitalReportUrl = getPatientPortalImagingTextReportUrl(
+        req, portalToken, businessSettings.patientPortalBaseUrl, study.id
+      );
+      study.modality = getImagingDepartmentForStudy(study.category, study.test_name)?.key;
+      res.json({ study, reportOutput: imagingReportOutputAccess(req.user), report: study.text_report_id ? {
+        id: study.text_report_id,
+        title: study.text_report_title,
+        reportText: study.text_report_text,
+        status: study.text_report_status,
+        updatedAt: study.text_report_updated_at,
+        finalizedAt: study.text_report_finalized_at,
+      } : null, editorHeader: {
+        businessName: businessSettings.businessName,
+        address: businessSettings.address,
+        phone: businessSettings.phone,
+        letterheadDataUrl: businessSettings.letterheadDataUrl || "",
+        defaultReportIncludesLetterhead: businessSettings.defaultReportIncludesLetterhead,
+        reportHeaderSpaceMm: businessSettings.reportHeaderSpaceMm,
+        reportFooterSpaceMm: businessSettings.reportFooterSpaceMm,
+        businessLogoDataUrl: businessSettings.businessLogoDataUrl || "",
+        qrCodeDataUrl: buildQrCodeDataUrl(digitalReportUrl),
+        barcodeDataUrl: buildBarcodeDataUrl(study.bill_no),
+        digitalReportUrl,
+      } });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+visitRouter.put(
+  "/tests/:visitTestId/imaging-text-report",
+  allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
+  async (req, res, next) => {
+    try {
+      const study = await getImagingStudy(req.params.visitTestId);
+      if (!study) throw httpError("Study not found", 404);
+      if (!canManageImagingCategory(req.user, study.category, study.test_name)) {
+        throw httpError("You can only prepare reports for your department", 403);
+      }
+      if (!study.scan_done) {
+        throw httpError("Mark the study as done before preparing its report", 400);
+      }
+
+      const title = String(req.body?.title || study.test_name || "").trim().slice(0, 180);
+      const rawReportText = String(req.body?.reportText || "");
+      if (rawReportText.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
+      const reportText = sanitizeStoredReport(rawReportText);
+      const status = req.body?.status === "finalized" ? "finalized" : "draft";
+      if (!title) throw httpError("Enter a report title", 400);
+      if (reportText.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
+      if (status === "finalized" && !reportText) throw httpError("Enter the report before finalizing it", 400);
+
+      await transaction(async () => {
+        await run(
+          `INSERT INTO imaging_text_reports (
+             visit_test_id, title, report_text, status, created_by, updated_by, updated_at, finalized_at
+           ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CASE WHEN ? = 'finalized' THEN CURRENT_TIMESTAMP ELSE NULL END)
+           ON CONFLICT(visit_test_id) DO UPDATE SET
+             title = excluded.title,
+             report_text = excluded.report_text,
+             status = excluded.status,
+             updated_by = excluded.updated_by,
+             updated_at = CURRENT_TIMESTAMP,
+             finalized_at = CASE WHEN excluded.status = 'finalized' THEN CURRENT_TIMESTAMP ELSE imaging_text_reports.finalized_at END`,
+          [study.id, title, reportText, status, req.user.id, req.user.id, status]
+        );
+        if (status === "finalized") {
+          await run(
+            "UPDATE visit_tests SET status = 'reported', finalized_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [study.id]
+          );
+        }
+      });
+
+      const report = await get(
+        `SELECT id, title, report_text, status, updated_at, finalized_at
+           FROM imaging_text_reports WHERE visit_test_id = ?`,
+        [study.id]
+      );
+      await logAction({
+        userId: req.user.id,
+        action: status === "finalized" ? "imaging_text_report_finalized" : "imaging_text_report_saved",
+        entityType: "visit_test",
+        entityId: study.id,
+        meta: { testName: study.test_name, category: study.category },
+      });
+      res.json({ ok: true, report: {
+        id: report.id,
+        title: report.title,
+        reportText: report.report_text,
+        status: report.status,
+        updatedAt: report.updated_at,
+        finalizedAt: report.finalized_at,
+      } });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+visitRouter.post(
+  "/tests/:visitTestId/imaging-text-report/output",
+  allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
+  async (req, res, next) => {
+    try {
+      const { action, includeLetterhead = null, reportText: editorText } = req.body || {};
+      const permission = imagingReportOutputPermissions.get(action);
+      if (!permission) throw httpError("Choose a valid report action", 400);
+      if (!hasPermission(req.user, permission)) throw httpError("Permission denied for this report action", 403);
+      if (includeLetterhead !== null && typeof includeLetterhead !== "boolean") {
+        throw httpError("Choose whether to include the letterhead", 400);
+      }
+
+      const study = await getImagingStudy(req.params.visitTestId);
+      if (!study) throw httpError("Study not found", 404);
+      if (!canManageImagingCategory(req.user, study.category, study.test_name)) {
+        throw httpError("You can only access reports for your department", 403);
+      }
+      if (action === "whatsapp" && study.text_report_status !== "finalized") {
+        throw httpError("Finalize the report before sharing it on WhatsApp", 409);
+      }
+
+      const raw = String((action === "whatsapp" ? study.text_report_text : editorText ?? study.text_report_text) || "");
+      if (raw.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
+      const reportText = sanitizeStoredReport(raw);
+      if (!reportText) throw httpError("Enter report findings before exporting", 400);
+      const businessSettings = await getBusinessSettings({ includeLetterhead: true });
+      const portalToken = await ensureImagingStudyPortalToken(study);
+      const reportUrl = getPatientPortalImagingTextReportUrl(req, portalToken, businessSettings.patientPortalBaseUrl, study.id);
+      const html = buildImagingTextReportHtml({
+        study,
+        report: {
+          title: study.text_report_title,
+          report_text: reportText,
+          finalized_at: study.text_report_status === "finalized" ? study.text_report_finalized_at : null,
+        },
+        businessSettings,
+        digitalReportUrl: reportUrl,
+        includeLetterhead,
+        output: true,
+      });
+      const contact = action === "whatsapp" ? await get("SELECT phone FROM patients WHERE id = ?", [study.patient_id]) : null;
+      if (action === "print") {
+        const recorded = await run(
+          `INSERT INTO logs (user_id, action, entity_type, entity_id, created_at)
+           SELECT ?, 'imaging_report_print_requested', 'visit_test', ?, CURRENT_TIMESTAMP
+           WHERE ? OR NOT EXISTS (
+             SELECT 1 FROM logs
+             WHERE user_id = ? AND action = 'imaging_report_print_requested'
+               AND entity_type = 'visit_test' AND entity_id = ?
+           )`,
+          [req.user.id, String(study.id), req.user.accessControls?.[ACCESS_CONTROLS.MULTIPLE_REPORT_PRINT] ? 1 : 0, req.user.id, String(study.id)]
+        );
+        if (!recorded.changes) throw httpError("Multiple report printing not allowed for this user", 403);
+      } else {
+        await logAction({
+          userId: req.user.id,
+          action: `imaging_report_${action}_requested`,
+          entityType: "visit_test",
+          entityId: study.id,
+        });
+      }
+      res.set("Cache-Control", "no-store");
+      res.json({
+        html,
+        fileName: `${sanitizeImagingFileName(`Report_${study.bill_no}_${study.test_name}`)}.pdf`,
+        layout: { header: businessSettings.reportHeaderSpaceMm, footer: businessSettings.reportFooterSpaceMm },
+        ...(action === "whatsapp" ? { whatsapp: {
+          phone: contact?.phone || "", patientName: study.patient_name, billNo: study.bill_no, reportUrl,
+        } } : {}),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+visitRouter.get(
   "/tests/:visitTestId/imaging-report",
   allowRoles(ROLES.ADMIN, ROLES.MANAGER, ROLES.RECEPTIONIST, ...TECHNICIAN_ROLES),
   allowAnyPermission(PERMISSIONS.VIEW_REPORTS, PERMISSIONS.MANAGE_BILLING),
   async (req, res, next) => {
     try {
       const reportFile = await get(
-        `SELECT original_name, mime_type, file_data
-         FROM imaging_report_files
-         WHERE visit_test_id = ?`,
+        `SELECT irf.original_name, irf.mime_type, irf.file_data, t.category, t.name AS test_name
+         FROM imaging_report_files irf
+         JOIN visit_tests vt ON vt.id = irf.visit_test_id
+         LEFT JOIN tests t ON t.id = vt.test_id
+         WHERE irf.visit_test_id = ?`,
         [req.params.visitTestId]
       );
 
       if (!reportFile) {
         throw httpError("No uploaded imaging report was found", 404);
+      }
+      if (req.user.role === ROLES.DIAGNOSTIC_TECHNICIAN
+        && !canManageImagingCategory(req.user, reportFile.category, reportFile.test_name)) {
+        throw httpError("You can only access reports for your department", 403);
       }
 
       const safeFileName = sanitizeImagingFileName(reportFile.original_name).replace(/"/g, "_");
@@ -1302,19 +1616,9 @@ visitRouter.post(
       ]
     );
 
-    let technicians = [];
-    if (TECHNICIAN_ROLES.includes(req.user.role)) {
-      technicians = [{ id: req.user.id }];
-    } else {
-      technicians = await all(
-        `SELECT id FROM users WHERE role IN (${TECHNICIAN_ROLES.map(() => "?").join(",")}) AND active = 1 ORDER BY id ASC`,
-        TECHNICIAN_ROLES
-      );
-    }
-
     for (let index = 0; index < tests.length; index += 1) {
-      const assigned = technicians.length ? technicians[index % technicians.length].id : null;
       const test = tests[index];
+      const assigned = await getAssignedTechnicianId(test, index);
       await run(
         `INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name, custom_test_name, custom_test_price)
          VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
@@ -1348,7 +1652,7 @@ visitRouter.post(
 visitRouter.get(
   "/test-addition-suggestions/:testId",
   allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
-  allowPermissions(PERMISSIONS.ENTER_RESULTS),
+  allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS),
   async (req, res, next) => {
     try {
       const testId = Number(req.params.testId);
@@ -1390,7 +1694,7 @@ visitRouter.get(
 visitRouter.post(
   "/:id/results",
   allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
-  allowPermissions(PERMISSIONS.ENTER_RESULTS),
+  allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS),
   async (req, res, next) => {
   try {
     const { visitTestId, parameters = [], additionalReportText, additionalReportRows } = req.body;
@@ -1434,6 +1738,9 @@ visitRouter.post(
       return res.status(404).json({ message: "Assigned test not found" });
     }
     if (isBillingOnlyTest(visitTest)) return res.status(400).json({ message: BILLING_ONLY_MESSAGE });
+    if (!isPathologyTest(visitTest.custom_test_name || visitTest.name, visitTest.category)) {
+      return res.status(400).json({ message: "Results can only be entered here for pathology tests" });
+    }
 
     if (TECHNICIAN_ROLES.includes(req.user.role) && visitTest.assigned_to && visitTest.assigned_to !== req.user.id) {
       return res.status(403).json({ message: "This test is not assigned to you" });
@@ -1542,7 +1849,7 @@ visitRouter.post(
 visitRouter.post(
   "/:id/finalize-report",
   allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
-  allowPermissions(PERMISSIONS.FINALIZE_REPORTS),
+  allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS, PERMISSIONS.FINALIZE_REPORTS),
   async (req, res, next) => {
   try {
     const visit = await get("SELECT * FROM visits WHERE id = ?", [req.params.id]);

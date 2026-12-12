@@ -79,6 +79,37 @@
         </div>
       </section>
 
+      <section id="technician-overview" class="panel" hidden>
+        <div class="section-title">
+          <div>
+            <h2 id="technicianOverviewTitle">Overview</h2>
+            <span id="technicianOverviewDescription">Department activity from the last 48 hours</span>
+          </div>
+        </div>
+        <div class="stats-grid technician-department-stats">
+          <div class="metric-card">
+            <h3>Total studies</h3>
+            <div class="stat-value" id="technicianOverviewTotal">0</div>
+            <div class="helper">Registered during the last 48 hours</div>
+          </div>
+          <div class="metric-card">
+            <h3>Completed studies</h3>
+            <div class="stat-value" id="technicianOverviewDone">0</div>
+            <div class="helper">Marked done by the department</div>
+          </div>
+          <div class="metric-card">
+            <h3>Reports pending</h3>
+            <div class="stat-value" id="technicianOverviewReportPending">0</div>
+            <div class="helper">Completed studies awaiting final report</div>
+          </div>
+          <div class="metric-card">
+            <h3>Reports finalized</h3>
+            <div class="stat-value" id="technicianOverviewFinalized">0</div>
+            <div class="helper">Finalized during the last 48 hours</div>
+          </div>
+        </div>
+      </section>
+
       <section id="test-catalog" class="panel reception-catalogue-workspace" hidden>
         <iframe
           id="receptionTestCatalogueFrame"

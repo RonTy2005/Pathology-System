@@ -16,9 +16,10 @@ function escapeImagingReportText(value) {
   }[character]));
 }
 
-function imagingReportControls(study) {
+function imagingReportControls(study, { viewUploaded = true } = {}) {
   const studyId = Number(study.visit_test_id);
   const reportUploaded = Boolean(study.report_file_id);
+  const textReportPrepared = Boolean(study.text_report_id);
   const canUpload = Boolean(study.scan_done);
   const fileInputId = `imaging-report-file-${studyId}`;
   const reportDescription = reportUploaded
@@ -28,7 +29,13 @@ function imagingReportControls(study) {
   return `
     <div class="imaging-report-controls">
       ${reportDescription}
-      ${reportUploaded ? `<button type="button" class="secondary-btn" data-open-imaging-report="${studyId}">View report</button>` : ""}
+      ${reportUploaded && viewUploaded ? `<button type="button" class="secondary-btn" data-open-imaging-report="${studyId}">View report</button>` : ""}
+      <button
+        type="button"
+        class="${textReportPrepared ? "ghost-btn" : "secondary-btn"}"
+        data-open-imaging-text-report="${studyId}"
+        ${canUpload ? "" : "disabled title=\"Mark the study done first\""}
+      >${textReportPrepared ? "Edit typed report" : "Prepare typed report"}</button>
       <button
         type="button"
         class="${reportUploaded ? "ghost-btn" : "primary-btn"}"
@@ -136,5 +143,15 @@ function bindImagingReportControls(container, refresh) {
 
   container.querySelectorAll("button[data-open-imaging-report]").forEach((button) => {
     button.addEventListener("click", () => openImagingReport(button.dataset.openImagingReport));
+  });
+
+  container.querySelectorAll("button[data-open-imaging-text-report]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (typeof window.openImagingTextReport !== "function") {
+        alert("The typed report editor is not available. Please refresh the page.");
+        return;
+      }
+      window.openImagingTextReport({ visit_test_id: button.dataset.openImagingTextReport });
+    });
   });
 }

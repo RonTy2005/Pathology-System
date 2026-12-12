@@ -86,9 +86,11 @@
       gap: 16px;
       margin-bottom: 24px;
     }
+    #overview #statsRow { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (max-width: 900px) { #overview #statsRow { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   </style>
 </head>
-<body>
+<body data-imaging-department="usg">
   <div class="app-shell">
     <aside class="sidebar">
       <div>
@@ -96,10 +98,16 @@
         <div class="sidebar-subtitle">USG Department</div>
       </div>
       <nav class="sidebar-nav">
-        <a href="#usg-queue" class="active">USG Scan Queue</a>
-        <a href="reception.html#new-visit" data-requires-permissions="manage_patients,manage_billing" hidden>Patient Registration</a>
-        <a href="reception.html#patient-management" data-requires-permissions="manage_patients" hidden>Patient Management</a>
-        <a href="reception.html#reports" data-requires-any-permission="view_reports,print_reports,download_reports" hidden>Reports</a>
+          <a href="#overview">Overview</a>
+        <a href="#usg-queue" class="active" data-imaging-view="queue">USG Scan Queue</a>
+        <a href="#report-maker" data-imaging-view="report-maker">Prepare Reports</a>
+        <a href="reception.html#new-visit" data-requires-permissions="manage_patients" hidden>New Patient</a>
+        <a href="reception.html#patient-management" data-requires-any-permission="manage_patients,manage_billing" hidden>Patient Management</a>
+        <a href="reception.html#billing" data-requires-permissions="manage_billing" hidden>Billing</a>
+        <a href="reception.html#results-entry" data-requires-permissions="enter_blood_results" hidden>Enter Results</a>
+        <a href="reception.html#reports" data-requires-any-permission="view_reports,print_reports,download_reports,share_whatsapp_pdf" hidden>Reports</a>
+        <a href="reception.html#due-collection" data-requires-permissions="collect_due_payments" hidden>Due Collection</a>
+        <a href="reception.html#price-inquiry" data-requires-permissions="manage_billing" hidden>Price Inquiry</a>
       </nav>
       <button class="secondary-btn" id="logoutBtn">Logout</button>
     </aside>
@@ -116,7 +124,19 @@
         </div>
       </header>
 
-      <section id="usg-queue" class="panel">
+      <section id="overview" class="panel" hidden>
+        <div class="section-title tight">
+          <div><h2>Overview</h2><span>USG studies assigned to this workspace during the last 48 hours</span></div>
+        </div>
+        <div id="statsRow">
+          <div class="metric-card"><h3>USG Studies</h3><div class="stat-value" id="overviewTotal" style="font-size: 2.2rem; font-weight: 800; margin-top: 12px; color: var(--primary);">0</div></div>
+          <div class="metric-card"><h3>Scan Completed</h3><div class="stat-value" id="overviewDone" style="font-size: 2.2rem; font-weight: 800; margin-top: 12px; color: #10b981;">0</div></div>
+          <div class="metric-card"><h3>Report Pending</h3><div class="stat-value" id="overviewReportPending" style="font-size: 2.2rem; font-weight: 800; margin-top: 12px; color: var(--accent);">0</div></div>
+          <div class="metric-card"><h3>Reports Finalized</h3><div class="stat-value" id="overviewFinalized" style="font-size: 2.2rem; font-weight: 800; margin-top: 12px; color: #0f766e;">0</div></div>
+        </div>
+      </section>
+
+      <section id="usg-queue" class="panel" data-imaging-panel="queue">
         <div id="statsRow">
           <div class="metric-card">
             <h3>Total Scans Today</h3>
@@ -141,11 +161,21 @@
           <div class="loader-container"><div class="loader"></div></div>
         </div>
       </section>
+
+      <section id="report-maker" class="panel" data-imaging-panel="report-maker" hidden>
+        <div class="section-title">
+          <div><h2>Prepare USG Report</h2><span>Type and save a report for a completed USG study.</span></div>
+          <button type="button" class="secondary-btn" id="backToImagingQueue">Back to scan queue</button>
+        </div>
+        <div class="imaging-report-maker-layout"><aside class="imaging-report-picker"><label class="imaging-report-search"><span>Search patient</span><input id="imagingReportPatientSearch" type="search" placeholder="Patient name, bill, or test" autocomplete="off"></label><div id="imagingPendingReports" class="imaging-pending-reports"></div></aside><div id="imagingReportEditor"></div></div>
+      </section>
     </main>
   </div>
 
   <script src="scripts/common.js"></script>
   <script src="scripts/imaging-report-upload.js"></script>
+  <script src="scripts/imaging-report-content.js"></script>
+  <script src="scripts/imaging-report-maker.js"></script>
   <script src="scripts/usg_technician.js"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@
     // Image-guided specimen examinations remain laboratory tests. CT can also
     // mean clotting time; do not classify it by the two-letter abbreviation.
     if (/(biopsy|histopath|histology|cytology|fnac|clottingtime)/.test(name)) return false;
-    if (['xray', 'mri', 'ct', 'ctscan', 'usg', 'ultrasound', 'ultrasonography', 'radiology', 'imaging'].includes(category)) return true;
+    if (['xray', 'mri', 'ct', 'ctscan', 'usg', 'ultrasound', 'ultrasonography', 'radiology', 'imaging', 'otherdiagnostic'].includes(category)) return true;
     return /xray|ctscan|computedtomography|computerisedtomography|computerizedtomography|magneticresonance|ultrasound|ultrasonograph/.test(name)
       || /\b(mri|usg)\b/i.test(label)
       || /^(mri|usg)/.test(name)

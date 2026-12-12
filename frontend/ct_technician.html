@@ -88,7 +88,7 @@
     }
   </style>
 </head>
-<body>
+<body data-imaging-department="ct">
   <div class="app-shell">
     <aside class="sidebar">
       <div>
@@ -96,10 +96,15 @@
         <div class="sidebar-subtitle">CT Scan Department</div>
       </div>
       <nav class="sidebar-nav">
-        <a href="#ct-queue" class="active">CT Scan Queue</a>
-        <a href="reception.html#new-visit" data-requires-permissions="manage_patients,manage_billing" hidden>Patient Registration</a>
-        <a href="reception.html#patient-management" data-requires-permissions="manage_patients" hidden>Patient Management</a>
-        <a href="reception.html#reports" data-requires-any-permission="view_reports,print_reports,download_reports" hidden>Reports</a>
+        <a href="#ct-queue" class="active" data-imaging-view="queue">CT Scan Queue</a>
+        <a href="#report-maker" data-imaging-view="report-maker">Prepare Reports</a>
+        <a href="reception.html#new-visit" data-requires-permissions="manage_patients" hidden>New Patient</a>
+        <a href="reception.html#patient-management" data-requires-any-permission="manage_patients,manage_billing" hidden>Patient Management</a>
+        <a href="reception.html#billing" data-requires-permissions="manage_billing" hidden>Billing</a>
+        <a href="reception.html#results-entry" data-requires-permissions="enter_blood_results" hidden>Enter Results</a>
+        <a href="reception.html#reports" data-requires-any-permission="view_reports,print_reports,download_reports,share_whatsapp_pdf" hidden>Reports</a>
+        <a href="reception.html#due-collection" data-requires-permissions="collect_due_payments" hidden>Due Collection</a>
+        <a href="reception.html#price-inquiry" data-requires-permissions="manage_billing" hidden>Price Inquiry</a>
       </nav>
       <button class="secondary-btn" id="logoutBtn">Logout</button>
     </aside>
@@ -116,7 +121,7 @@
         </div>
       </header>
 
-      <section id="ct-queue" class="panel">
+      <section id="ct-queue" class="panel" data-imaging-panel="queue">
         <div id="statsRow">
           <div class="metric-card">
             <h3>Total Scans Today</h3>
@@ -141,11 +146,21 @@
           <div class="loader-container"><div class="loader"></div></div>
         </div>
       </section>
+
+      <section id="report-maker" class="panel" data-imaging-panel="report-maker" hidden>
+        <div class="section-title">
+          <div><h2>Prepare CT Report</h2><span>Type and save a report for a completed CT study.</span></div>
+          <button type="button" class="secondary-btn" id="backToImagingQueue">Back to scan queue</button>
+        </div>
+        <div class="imaging-report-maker-layout"><aside class="imaging-report-picker"><label class="imaging-report-search"><span>Search patient</span><input id="imagingReportPatientSearch" type="search" placeholder="Patient name, bill, or test" autocomplete="off"></label><div id="imagingPendingReports" class="imaging-pending-reports"></div></aside><div id="imagingReportEditor"></div></div>
+      </section>
     </main>
   </div>
 
   <script src="scripts/common.js"></script>
   <script src="scripts/imaging-report-upload.js"></script>
+  <script src="scripts/imaging-report-content.js"></script>
+  <script src="scripts/imaging-report-maker.js"></script>
   <script src="scripts/ct_technician.js"></script>
 </body>
 </html>

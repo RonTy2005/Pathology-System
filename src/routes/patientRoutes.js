@@ -7,6 +7,7 @@ const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES } =
 const { expandTestBundleConfigs } = require("../services/testBundleService");
 const { materializeRegistrationTests } = require("../services/registrationTestService");
 const { createPatientPortalToken } = require("../utils/patientPortal");
+const { getAssignedTechnicianId } = require("../services/testAssignmentService");
 
 const patientRouter = express.Router();
 
@@ -106,19 +107,9 @@ async function createRegistrationVisit({ patientId, tests: testConfigs, user, am
     ]
   );
 
-  let technicians = [];
-  if (TECHNICIAN_ROLES.includes(user.role)) {
-    technicians = [{ id: user.id }];
-  } else {
-    technicians = await all(
-      `SELECT id FROM users WHERE role IN (${TECHNICIAN_ROLES.map(() => '?').join(',')}) AND active = 1 ORDER BY id ASC`,
-      TECHNICIAN_ROLES
-    );
-  }
-
   for (let index = 0; index < tests.length; index += 1) {
-    const assigned = technicians.length ? technicians[index % technicians.length].id : null;
     const test = tests[index];
+    const assigned = await getAssignedTechnicianId(test, index);
     await run(
       `INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name, custom_test_name, custom_test_price)
        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
@@ -456,20 +447,11 @@ patientRouter.patch("/:id", async (req, res, next) => {
         const expandedTestConfigs = await expandTestBundleConfigs(materializedTests.testConfigs);
         toAdd = expandedTestConfigs.filter(t => t.isCustom || !existingTestIds.includes(t.id));
         if (toAdd.length) {
-          let technicians = [];
-          if (TECHNICIAN_ROLES.includes(req.user.role)) {
-            technicians = [{ id: req.user.id }];
-          } else {
-            technicians = await all(
-              `SELECT id FROM users WHERE role IN (${TECHNICIAN_ROLES.map(() => "?").join(",")}) AND active = 1 ORDER BY id ASC`,
-              TECHNICIAN_ROLES
-            );
-          }
           const base = existingTestIds.length;
           for (let i = 0; i < toAdd.length; i++) {
             const config = toAdd[i];
             if (config.isCustom) {
-              const assigned = technicians.length ? technicians[(base + i) % technicians.length].id : null;
+              const assigned = null;
               await run(
                 "INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name, custom_test_name, custom_test_price) VALUES (?, NULL, ?, 'pending', 1, ?, ?, ?)",
                 [latestVisit.id, assigned, config.externalLabName || null, config.customName, config.customPrice]
@@ -477,7 +459,7 @@ patientRouter.patch("/:id", async (req, res, next) => {
             } else {
               const test = await get("SELECT * FROM tests WHERE id = ? AND active = 1", [config.id]);
               if (test) {
-                const assigned = technicians.length ? technicians[(base + i) % technicians.length].id : null;
+                const assigned = await getAssignedTechnicianId({ ...test, isOutside: config.isOutside }, base + i);
                 await run(
                   "INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name) VALUES (?, ?, ?, 'pending', ?, ?)",
                   [latestVisit.id, test.id, assigned, config.isOutside ? 1 : 0, config.externalLabName || null]
