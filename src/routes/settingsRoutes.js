@@ -99,6 +99,22 @@ settingsRouter.get("/business", authRequired, allowRoles(ROLES.SUPERADMIN), asyn
   }
 });
 
+settingsRouter.get('/business/cloud-sync', authRequired, allowRoles(ROLES.SUPERADMIN), async (_req, res, next) => {
+  try {
+    const service = require('../services/cloudSyncRuntime').getCloudSyncService();
+    res.json(service ? await service.status() : { enabled: false });
+  } catch (error) { next(error); }
+});
+
+settingsRouter.post('/business/cloud-sync/retry', authRequired, allowRoles(ROLES.SUPERADMIN), async (_req, res, next) => {
+  try {
+    const service = require('../services/cloudSyncRuntime').getCloudSyncService();
+    if (!service) return res.status(503).json({ message: 'Cloud sync is unavailable.' });
+    service.retryNow().catch(() => {});
+    res.json({ queued: true });
+  } catch (error) { next(error); }
+});
+
 settingsRouter.get("/business/letterhead", authRequired, allowRoles(ROLES.SUPERADMIN), async (_req, res, next) => {
   try {
     const settings = await getBusinessSettings({ includeLetterhead: true });

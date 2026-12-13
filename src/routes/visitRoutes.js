@@ -855,7 +855,8 @@ async function getVisitDetails(visitId, user = null) {
   return { visit, tests };
 }
 
-async function getReportBundle(visitId) {
+async function getReportBundle(visitId, reader = null) {
+  const { get, all } = reader || require('../db/helpers');
   const report = await get("SELECT * FROM reports WHERE visit_id = ?", [visitId]);
   if (!report) {
     return null;
@@ -905,7 +906,7 @@ async function getReportBundle(visitId) {
     );
   }
 
-  const reportTests = await expandBundleReportTests(tests);
+  const reportTests = await expandBundleReportTests(tests, all);
 
   return {
     report,
@@ -918,7 +919,8 @@ async function getReportBundle(visitId) {
   };
 }
 
-async function getBillBundle(visitId) {
+async function getBillBundle(visitId, reader = null) {
+  const { get, all } = reader || require('../db/helpers');
   const visit = await get(
     `SELECT v.*, u.full_name AS creator_name, u.username AS creator_username 
      FROM visits v 
@@ -1612,7 +1614,7 @@ visitRouter.post(
         VISIT_STATUS.REGISTERED,
         req.user.id,
         registrationTime ? new Date(registrationTime).toISOString() : new Date().toISOString(),
-        createPatientPortalToken(),
+        createPatientPortalToken({ cloud: true }),
       ]
     );
 
@@ -1643,6 +1645,7 @@ visitRouter.post(
       return getVisitDetails(created.id);
     });
 
+    require('../services/cloudSyncNotifier').notifyCloudSync();
     res.status(201).json(visit);
   } catch (error) {
     next(error);

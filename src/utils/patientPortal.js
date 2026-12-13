@@ -2,8 +2,33 @@ const crypto = require("crypto");
 const os = require("os");
 const { buildQrCodeDataUrl } = require("./qrCode");
 
-function createPatientPortalToken() {
-  return crypto.randomBytes(32).toString("base64url");
+// A single explicitly selected pilot visit may use the cloud without changing
+// the laboratory's existing portal address for any other patient.
+let pilotPortal = null;
+let cloudPortal = null;
+function setPilotPatientPortal(token, baseUrl) {
+  if (!/^[A-Za-z0-9_-]{40,128}$/.test(String(token || ""))) throw new Error("Invalid pilot portal token");
+  const url = new URL(baseUrl);
+  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Invalid pilot portal URL");
+  pilotPortal = { token, baseUrl: url.origin };
+}
+
+function portalBaseForToken(req, token, savedBaseUrl) {
+  if (pilotPortal && pilotPortal.token === token) return pilotPortal.baseUrl;
+  if (cloudPortal && cloudPortal.tokens.has(token)) return cloudPortal.baseUrl;
+  return getPatientPortalBaseUrl(req, savedBaseUrl);
+}
+
+function setCloudPatientPortal(baseUrl, tokens = []) {
+  const url = new URL(baseUrl);
+  if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Invalid cloud portal URL');
+  cloudPortal = { baseUrl: url.origin, tokens: new Set(tokens) };
+}
+
+function createPatientPortalToken({ cloud = false } = {}) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  if (cloud && cloudPortal) cloudPortal.tokens.add(token);
+  return token;
 }
 
 function getLanIpv4Address() {
@@ -51,12 +76,12 @@ function getPatientPortalBaseUrl(req, savedBaseUrl = "") {
 }
 
 function getPatientPortalUrl(req, token, savedBaseUrl) {
-  return `${getPatientPortalBaseUrl(req, savedBaseUrl)}/report-status.html?token=${encodeURIComponent(token)}`;
+  return `${portalBaseForToken(req, token, savedBaseUrl)}/report-status.html?token=${encodeURIComponent(token)}`;
 }
 
 function getPatientPortalReportUrl(req, token, savedBaseUrl, reportTest = null) {
   const reportUrl = new URL(
-    `${getPatientPortalBaseUrl(req, savedBaseUrl)}/api/patient-reports/${encodeURIComponent(token)}/report`
+    `${portalBaseForToken(req, token, savedBaseUrl)}/api/patient-reports/${encodeURIComponent(token)}/report`
   );
   const visitTestId = Number(reportTest?.visitTestId ?? reportTest?.visit_test_id);
   const testId = Number(reportTest?.testId ?? reportTest?.test_id);
@@ -74,7 +99,7 @@ function getPatientPortalReportUrl(req, token, savedBaseUrl, reportTest = null) 
 }
 
 function getPatientPortalImagingTextReportUrl(req, token, savedBaseUrl, visitTestId) {
-  return `${getPatientPortalBaseUrl(req, savedBaseUrl)}/api/patient-reports/${encodeURIComponent(token)}/imaging-text-reports/${encodeURIComponent(String(visitTestId))}`;
+  return `${portalBaseForToken(req, token, savedBaseUrl)}/api/patient-reports/${encodeURIComponent(token)}/imaging-text-reports/${encodeURIComponent(String(visitTestId))}`;
 }
 
 function shouldIncludePortalLetterhead(letterheadDataUrl) {
@@ -85,7 +110,7 @@ function shouldIncludePortalLetterhead(letterheadDataUrl) {
 }
 
 function getPatientPortalBillUrl(req, token, savedBaseUrl) {
-  return `${getPatientPortalBaseUrl(req, savedBaseUrl)}/api/patient-reports/${encodeURIComponent(token)}/bill`;
+  return `${portalBaseForToken(req, token, savedBaseUrl)}/api/patient-reports/${encodeURIComponent(token)}/bill`;
 }
 
 function getTestReportPreviewUrl(req, testId, savedBaseUrl) {
@@ -97,6 +122,8 @@ function getPatientPortalQrUrl(portalUrl) {
 }
 
 module.exports = {
+  setCloudPatientPortal,
+  setPilotPatientPortal,
   createPatientPortalToken,
   getPatientPortalBaseUrl,
   getPatientPortalUrl,

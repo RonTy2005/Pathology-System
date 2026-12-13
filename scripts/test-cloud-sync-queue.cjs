@@ -64,3 +64,24 @@ test('delivery retries failures and keeps edits made while a snapshot is in flig
     await connection.closeDatabase();
   }
 });
+
+test('a restored backup does not silently overwrite a newer cloud revision', async () => {
+  const connection = require('../src/db/connection');
+  await connection.switchDatabasePath(':memory:');
+  const { run, all } = require('../src/db/helpers');
+  try {
+    await run('CREATE TABLE visits (id INTEGER PRIMARY KEY)');
+    await run('INSERT INTO visits VALUES (1)');
+    const queue = require('../src/services/cloudSyncQueue').createCloudSyncQueue({ run, all });
+    await queue.initialize();
+    await queue.enqueue(1, 100);
+    let first = true;
+    const pump = require('../src/services/cloudSyncPump').createCloudSyncPump({ queue, now: () => 100,
+      buildSnapshot: async (visitId, revision) => ({ visitId, revision }),
+      sendSnapshot: async () => { if (first) { first = false; const error = new Error('newer cloud revision'); error.remoteRevision = 7; throw error; } },
+    });
+    assert.equal((await pump.flush()).failed, 1);
+    assert.equal((await queue.pending(100)).length, 0);
+    assert.equal((await queue.pending(10100))[0].revision, 1);
+  } finally { await connection.closeDatabase(); }
+});

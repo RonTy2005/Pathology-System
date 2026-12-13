@@ -1,12 +1,12 @@
 const { all } = require("../db/helpers");
 
-async function getBundleComponentTests(bundleTestId) {
+async function getBundleComponentTests(bundleTestId, readAll = all) {
   const normalizedBundleTestId = Number(bundleTestId);
   if (!Number.isInteger(normalizedBundleTestId) || normalizedBundleTestId <= 0) {
     return [];
   }
 
-  return all(
+  return readAll(
     `SELECT t.*, tbi.display_order AS bundle_display_order
      FROM test_bundle_items tbi
      JOIN tests t ON t.id = tbi.component_test_id
@@ -48,18 +48,18 @@ function mergeComponentParameters(componentParameters, recordedParameters) {
  * it keeps previously registered bundle visits and catalogue previews from
  * producing a blank, parameter-less bundle page.
  */
-async function expandBundleReportTests(tests = []) {
+async function expandBundleReportTests(tests = [], readAll = all) {
   const expanded = [];
 
   for (const test of tests) {
-    const components = await getBundleComponentTests(test?.test_id);
+    const components = await getBundleComponentTests(test?.test_id, readAll);
     if (!components.length) {
       expanded.push(test);
       continue;
     }
 
     for (const component of components) {
-      const componentParameters = await all(
+      const componentParameters = await readAll(
         `SELECT parameter_name, unit, normal_range, reference_value_customized, entry_mode
          FROM test_parameters
          WHERE test_id = ?

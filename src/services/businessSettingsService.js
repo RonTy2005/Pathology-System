@@ -29,8 +29,8 @@ function normalizeFacilityTypes(value) {
   ));
 }
 
-async function getBusinessSettings({ includeLetterhead = false, includeReportDoctorSignature = false, includeBusinessLogo = false } = {}) {
-  const settings = await get(
+async function getBusinessSettings({ includeLetterhead = false, includeReportDoctorSignature = false, includeBusinessLogo = false } = {}, readGet = get) {
+  const settings = await readGet(
     `SELECT business_name,
             facility_type,
             address,

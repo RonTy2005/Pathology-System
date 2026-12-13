@@ -6,7 +6,8 @@ test('tracking joins local transaction and retains each change for retry', async
   await connection.switchDatabasePath(':memory:');
   const { run, all } = require('../src/db/helpers');
   try {
-    await run('CREATE TABLE visits (id INTEGER PRIMARY KEY, amount_due REAL)');
+    await run('CREATE TABLE patients (id INTEGER PRIMARY KEY, name TEXT)');
+    await run('CREATE TABLE visits (id INTEGER PRIMARY KEY, amount_due REAL, patient_id INTEGER, patient_portal_token TEXT)');
     await run('CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER)');
     await run('CREATE TABLE reports (id INTEGER PRIMARY KEY, visit_id INTEGER)');
     await run('CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER, value TEXT)');
@@ -15,7 +16,7 @@ test('tracking joins local transaction and retains each change for retry', async
     const queue = require('../src/services/cloudSyncQueue').createCloudSyncQueue({ run, all });
     await queue.initialize();
     await require('../src/services/cloudSyncChangeTracking').installCloudSyncChangeTracking(run);
-    await run('INSERT INTO visits VALUES (1, 100)');
+    await run('INSERT INTO visits (id, amount_due, patient_portal_token) VALUES (1, 100, ?)', ['T'.repeat(43)]);
     await run('INSERT INTO visit_tests VALUES (1, 1)');
     await run('INSERT INTO results VALUES (1, 1, ?)', ['12']);
     const first = (await queue.pending(Date.now()))[0];
@@ -29,6 +30,8 @@ test('tracking joins local transaction and retains each change for retry', async
     assert.equal((await queue.pending(Date.now()))[0].revision, 4);
     await run('INSERT INTO imaging_text_reports VALUES (1, 1)');
     assert.equal((await queue.pending(Date.now()))[0].revision, 5);
+    await run('DELETE FROM visits WHERE id = 1');
+    assert.equal((await queue.pendingRevocations())[0].token, 'T'.repeat(43));
   } finally {
     await connection.closeDatabase();
   }

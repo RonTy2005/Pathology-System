@@ -103,7 +103,7 @@ async function createRegistrationVisit({ patientId, tests: testConfigs, user, am
       sampleSource || "lab",
       user.id, 
       registrationTime ? new Date(registrationTime).toISOString() : null,
-      createPatientPortalToken(),
+      createPatientPortalToken({ cloud: true }),
     ]
   );
 
@@ -187,6 +187,7 @@ patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIA
       return { patient, visit };
     });
 
+    if (result.visit) require('../services/cloudSyncNotifier').notifyCloudSync();
     res.status(201).json(result);
   } catch (error) {
     next(error);

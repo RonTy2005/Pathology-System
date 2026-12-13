@@ -129,21 +129,26 @@
                 <div class="section-title">
                   <div>
                     <h3>Public report portal</h3>
-                    <span>Choose how this facility's patient QR links will be addressed.</span>
+                    <span>Cloud status and settings for existing website or tunnel links.</span>
                   </div>
                 </div>
                 <fieldset class="field" style="border: 0; padding: 0; margin: 0;">
                   <legend>Does this diagnostic centre have a public website?</legend>
                   <div class="actions-row" role="radiogroup" aria-label="Diagnostic website availability">
-                    <label><input type="radio" name="diagnosticWebsiteAvailable" value="yes" checked /> Yes — use this lab's website or tunnel</label>
-                    <label><input type="radio" name="diagnosticWebsiteAvailable" value="no" /> No — plan to use the LabShield cloud portal</label>
+                    <label><input type="radio" name="diagnosticWebsiteAvailable" value="yes" checked /> Yes — this lab has a website or tunnel</label>
+                    <label><input type="radio" name="diagnosticWebsiteAvailable" value="no" /> No — use the LabShield cloud portal</label>
                   </div>
                 </fieldset>
                 <label class="field">
                   <span>Current public portal URL</span>
                   <input id="patientPortalBaseUrl" type="url" maxlength="250" autocomplete="url" placeholder="https://reports.yourdomain.com" />
                 </label>
-                <p class="helper">For an existing website/tunnel, keep its current URL here. Updating the app does not change this address or invalidate existing QR codes. The LabShield cloud portal choice is saved for the upcoming cloud-sync service and will never replace this URL automatically.</p>
+                <p class="helper">Existing website and tunnel links continue to use this address. New visits use the LabShield cloud portal once cloud sync is enabled.</p>
+                <div class="metric-card" style="padding: 14px; margin: 12px 0;">
+                  <strong>LabShield cloud sync</strong>
+                  <p id="cloudSyncStatus" class="helper" aria-live="polite">Checking cloud connection…</p>
+                  <button id="cloudSyncRetry" type="button" class="btn btn-secondary">Retry and refresh</button>
+                </div>
                 <div class="form-grid">
                   <label class="field">
                     <span>Business opening time</span>
@@ -154,7 +159,7 @@
                     <input id="businessClosingTime" type="time" />
                   </label>
                 </div>
-                <p class="helper">When both times are set, patient status, bill, and report links are available only during those hours. Leave both blank to keep the public portal available at all times. Overnight hours are supported.</p>
+                <p class="helper">These hours apply to the existing local website or tunnel portal. The cloud portal remains available outside business hours.</p>
               </section>
               <section class="letterhead-settings" style="background: #fffbeb; border-color: #fde68a;">
                 <div class="section-title">

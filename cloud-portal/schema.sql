@@ -1,5 +1,4 @@
--- Pilot schema. Apply only to a separate test database until the complete
--- client synchronization and deployment have been reviewed and tested.
+-- Multi-lab portal schema. Existing visit records and indexes are retained.
 CREATE TABLE IF NOT EXISTS portal_visits (
   token_hash TEXT PRIMARY KEY,
   lab_id TEXT NOT NULL,
@@ -9,3 +8,17 @@ CREATE TABLE IF NOT EXISTS portal_visits (
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS portal_visits_lab ON portal_visits(lab_id);
+
+-- Each installation proves ownership with a randomly generated credential.
+-- Store only its digest, never the credential itself.
+CREATE TABLE IF NOT EXISTS portal_labs (
+  lab_id TEXT PRIMARY KEY,
+  credential_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS portal_revocations (
+  token_hash TEXT PRIMARY KEY,
+  lab_id TEXT NOT NULL,
+  revoked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

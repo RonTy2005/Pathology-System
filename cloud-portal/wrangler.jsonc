@@ -1,0 +1,23 @@
+{
+  "name": "labshield-portal-pilot",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-12-01",
+  "account_id": "1061b046842d988cd62498e4f4b62dbc",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "labshield-portal", "database_id": "6ae216a3-69b6-4723-8488-7d9bc228a86f" }
+  ],
+  "r2_buckets": [
+    { "binding": "REPORTS", "bucket_name": "labshield-patient-reports" }
+  ],
+  "ratelimits": [
+    { "name": "ENROLL_RATE_LIMITER", "namespace_id": "610102", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "routes": [
+    { "pattern": "labsheild.nexorawebstudios.xyz/api/patient-reports/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/report-status.html*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/sync/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/labs/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/files/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/revoke/*", "zone_name": "nexorawebstudios.xyz" }
+  ]
+}

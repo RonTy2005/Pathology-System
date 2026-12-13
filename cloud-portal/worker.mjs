@@ -1,6 +1,5 @@
-// Test-only cloud receiver. Configure LAB_CREDENTIALS as a Worker secret JSON
-// object mapping each lab ID to its independent random bearer credential.
-// Do not deploy for real patient data until end-to-end sync is implemented.
+// The legacy LAB_CREDENTIALS secret remains supported for the initial pilot.
+// New installations enroll independent credentials, storing only their hashes.
 const TOKEN = /^[A-Za-z0-9_-]{40,128}$/;
 const LAB = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -13,6 +12,37 @@ const security = {
   'referrer-policy': 'no-referrer',
 };
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const studioCredit = '<footer class="nexora-studio-credit">By <a href="https://nexorawebstudios.xyz/" rel="noopener noreferrer">Nexora Web Studios</a></footer>';
+const studioCreditStyle = '<style>.nexora-studio-credit{margin:20px auto;padding:8px 16px;text-align:center;color:#6c827c;font:12px/1.5 system-ui,-apple-system,Segoe UI,Arial,sans-serif}.nexora-studio-credit a{color:#11786a;text-decoration:none;font-weight:600}.nexora-studio-credit a:hover{text-decoration:underline}@media print{.nexora-studio-credit{display:none!important}}</style>';
+
+function withStudioCredit(html) {
+  const credit = studioCreditStyle + studioCredit;
+  return /<\/body\s*>/i.test(html) ? html.replace(/<\/body\s*>/i, `${credit}</body>`) : html + credit;
+}
+
+function renderStatusPage(data, token, links) {
+  const paid = data.paymentComplete;
+  const ready = data.reports.length > 0;
+  const stateTitle = !paid ? 'Payment pending' : ready ? 'Your reports are ready' : 'Your reports are being prepared';
+  const stateText = !paid
+    ? 'Your reports will be available here once your bill is paid in full.'
+    : ready ? 'Select a report below to view it.' : 'Please check back later for your reports.';
+  const billUrl = `/api/patient-reports/${encodeURIComponent(token)}/bill`;
+  const reportContent = links.length
+    ? `<div class="report-list">${links.map(({ label, url }) => `<a class="report-link" href="${escapeHtml(url)}"><span class="document-icon" aria-hidden="true">&#x25A4;</span><span class="report-name">${escapeHtml(label)}</span><span class="open-label">View <span aria-hidden="true">&#8599;</span></span></a>`).join('')}</div>`
+    : `<div class="empty"><span class="empty-icon" aria-hidden="true">&#x25A4;</span><p>${paid ? 'No reports are available yet.' : 'Reports will appear here after payment is complete.'}</p></div>`;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Report status | LabShield</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:#173b3b;background:#f1f7f5;font-synthesis:none}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 92% 2%,#d5eee7 0,transparent 33%),#f1f7f5;min-height:100vh}a{color:inherit}a:focus-visible{outline:3px solid #1c857b;outline-offset:3px}.topbar{background:#103f3a;color:white;border-bottom:1px solid #174e47}.topbar-inner{max-width:920px;margin:auto;padding:18px 24px;display:flex;align-items:center;gap:11px}.brand-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:#2d7568;color:white;font-size:24px;line-height:1}.brand-name{font-size:17px;font-weight:750;letter-spacing:.01em}.brand-sub{font-size:11px;color:#bedbd2;letter-spacing:.08em;text-transform:uppercase;margin-top:1px}.container{max-width:920px;margin:auto;padding:39px 24px 60px}.eyebrow{color:#167b6f;font-size:11px;font-weight:800;letter-spacing:.13em;text-transform:uppercase}.intro{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:24px}h1{font-size:clamp(28px,5vw,38px);line-height:1.15;letter-spacing:-.035em;margin:8px 0 7px;color:#153d38}.intro p{margin:0;color:#5a7470;font-size:15px}.shield{font-size:13px;color:#587a72;white-space:nowrap}.panel{background:#fff;border:1px solid #dbe9e4;border-radius:19px;box-shadow:0 12px 32px rgba(30,79,65,.055)}.identity{padding:24px;display:grid;grid-template-columns:1fr 1fr;gap:20px}.label{display:block;color:#748a84;font-size:11px;letter-spacing:.07em;font-weight:750;text-transform:uppercase;margin-bottom:7px}.value{font-size:16px;font-weight:700;overflow-wrap:anywhere}.identity .value:first-letter{text-transform:uppercase}.status{margin-top:16px;padding:22px 24px;display:flex;gap:16px;align-items:flex-start}.status-icon{width:42px;height:42px;border-radius:14px;background:#def3e9;color:#138464;display:grid;place-items:center;flex:none;font-size:23px;font-weight:700}.status.pending .status-icon{background:#fff0d6;color:#b86d0c}.status-copy{flex:1;min-width:0}.status-top{display:flex;align-items:center;justify-content:space-between;gap:12px}.status h2{font-size:18px;letter-spacing:-.015em;margin:0;color:#143e37}.status p{font-size:14px;line-height:1.55;color:#607c74;margin:6px 0 0}.badge{border-radius:999px;background:#e1f5eb;color:#157451;padding:6px 10px;font-size:11px;font-weight:750;white-space:nowrap}.pending .badge{background:#fff2dc;color:#996014}.reports{margin-top:26px}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 1px 13px}.section-heading h2{font-size:18px;letter-spacing:-.02em;margin:0}.section-heading span{font-size:12px;color:#748b83}.report-list{overflow:hidden}.report-link{display:flex;align-items:center;gap:14px;padding:17px 19px;text-decoration:none;min-height:70px}.report-link+.report-link{border-top:1px solid #edf3f0}.report-link:hover{background:#f4faf7}.document-icon,.empty-icon{width:40px;height:40px;display:grid;place-items:center;flex:none;border-radius:12px;background:#e7f5f0;color:#16816e;font-size:21px}.report-name{font-size:14px;font-weight:700;flex:1;overflow-wrap:anywhere}.open-label{color:#087f70;font-size:13px;font-weight:750;white-space:nowrap}.empty{padding:26px;display:flex;align-items:center;gap:14px;color:#6b837b;font-size:14px}.empty p{margin:0;line-height:1.5}.bill{margin-top:16px;padding:19px 22px;display:flex;align-items:center;justify-content:space-between;gap:16px}.bill strong{font-size:14px;display:block}.bill span{color:#71877f;font-size:12px;display:block;margin-top:4px}.bill-button{flex:none;border:1px solid #b7ddd2;color:#087b69;border-radius:10px;padding:10px 15px;font-size:13px;font-weight:750;text-decoration:none;background:#f2fbf7}.bill-button:hover{background:#e4f5ee}.foot{font-size:12px;line-height:1.6;color:#789087;text-align:center;margin:25px 10px 0}@media(max-width:560px){.topbar-inner{padding:15px 18px}.container{padding:28px 16px 40px}.intro{align-items:start}.shield{display:none}.identity{padding:20px;grid-template-columns:1fr;gap:16px}.status{padding:19px}.status-top{align-items:flex-start;flex-direction:column;gap:8px}.section-heading span{font-size:11px}.bill{padding:18px}.report-link{padding:15px}.foot{margin-top:20px}}
+</style></head><body><header class="topbar"><div class="topbar-inner"><span class="brand-icon" aria-hidden="true">+</span><div><div class="brand-name">LabShield</div><div class="brand-sub">Patient portal</div></div></div></header>
+<main class="container"><div class="intro"><div><div class="eyebrow">Your visit</div><h1>Report status</h1><p>View your bill and access available reports.</p></div><div class="shield">&#10003; &nbsp;Your visit details</div></div>
+<section class="panel identity" aria-label="Patient and visit details"><div><span class="label">Patient name</span><div class="value">${escapeHtml(data.patientName || 'Patient')}</div></div><div><span class="label">Bill / registration number</span><div class="value">${escapeHtml(data.billNo || '—')}</div></div></section>
+<section class="panel status${paid ? '' : ' pending'}" aria-label="Visit status"><span class="status-icon" aria-hidden="true">${paid && ready ? '&#10003;' : '&#8230;'}</span><div class="status-copy"><div class="status-top"><h2>${stateTitle}</h2><span class="badge">${paid ? 'Payment complete' : 'Payment pending'}</span></div><p>${stateText}</p></div></section>
+<section class="reports" aria-labelledby="reports-heading"><div class="section-heading"><h2 id="reports-heading">Your reports</h2><span>${links.length ? `${links.length} available` : 'Report availability'}</span></div><div class="panel">${reportContent}</div></section>
+<section class="panel bill" aria-label="Your bill"><div><strong>Need your bill?</strong><span>View your digital payment receipt.</span></div><a class="bill-button" href="${escapeHtml(billUrl)}">View bill &nbsp;&#8599;</a></section>
+<p class="foot">For questions about your reports or payment, please contact your diagnostic centre.</p></main>${studioCreditStyle}${studioCredit}</body></html>`;
+}
 
 async function digest(value) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -31,8 +61,15 @@ async function authorized(request, env, labId) {
   try { credentials = JSON.parse(env.LAB_CREDENTIALS || '{}'); } catch { return false; }
   const expected = credentials[labId];
   const offered = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  if (typeof expected !== 'string' || expected.length < 32 || offered.length < 32) return false;
-  const [a, b] = await Promise.all([digest(expected), digest(offered)]);
+  if (offered.length < 32 || offered.length > 128) return false;
+  let expectedHash;
+  if (typeof expected === 'string' && expected.length >= 32) expectedHash = await digest(expected);
+  else {
+    const row = await env.DB.prepare('SELECT credential_hash FROM portal_labs WHERE lab_id = ?').bind(labId).first();
+    expectedHash = row?.credential_hash;
+  }
+  if (!/^[a-f0-9]{64}$/.test(expectedHash || '')) return false;
+  const [a, b] = [expectedHash, await digest(offered)];
   let mismatch = 0;
   for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return mismatch === 0;
@@ -41,6 +78,75 @@ async function authorized(request, env, labId) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const registration = url.pathname.match(/^\/internal\/labs\/(lab_[a-f0-9]{32})$/);
+    if (registration && request.method === 'PUT') {
+      // Enrollment is public so an installation can bootstrap without shipping
+      // a shared secret. It must be rate limited before writing to D1.
+      if (!env.ENROLL_RATE_LIMITER) return reply(503, { message: 'Enrollment temporarily unavailable' });
+      const source = request.headers.get('cf-connecting-ip') || 'unknown';
+      const [overall, perSource] = await Promise.all([
+        env.ENROLL_RATE_LIMITER.limit({ key: 'enrollment' }),
+        env.ENROLL_RATE_LIMITER.limit({ key: `source:${source}` }),
+      ]);
+      if (!overall.success || !perSource.success) return reply(429, { message: 'Please retry later' });
+      const offered = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+      if (!/^[a-f0-9]{64}$/.test(offered)) return reply(403, { message: 'Forbidden' });
+      const labId = registration[1];
+      const credentialHash = await digest(offered);
+      await env.DB.prepare('INSERT OR IGNORE INTO portal_labs (lab_id, credential_hash) VALUES (?, ?)').bind(labId, credentialHash).run();
+      if (!await authorized(request, env, labId)) return reply(409, { message: 'Lab identity unavailable' });
+      return reply(200, { ok: true });
+    }
+    const revocation = url.pathname.match(/^\/internal\/revoke\/([a-z0-9][a-z0-9_-]{0,63})$/);
+    if (revocation && request.method === 'POST') {
+      const labId = revocation[1];
+      if (!await authorized(request, env, labId)) return reply(403, { message: 'Forbidden' });
+      let data;
+      try { data = await request.json(); } catch { return reply(400, { message: 'Invalid request' }); }
+      if (!TOKEN.test(data?.token || '')) return reply(400, { message: 'Invalid request' });
+      const tokenHash = await digest(data.token);
+      const current = await env.DB.prepare('SELECT lab_id, object_key FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
+      if (current && current.lab_id !== labId) return reply(409, { message: 'Token unavailable' });
+      await env.DB.prepare(`INSERT OR IGNORE INTO portal_revocations (token_hash, lab_id)
+        SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM portal_visits WHERE token_hash = ? AND lab_id <> ?)`)
+        .bind(tokenHash, labId, tokenHash, labId).run();
+      const revoked = await env.DB.prepare('SELECT lab_id FROM portal_revocations WHERE token_hash = ?').bind(tokenHash).first();
+      if (revoked?.lab_id !== labId) return reply(409, { message: 'Token unavailable' });
+      await env.DB.prepare('DELETE FROM portal_visits WHERE token_hash = ? AND lab_id = ?').bind(tokenHash, labId).run();
+      // Acknowledgement only after all stored versions are removed. A retry is
+      // safe if either the database update or bucket cleanup fails.
+      let cursor;
+      do {
+        const page = await env.REPORTS.list({ prefix: `${labId}/${tokenHash}/`, ...(cursor ? { cursor } : {}) });
+        if (page.objects.length) await env.REPORTS.delete(page.objects.map((item) => item.key));
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+      return reply(200, { ok: true });
+    }
+    const fileUpload = url.pathname.match(/^\/internal\/files\/([a-z0-9][a-z0-9_-]{0,63})$/);
+    if (fileUpload && request.method === 'POST') {
+      const labId = fileUpload[1];
+      if (!await authorized(request, env, labId)) return reply(403, { message: 'Forbidden' });
+      if (Number(request.headers.get('content-length') || 0) > MAX_BYTES) return reply(413, { message: 'File too large' });
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).length > MAX_BYTES) return reply(413, { message: 'File too large' });
+      let file;
+      try { file = JSON.parse(raw); } catch { return reply(400, { message: 'Invalid file' }); }
+      if (!TOKEN.test(file?.token || '') || !FILE_TYPES.has(file.contentType) || !/^[a-f0-9]{64}$/.test(file.contentHash || '')
+          || typeof file.contentBase64 !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.contentBase64)
+          || await digest(file.contentBase64) !== file.contentHash) return reply(400, { message: 'Invalid file' });
+      const tokenHash = await digest(file.token);
+      const existing = await env.DB.prepare('SELECT lab_id FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
+      if (existing && existing.lab_id !== labId) return reply(409, { message: 'Token unavailable' });
+      if (await env.DB.prepare('SELECT lab_id FROM portal_revocations WHERE token_hash = ?').bind(tokenHash).first()) return reply(410, { message: 'Access revoked' });
+      const key = `${labId}/${tokenHash}/files/${file.contentHash}`;
+      await env.REPORTS.put(key, file.contentBase64, { httpMetadata: { contentType: 'text/plain' } });
+      if (await env.DB.prepare('SELECT lab_id FROM portal_revocations WHERE token_hash = ?').bind(tokenHash).first()) {
+        await env.REPORTS.delete(key);
+        return reply(410, { message: 'Access revoked' });
+      }
+      return reply(200, { ok: true });
+    }
     const upload = url.pathname.match(/^\/internal\/sync\/([a-z0-9][a-z0-9_-]{0,63})$/);
     if (upload && request.method === 'POST') {
       const labId = upload[1];
@@ -55,24 +161,43 @@ export default {
           || typeof data.paymentComplete !== 'boolean' || typeof data.billHtml !== 'string'
           || !Array.isArray(data.reports) || data.reports.length > 100
           || !data.reports.every((r) => r && ID.test(r.id || '') && typeof r.label === 'string' && r.label.length <= 200
-            && (typeof r.html === 'string' || (FILE_TYPES.has(r.contentType) && typeof r.contentBase64 === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(r.contentBase64))))
+            && (typeof r.html === 'string' || (FILE_TYPES.has(r.contentType) && ((typeof r.contentBase64 === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(r.contentBase64)) || /^[a-f0-9]{64}$/.test(r.contentHash || '')))))
           || new Set(data.reports.map((r) => r.id)).size !== data.reports.length) return reply(400, { message: 'Invalid snapshot' });
       const tokenHash = await digest(data.token);
+      const revoked = await env.DB.prepare('SELECT lab_id FROM portal_revocations WHERE token_hash = ?').bind(tokenHash).first();
+      if (revoked) return reply(410, { message: 'Access revoked' });
+      for (const report of data.reports) {
+        if (report.contentHash && !(await env.REPORTS.head(`${labId}/${tokenHash}/files/${report.contentHash}`))) return reply(400, { message: 'Report file not uploaded' });
+      }
       const snapshotHash = await digest(raw);
-      const current = await env.DB.prepare('SELECT lab_id, revision, snapshot_hash FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
+      const current = await env.DB.prepare('SELECT lab_id, revision, snapshot_hash, object_key FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
       if (current && current.lab_id !== labId) return reply(409, { message: 'Token unavailable' });
       if (current && data.revision <= current.revision) {
         if (data.revision === current.revision && snapshotHash === current.snapshot_hash) return reply(200, { ok: true });
-        return reply(409, { message: 'Outdated revision' });
+        return reply(409, { message: 'Outdated revision', currentRevision: current.revision });
       }
       const objectKey = `${labId}/${tokenHash}/${data.revision}-${snapshotHash}`;
       await env.REPORTS.put(objectKey, raw, { httpMetadata: { contentType: 'application/json' } });
       const result = await env.DB.prepare(`INSERT INTO portal_visits (token_hash, lab_id, revision, snapshot_hash, object_key)
-        VALUES (?, ?, ?, ?, ?) ON CONFLICT(token_hash) DO UPDATE SET revision = excluded.revision,
+        SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM portal_revocations WHERE token_hash = ?)
+        ON CONFLICT(token_hash) DO UPDATE SET revision = excluded.revision,
         snapshot_hash = excluded.snapshot_hash, object_key = excluded.object_key, updated_at = CURRENT_TIMESTAMP
-        WHERE portal_visits.lab_id = excluded.lab_id AND portal_visits.revision < excluded.revision`)
-        .bind(tokenHash, labId, data.revision, snapshotHash, objectKey).run();
-      if (!result.meta?.changes) return reply(409, { message: 'Outdated revision' });
+        WHERE portal_visits.lab_id = excluded.lab_id AND portal_visits.revision < excluded.revision
+          AND NOT EXISTS (SELECT 1 FROM portal_revocations WHERE token_hash = excluded.token_hash)`)
+        .bind(tokenHash, labId, data.revision, snapshotHash, objectKey, tokenHash).run();
+      if (!result.meta?.changes) {
+        // Concurrent retries may upload the exact same immutable object. Never
+        // delete it if another request has already committed that object.
+        const winner = await env.DB.prepare('SELECT lab_id, revision, snapshot_hash, object_key FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
+        if (winner?.object_key === objectKey && winner.lab_id === labId && winner.revision === data.revision && winner.snapshot_hash === snapshotHash) return reply(200, { ok: true });
+        if (winner?.object_key !== objectKey) await env.REPORTS.delete(objectKey);
+        return reply(409, { message: 'Outdated revision or access revoked', ...(winner?.lab_id === labId ? { currentRevision: winner.revision } : {}) });
+      }
+      // The committed pointer no longer references the previous version. A
+      // later update can only advance the revision, so it cannot reuse it.
+      if (current?.object_key && current.object_key !== objectKey) {
+        try { await env.REPORTS.delete(current.object_key); } catch { /* upload succeeded; cleanup can be retried separately */ }
+      }
       return reply(200, { ok: true });
     }
     const statusToken = url.pathname === '/report-status.html' ? url.searchParams.get('token') : null;
@@ -80,7 +205,8 @@ export default {
       ? [url.pathname, statusToken, 'status-page']
       : url.pathname.match(/^\/api\/patient-reports\/([A-Za-z0-9_-]{40,128})\/(status|bill|report|imaging-reports\/\d+|imaging-text-reports\/\d+)$/);
     if (!match || request.method !== 'GET') return reply(404, { message: 'Not found' });
-    const row = await env.DB.prepare('SELECT object_key FROM portal_visits WHERE token_hash = ?').bind(await digest(match[1])).first();
+    const tokenHash = await digest(match[1]);
+    const row = await env.DB.prepare('SELECT lab_id, object_key FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
     if (!row) return reply(404, { message: 'Not found' });
     const object = await env.REPORTS.get(row.object_key);
     if (!object) return reply(503, { message: 'Record temporarily unavailable' });
@@ -95,11 +221,9 @@ export default {
       message: !data.paymentComplete ? 'Your report will be available after the bill is paid in full.' : data.reports.length ? 'Your report is ready to view.' : 'Your report is being prepared by the laboratory team.',
     });
     if (match[2] === 'status-page') {
-      const message = !data.paymentComplete ? 'Your report will be available after the bill is paid in full.' : links.length ? 'Your report is ready to view.' : 'Your report is being prepared by the laboratory team.';
-      const reportLinks = links.map(({ label, url: link }) => `<p><a href="${escapeHtml(link)}">${escapeHtml(label)}</a></p>`).join('');
-      return reply(200, `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Report status</title></head><body><main><h1>Report status</h1><p>${escapeHtml(data.patientName)}</p><p>${escapeHtml(data.billNo)}</p><p>${escapeHtml(message)}</p>${reportLinks}</main></body></html>`, 'text/html; charset=utf-8');
+      return reply(200, renderStatusPage(data, match[1], links), 'text/html; charset=utf-8');
     }
-    if (match[2] === 'bill') return reply(200, data.billHtml, 'text/html; charset=utf-8');
+    if (match[2] === 'bill') return reply(200, withStudioCredit(data.billHtml), 'text/html; charset=utf-8');
     if (!data.paymentComplete) return reply(403, { message: 'Payment required' });
     const visitTestId = url.searchParams.get('visitTestId');
     const testId = url.searchParams.get('testId');
@@ -108,10 +232,22 @@ export default {
       || (match[2].startsWith('imaging-text-reports/') ? `imaging-text-${match[2].split('/')[1]}` : null);
     const report = data.reports.find((item) => item.id === reportId);
     if (!report) return reply(404, { message: 'Not found' });
-    if (typeof report.html === 'string') return reply(200, report.html, 'text/html; charset=utf-8');
+    if (typeof report.html === 'string') return reply(200, withStudioCredit(report.html), 'text/html; charset=utf-8');
     if (!FILE_TYPES.has(report.contentType)) return reply(503, { message: 'Report unavailable' });
     try {
-      const bytes = Uint8Array.from(atob(report.contentBase64), (char) => char.charCodeAt(0));
+      let contentBase64 = report.contentBase64;
+      if (report.contentHash) {
+        const file = await env.REPORTS.get(`${row.lab_id}/${tokenHash}/files/${report.contentHash}`);
+        if (!file) return reply(503, { message: 'Report unavailable' });
+        contentBase64 = await file.text();
+      }
+      let bytes;
+      if (typeof Uint8Array.fromBase64 === 'function') bytes = Uint8Array.fromBase64(contentBase64);
+      else {
+        const decoded = atob(contentBase64);
+        bytes = new Uint8Array(decoded.length);
+        for (let i = 0; i < decoded.length; i += 1) bytes[i] = decoded.charCodeAt(i);
+      }
       return new Response(bytes, { status: 200, headers: { ...security, 'content-type': report.contentType, 'content-disposition': 'inline', 'content-security-policy': "sandbox; default-src 'none'" } });
     } catch { return reply(503, { message: 'Report unavailable' }); }
   },

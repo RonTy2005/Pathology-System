@@ -1,6 +1,5 @@
-// Builds a cloud snapshot without changing the local visit. This is not yet
-// connected to startup or a deployed Worker. Unsupported report types fail
-// closed so a successful-looking partial patient report is never uploaded.
+// Builds a cloud snapshot without changing the local visit. Unsupported report
+// types fail closed rather than uploading a partial patient report.
 function createCloudSnapshotBuilder({ get, all, getBillBundle, getReportBundle, getBusinessSettings, buildBillHtml, buildReportHtml, buildImagingTextReportHtml, getPatientPortalReportUrl, getPatientPortalBillUrl, getPatientPortalUrl, getPatientPortalImagingTextReportUrl }) {
   return async function buildSnapshot(visitId, revision, portalBaseUrl) {
     if (!Number.isSafeInteger(visitId) || visitId < 1 || !Number.isSafeInteger(revision) || revision < 1) {

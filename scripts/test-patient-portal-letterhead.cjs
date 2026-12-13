@@ -69,7 +69,7 @@ test("patient QR portal lists every finalized laboratory test as its own report"
 test("new patient registrations receive a secure portal token before their bill QR is printed", () => {
   const routeSource = fs.readFileSync(path.join(__dirname, "../src/routes/patientRoutes.js"), "utf8");
   assert.match(routeSource, /const \{ createPatientPortalToken \} = require\("\.\.\/utils\/patientPortal"\);/);
-  assert.match(routeSource, /created_at, patient_portal_token\s*\)\s*VALUES[\s\S]*?createPatientPortalToken\(\)/);
+  assert.match(routeSource, /created_at, patient_portal_token\s*\)\s*VALUES[\s\S]*?createPatientPortalToken\(\{\s*cloud:\s*true\s*\}\)/);
 });
 
 test("portal address choice is Super Admin-only and preserves existing tunnel URLs by default", () => {
@@ -80,5 +80,5 @@ test("portal address choice is Super Admin-only and preserves existing tunnel UR
   assert.match(settingsRoute, /updateDiagnosticWebsiteAvailable/);
   assert.match(settingsService, /diagnosticWebsiteAvailable: Number\(settings\?\.diagnostic_website_available\) !== 0/);
   assert.match(adminPage, /Does this diagnostic centre have a public website\?/);
-  assert.match(adminPage, /Updating the app does not change this address or invalidate existing QR codes\./);
+  assert.match(adminPage, /Existing website and tunnel links continue to use this address\./);
 });

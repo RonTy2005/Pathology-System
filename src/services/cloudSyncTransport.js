@@ -1,12 +1,14 @@
-// Transport is opt-in and deliberately not connected to app startup yet.
 // Secrets are supplied by the caller and must never be embedded in installers.
 // Electron 22 (Windows 7) uses Node 16, which has no built-in fetch.
 function nodeFetch(url, options) {
   const client = require(new URL(url).protocol === 'https:' ? 'https' : 'http');
   return new Promise((resolve, reject) => {
     const request = client.request(url, { method: options.method, headers: options.headers, signal: options.signal }, (response) => {
-      response.resume();
-      response.once('end', () => resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode }));
+      const chunks = [];
+      let size = 0;
+      response.on('data', (chunk) => { size += chunk.length; if (size <= 4096) chunks.push(chunk); });
+      response.once('end', () => resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode,
+        json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
       response.once('error', reject);
     });
     request.once('error', reject);
@@ -24,24 +26,51 @@ function createCloudSyncTransport({ endpoint, credential, fetchImpl = globalThis
   if (typeof credential !== 'string' || credential.length < 32) throw new Error('A unique cloud sync credential is required');
   if (typeof fetchImpl !== 'function') throw new Error('Cloud sync transport is unavailable');
 
-  async function sendSnapshot(snapshot) {
+  async function send(method, body, target = url) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetchImpl(url.toString(), {
-        method: 'POST',
+      const response = await fetchImpl(target.toString(), {
+        method,
         headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}` },
-        body: JSON.stringify(snapshot),
+        body: JSON.stringify(body),
         signal: controller.signal,
         redirect: 'error',
       });
       // Never acknowledge a snapshot when the server is unavailable or rejects it.
-      if (!response.ok) throw new Error(`Cloud sync failed with HTTP ${response.status}`);
+      if (!response.ok) {
+        const error = new Error(`Cloud sync failed with HTTP ${response.status}`);
+        if (response.status === 409 && typeof response.json === 'function') {
+          try {
+            const body = await response.json();
+            if (Number.isSafeInteger(body?.currentRevision) && body.currentRevision > 0 && body.currentRevision < Number.MAX_SAFE_INTEGER) error.remoteRevision = body.currentRevision;
+          } catch { /* A malformed error response is retried normally. */ }
+        }
+        throw error;
+      }
     } finally {
       clearTimeout(timeout);
     }
   }
-  return { sendSnapshot };
+  async function sendSnapshot(snapshot) {
+    let payload = snapshot;
+    if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > 12 * 1024 * 1024 && Array.isArray(snapshot.reports)) {
+      const match = url.pathname.match(/^\/internal\/sync\/([a-z0-9][a-z0-9_-]{0,63})$/);
+      if (!match) throw new Error('Cloud file upload endpoint is unavailable');
+      const filesUrl = new URL(`/internal/files/${match[1]}`, url.origin);
+      const reports = [];
+      for (const report of snapshot.reports) {
+        if (typeof report.contentBase64 !== 'string') { reports.push(report); continue; }
+        const contentHash = require('crypto').createHash('sha256').update(report.contentBase64).digest('hex');
+        await send('POST', { token: snapshot.token, contentType: report.contentType, contentBase64: report.contentBase64, contentHash }, filesUrl);
+        const { contentBase64: _content, ...metadata } = report;
+        reports.push({ ...metadata, contentHash });
+      }
+      payload = { ...snapshot, reports };
+    }
+    return send('POST', payload);
+  }
+  return { sendSnapshot, enroll: () => send('PUT', {}), revoke: (token) => send('POST', { token }) };
 }
 
 module.exports = { createCloudSyncTransport };

@@ -11,8 +11,9 @@ async function startCloudSyncPilot({ run, get, all, portalUrl, labId, credential
   if (!Number.isSafeInteger(visitId) || visitId < 1) throw new Error('A single test visit ID is required');
   const base = new URL(portalUrl);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || (base.pathname !== '/' && base.pathname !== '')) throw new Error('Cloud pilot requires an HTTPS origin');
-  const visit = await get('SELECT id FROM visits WHERE id = ?', [visitId]);
+  const visit = await get('SELECT id, patient_portal_token FROM visits WHERE id = ?', [visitId]);
   if (!visit) throw new Error('Test visit not found');
+  if (!/^[A-Za-z0-9_-]{40,128}$/.test(String(visit.patient_portal_token || ''))) throw new Error('Test visit has no valid portal token');
   const transport = createCloudSyncTransport({ endpoint: `${base.origin}/internal/sync/${labId}`, credential, ...(fetchImpl ? { fetchImpl } : {}) });
   const queue = createCloudSyncQueue({ run, all });
   const builder = createCloudSnapshotBuilder({ get, all, ...dependencies });
@@ -27,7 +28,7 @@ async function startCloudSyncPilot({ run, get, all, portalUrl, labId, credential
   const pump = createCloudSyncPump({ queue: scopedQueue, buildSnapshot: (id, rev) => builder(id, rev, base.origin), sendSnapshot: transport.sendSnapshot, onError });
   const timer = setInterval(() => { pump.flush().catch(onError); }, intervalMs);
   timer.unref?.();
-  return { flush: pump.flush, stop: () => clearInterval(timer) };
+  return { flush: pump.flush, stop: () => clearInterval(timer), portalToken: visit.patient_portal_token };
 }
 
 module.exports = { startCloudSyncPilot };

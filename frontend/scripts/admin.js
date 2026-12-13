@@ -404,6 +404,28 @@ function configureSectionAccess() {
   if (testCatalogLink) testCatalogLink.hidden = !canManageTests();
 }
 
+async function refreshCloudSyncStatus() {
+  const element = document.getElementById('cloudSyncStatus');
+  if (!element || !isSuperadminRole()) return;
+  try {
+    const status = await API.request('/api/settings/business/cloud-sync');
+    if (!status.enabled) {
+      element.textContent = 'Cloud sync is not running on this server.';
+    } else {
+      const connection = status.connected ? 'Connected' : 'Connecting';
+      element.textContent = `${connection} · ${status.pendingUploads} upload(s) and ${status.pendingRemovals} removal(s) waiting.${status.message ? ` ${status.message}` : ''}`;
+    }
+  } catch (_error) {
+    element.textContent = 'Cloud sync status is unavailable.';
+  }
+}
+
+document.getElementById('cloudSyncRetry')?.addEventListener('click', async () => {
+  try { await API.request('/api/settings/business/cloud-sync/retry', { method: 'POST' }); }
+  catch (_error) { /* The status below explains if the service is unavailable. */ }
+  await refreshCloudSyncStatus();
+});
+
 async function loadBusinessSettings() {
   if (!businessNameInput || !isSuperadminRole()) return;
   const [settings, letterhead, subscription, logo] = await Promise.all([
@@ -441,6 +463,7 @@ async function loadBusinessSettings() {
   updateBusinessLogoPreview();
   updateLetterheadPreview();
   renderAdminSubscriptionStatus(subscription);
+  await refreshCloudSyncStatus();
 }
 
 async function saveBusinessSettings(event) {

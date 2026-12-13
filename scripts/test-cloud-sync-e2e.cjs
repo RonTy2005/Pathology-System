@@ -9,7 +9,8 @@ test('a test visit queues, syncs and becomes available only after payment', asyn
   const { run, all } = require('../src/db/helpers');
   try {
     for (const sql of [
-      'CREATE TABLE visits (id INTEGER PRIMARY KEY, amount_due REAL)',
+      'CREATE TABLE patients (id INTEGER PRIMARY KEY, name TEXT)',
+      'CREATE TABLE visits (id INTEGER PRIMARY KEY, amount_due REAL, patient_id INTEGER, patient_portal_token TEXT)',
       'CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER)',
       'CREATE TABLE reports (id INTEGER PRIMARY KEY, visit_id INTEGER)',
       'CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER)',
@@ -28,8 +29,8 @@ test('a test visit queues, syncs and becomes available only after payment', asyn
     const objects = new Map();
     const env = {
       LAB_CREDENTIALS: JSON.stringify({ pilot: credential }),
-      DB: { prepare: () => ({ bind: (...args) => ({
-        first: async () => rows.get(args[0]) || null,
+      DB: { prepare: (sql) => ({ bind: (...args) => ({
+        first: async () => sql.includes('portal_revocations') ? null : rows.get(args[0]) || null,
         run: async () => {
           const [hash, lab_id, revision, snapshot_hash, object_key] = args;
           const old = rows.get(hash);
@@ -56,7 +57,7 @@ test('a test visit queues, syncs and becomes available only after payment', asyn
       fetchImpl: async (url, options) => { if (offline) throw new Error('offline'); return worker.fetch(new Request(url, options), env); } });
     let now = 1000;
     const pump = createCloudSyncPump({ queue, now: () => now, buildSnapshot: (id, rev) => snapshot(id, rev, 'https://example.test'), sendSnapshot: transport.sendSnapshot });
-    await run('INSERT INTO visits VALUES (1, 100)');
+    await run('INSERT INTO visits (id, amount_due) VALUES (1, 100)');
     assert.equal((await pump.flush()).failed, 1);
     now += 10001;
     offline = false;
