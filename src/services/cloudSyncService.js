@@ -4,6 +4,7 @@ const { installCloudSyncChangeTracking } = require('./cloudSyncChangeTracking');
 const { createCloudSnapshotBuilder } = require('./cloudSnapshot');
 const { createCloudSyncPump } = require('./cloudSyncPump');
 const { createCloudSyncTransport } = require('./cloudSyncTransport');
+const { createCloudSamplePreviewPublisher } = require('./cloudSamplePreview');
 
 async function startCloudSyncService({ run, get, all, transaction, portalUrl, dependencies, buildSnapshot, readQueue, fetchImpl, intervalMs = 15000, onError = () => {} }) {
   const base = new URL(portalUrl);
@@ -75,7 +76,9 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     await run('UPDATE cloud_sync_revocations SET next_attempt_at = 0');
     return flush();
   }
-  return { flush, retryNow, status, stop: () => clearInterval(timer), labId, startAfterVisitId, tokens: visits.map((visit) => visit.patient_portal_token) };
+  const publishSamplePreview = createCloudSamplePreviewPublisher({ baseUrl: base.origin, credential,
+    enroll: () => enrollment.enroll(), sendSnapshot: sync.sendSnapshot });
+  return { flush, retryNow, status, publishSamplePreview, stop: () => clearInterval(timer), labId, startAfterVisitId, tokens: visits.map((visit) => visit.patient_portal_token) };
 }
 
 module.exports = { startCloudSyncService };

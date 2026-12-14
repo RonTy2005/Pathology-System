@@ -767,9 +767,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
       : req.query.letterhead === "1"
         ? true
         : businessSettings.defaultReportIncludesLetterhead;
-    res.set("Cache-Control", "no-store");
-    res.type("html");
-    res.send(buildReportHtml({
+    const previewData = {
       ...mockReportData,
       isPreview: true,
       businessName: businessSettings.businessName,
@@ -778,7 +776,6 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
       phone: businessSettings.phone,
       email: businessSettings.email,
       registrationNo: businessSettings.registrationNo,
-      digitalReportUrl: getTestReportPreviewUrl(req, test.id, businessSettings.patientPortalBaseUrl),
       letterheadDataUrl: includeLetterhead ? businessSettings.letterheadDataUrl : null,
       reportHeaderSpaceMm: businessSettings.reportHeaderSpaceMm,
       reportFooterSpaceMm: businessSettings.reportFooterSpaceMm,
@@ -788,7 +785,20 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
       reportDoctorSignatureDataUrl: businessSettings.reportDoctorSignatureDataUrl,
       additionalReportDoctors: businessSettings.additionalReportDoctors,
       showPrintControls: true,
-    }));
+    };
+    const cloud = require('../services/cloudSyncRuntime').getCloudSyncService();
+    let html;
+    if (cloud?.publishSamplePreview) {
+      try {
+        ({ html } = await cloud.publishSamplePreview(test.id, (url) => buildReportHtml({ ...previewData, digitalReportUrl: url })));
+      } catch (_error) {
+        return res.status(503).send('The cloud sample preview could not be uploaded. Check the cloud connection and try again.');
+      }
+    } else {
+      html = buildReportHtml({ ...previewData, digitalReportUrl: getTestReportPreviewUrl(req, test.id, businessSettings.patientPortalBaseUrl) });
+    }
+    res.set("Cache-Control", "no-store");
+    res.type("html").send(html);
   } catch (error) {
     next(error);
   }
