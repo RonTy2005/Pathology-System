@@ -3536,6 +3536,8 @@ test('17-OH Progesterone preserves actual units and context with labelled method
 test('17-OH Progesterone keeps blanks and legacy findings without assigning phase, diagnosis or conversion', () => {
   const blank=buildReportHtml(sampleReport({name:'17-OH Progesterone',parameters:[]}));
   assert.match(blank,/<strong>17-Hydroxyprogesterone<\/strong><\/td><td>-<\/td>/);
+  assert.doesNotMatch(blank,/<strong>Collection Date \/ Time<\/strong>/);
+  assert.doesNotMatch(blank,/<strong>Laboratory Interpretation<\/strong>/);
   assert.doesNotMatch(blank,/<strong>ACTH Stimulation Details, if performed<\/strong>/);
   const legacy=buildReportHtml(sampleReport({name:'17-OH Progesterone',parameters:[{parameter_name:'Result',value:'0',unit:'nmol/L',normal_range:'Local reference'},{parameter_name:'Findings',value:'Prior interpretation'},{parameter_name:'Custom result',value:'5',unit:'custom unit',normal_range:'Custom range'}]}));
   assert.match(legacy,/<strong>17-Hydroxyprogesterone<\/strong><\/td><td>0<\/td><td>Local reference<\/td><td>nmol\/L/);

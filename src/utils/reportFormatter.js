@@ -20095,7 +20095,9 @@ function build17HydroxyprogesteroneReportBody(test) {
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
   const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
-  const textRow = (label, aliases, optional = false) => {
+  // Context is useful when recorded, but printing empty context rows needlessly
+  // pushes this single-analyte report onto additional pages.
+  const textRow = (label, aliases, optional = true) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
   };
