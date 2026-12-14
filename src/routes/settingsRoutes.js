@@ -57,6 +57,7 @@ function normalizePatientPortalBaseUrl(value) {
 function reportDoctorSignatureResponse(settings) {
   return {
     reportDoctorName: settings.reportDoctorName,
+    reportDoctorCategory: settings.reportDoctorCategory,
     reportDoctorQualification: settings.reportDoctorQualification,
     reportDoctorRegistrationNo: settings.reportDoctorRegistrationNo,
     hasReportDoctorSignature: settings.hasReportDoctorSignature,
@@ -157,11 +158,15 @@ settingsRouter.patch("/report-doctor-signature", authRequired, allowRoles(ROLES.
       ? validateReportDoctorSignatureImage(req.body.reportDoctorSignatureDataUrl)
       : undefined;
     const reportDoctorName = cleanText(req.body.reportDoctorName ?? previous.reportDoctorName, 100);
+    const reportDoctorCategory = req.body.reportDoctorCategory ?? previous.reportDoctorCategory;
+    if (!['blood', 'other'].includes(reportDoctorCategory)) return res.status(400).json({ message: 'Choose Blood or Other modalities for the doctor.' });
     const reportDoctorQualification = cleanText(req.body.reportDoctorQualification ?? previous.reportDoctorQualification, 160);
     const reportDoctorRegistrationNo = cleanText(req.body.reportDoctorRegistrationNo ?? previous.reportDoctorRegistrationNo, 80);
 
     await updateBusinessSettings(previous.businessName, {
       reportDoctorName,
+      reportDoctorCategory,
+      updateReportDoctorCategory: true,
       reportDoctorQualification,
       reportDoctorRegistrationNo,
       updateReportDoctorDetails: true,

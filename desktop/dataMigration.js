@@ -238,10 +238,12 @@ async function prepareServerDatabase({
   }
   const candidateProfiles = await Promise.all(candidatePaths.map((candidate) => inspectDatabase(sqlite3, candidate)));
   const bestLegacy = chooseBestLegacyDatabase(candidateProfiles);
-  const shouldRecoverLegacy = bestLegacy?.meaningfulScore > 0
-    && (!currentProfile || isReplaceableFreshDatabase(currentProfile));
+  // A catalogue can be customized before any patients or extra users exist.
+  // Never replace a readable current database merely because it looks fresh.
+  const shouldRecoverLegacy = bestLegacy?.meaningfulScore > 0 && !currentFileExists;
 
   let recoveredFrom = null;
+  let initializedFromSeed = false;
   if (shouldRecoverLegacy) {
     if (currentFileExists) {
       const recoveryBackupDirectory = path.join(dataDirectory, "recovery-backups");
@@ -261,11 +263,12 @@ async function prepareServerDatabase({
     if (seedSource) {
       await copyDatabaseSafely(seedSource, databasePath);
       recoveredFrom = fallbackLegacy?.path || null;
+      initializedFromSeed = !fallbackLegacy;
     }
   }
 
   const backupPath = await createUpgradeBackup(databasePath, dataDirectory, appVersion);
-  return { databasePath, recoveredFrom, backupPath };
+  return { databasePath, recoveredFrom, backupPath, initializedFromSeed };
 }
 
 async function recoverClientConnection({ appDataDirectory, dataDirectory }) {

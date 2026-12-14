@@ -10,6 +10,7 @@ const { buildBarcodeDataUrl, buildImagingTextReportHtml } = require("../utils/im
 const { getBusinessSettings } = require("../services/businessSettingsService");
 const { createPatientPortalToken, getPatientPortalReportUrl, getPatientPortalBillUrl, getPatientPortalImagingTextReportUrl } = require("../utils/patientPortal");
 const { sanitizeStoredReport, MAX_LENGTH: MAX_IMAGING_REPORT_LENGTH } = require("../../frontend/scripts/imaging-report-content");
+const { listImagingReportDoctors, parseImagingReportDoctors, resolveImagingReportDoctors } = require('../services/imagingReportDoctor');
 const { buildQrCodeDataUrl } = require("../utils/qrCode");
 const { applyCalculatedParameters } = require("../utils/resultCalculations");
 const { expandTestBundleConfigs, expandBundleReportTests } = require("../services/testBundleService");
@@ -19,6 +20,17 @@ const { MODALITIES } = require("../../frontend/scripts/diagnostic-modalities");
 const { isPathologyTest, isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 
 const visitRouter = express.Router();
+
+function reportPaymentComplete(visit) {
+  const due = Number(visit?.amount_due);
+  return Number.isFinite(due) && due <= 0.005 && visit?.payment_status === "paid";
+}
+
+function requireReportPayment(visit) {
+  if (!reportPaymentComplete(visit)) {
+    throw httpError("Clear the outstanding bill in Due Collection before sharing this report on WhatsApp.", 409);
+  }
+}
 const MAX_IMAGING_REPORT_BYTES = 6 * 1024 * 1024;
 const IMAGING_REPORT_MIME_TYPES = new Set([
   "application/pdf",
@@ -101,11 +113,13 @@ async function getImagingStudy(visitTestId) {
   return get(
     `SELECT vt.id, vt.scan_done, vt.status AS visit_test_status, t.category,
             t.name AS test_name, v.id AS visit_id, v.bill_no, v.created_at AS registered_at, v.patient_portal_token,
+            v.amount_due, v.payment_status,
             p.id AS patient_id, p.patient_code, p.name AS patient_name, p.age, p.gender, d.name AS doctor_name,
             v.sample_source, COALESCE(NULLIF(v.associate_label, ''), a.name) AS associate_name,
             itr.id AS text_report_id, itr.title AS text_report_title,
             itr.report_text AS text_report_text, itr.status AS text_report_status,
-            itr.updated_at AS text_report_updated_at, itr.finalized_at AS text_report_finalized_at
+            itr.updated_at AS text_report_updated_at, itr.finalized_at AS text_report_finalized_at,
+            itr.report_doctor_json AS text_report_doctor_json
        FROM visit_tests vt
        JOIN visits v ON v.id = vt.visit_id
        JOIN patients p ON p.id = v.patient_id
@@ -450,7 +464,7 @@ visitRouter.get(
         throw httpError("You can only view reports for your department", 403);
       }
       const portalToken = await ensureImagingStudyPortalToken(study);
-      const businessSettings = await getBusinessSettings({ includeLetterhead: true, includeBusinessLogo: true });
+      const businessSettings = await getBusinessSettings({ includeLetterhead: true, includeBusinessLogo: true, includeReportDoctorSignature: true });
       const digitalReportUrl = getPatientPortalImagingTextReportUrl(
         req, portalToken, businessSettings.patientPortalBaseUrl, study.id
       );
@@ -462,6 +476,8 @@ visitRouter.get(
         status: study.text_report_status,
         updatedAt: study.text_report_updated_at,
         finalizedAt: study.text_report_finalized_at,
+        reportDoctor: parseImagingReportDoctors(study.text_report_doctor_json)[0] || null,
+        selectedReportDoctors: parseImagingReportDoctors(study.text_report_doctor_json),
       } : null, editorHeader: {
         businessName: businessSettings.businessName,
         address: businessSettings.address,
@@ -474,7 +490,7 @@ visitRouter.get(
         qrCodeDataUrl: buildQrCodeDataUrl(digitalReportUrl),
         barcodeDataUrl: buildBarcodeDataUrl(study.bill_no),
         digitalReportUrl,
-      } });
+      }, reportDoctors: listImagingReportDoctors(businessSettings) });
     } catch (error) {
       next(error);
     }
@@ -504,19 +520,26 @@ visitRouter.put(
       if (reportText.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
       if (status === "finalized" && !reportText) throw httpError("Enter the report before finalizing it", 400);
 
+      const doctorSelection = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportDoctorSelections') ? req.body.reportDoctorSelections : req.body?.reportDoctorSelection;
+      const doctorSettings = (Array.isArray(doctorSelection) ? doctorSelection.some(key => !String(key).startsWith('saved:')) : doctorSelection && doctorSelection !== 'saved')
+        ? await getBusinessSettings({ includeReportDoctorSignature: true }) : {};
+      const reportDoctors = resolveImagingReportDoctors(doctorSelection, study.text_report_doctor_json, doctorSettings);
+      const reportDoctorJson = reportDoctors.length ? JSON.stringify(reportDoctors) : null;
+
       await transaction(async () => {
         await run(
           `INSERT INTO imaging_text_reports (
-             visit_test_id, title, report_text, status, created_by, updated_by, updated_at, finalized_at
-           ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CASE WHEN ? = 'finalized' THEN CURRENT_TIMESTAMP ELSE NULL END)
+             visit_test_id, title, report_text, status, created_by, updated_by, report_doctor_json, updated_at, finalized_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CASE WHEN ? = 'finalized' THEN CURRENT_TIMESTAMP ELSE NULL END)
            ON CONFLICT(visit_test_id) DO UPDATE SET
              title = excluded.title,
              report_text = excluded.report_text,
              status = excluded.status,
+             report_doctor_json = excluded.report_doctor_json,
              updated_by = excluded.updated_by,
              updated_at = CURRENT_TIMESTAMP,
              finalized_at = CASE WHEN excluded.status = 'finalized' THEN CURRENT_TIMESTAMP ELSE imaging_text_reports.finalized_at END`,
-          [study.id, title, reportText, status, req.user.id, req.user.id, status]
+          [study.id, title, reportText, status, req.user.id, req.user.id, reportDoctorJson, status]
         );
         if (status === "finalized") {
           await run(
@@ -527,7 +550,7 @@ visitRouter.put(
       });
 
       const report = await get(
-        `SELECT id, title, report_text, status, updated_at, finalized_at
+        `SELECT id, title, report_text, status, updated_at, finalized_at, report_doctor_json
            FROM imaging_text_reports WHERE visit_test_id = ?`,
         [study.id]
       );
@@ -545,6 +568,8 @@ visitRouter.put(
         status: report.status,
         updatedAt: report.updated_at,
         finalizedAt: report.finalized_at,
+        reportDoctor: parseImagingReportDoctors(report.report_doctor_json)[0] || null,
+        selectedReportDoctors: parseImagingReportDoctors(report.report_doctor_json),
       } });
     } catch (error) {
       next(error);
@@ -557,7 +582,7 @@ visitRouter.post(
   allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
   async (req, res, next) => {
     try {
-      const { action, includeLetterhead = null, reportText: editorText } = req.body || {};
+      const { action, includeLetterhead = null, reportText: editorText, reportDoctorSelection, reportDoctorSelections } = req.body || {};
       const permission = imagingReportOutputPermissions.get(action);
       if (!permission) throw httpError("Choose a valid report action", 400);
       if (!hasPermission(req.user, permission)) throw httpError("Permission denied for this report action", 403);
@@ -573,12 +598,16 @@ visitRouter.post(
       if (action === "whatsapp" && study.text_report_status !== "finalized") {
         throw httpError("Finalize the report before sharing it on WhatsApp", 409);
       }
+      if (action === "whatsapp") requireReportPayment(study);
 
       const raw = String((action === "whatsapp" ? study.text_report_text : editorText ?? study.text_report_text) || "");
       if (raw.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
       const reportText = sanitizeStoredReport(raw);
       if (!reportText) throw httpError("Enter report findings before exporting", 400);
-      const businessSettings = await getBusinessSettings({ includeLetterhead: true });
+      const selection = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportDoctorSelections') ? reportDoctorSelections : reportDoctorSelection;
+      const needsDoctors = Array.isArray(selection) ? selection.some(key => !String(key).startsWith('saved:')) : Boolean(selection && selection !== 'saved');
+      const businessSettings = await getBusinessSettings({ includeLetterhead: true, includeReportDoctorSignature: action !== 'whatsapp' && needsDoctors });
+      const reportDoctors = resolveImagingReportDoctors(action === 'whatsapp' ? undefined : selection, study.text_report_doctor_json, businessSettings);
       const portalToken = await ensureImagingStudyPortalToken(study);
       const reportUrl = getPatientPortalImagingTextReportUrl(req, portalToken, businessSettings.patientPortalBaseUrl, study.id);
       const html = buildImagingTextReportHtml({
@@ -587,6 +616,7 @@ visitRouter.post(
           title: study.text_report_title,
           report_text: reportText,
           finalized_at: study.text_report_status === "finalized" ? study.text_report_finalized_at : null,
+          report_doctor_json: reportDoctors.length ? JSON.stringify(reportDoctors) : null,
         },
         businessSettings,
         digitalReportUrl: reportUrl,
@@ -1261,7 +1291,7 @@ visitRouter.patch(
       }
 
       const visit = await get(
-        `SELECT v.id, v.bill_no, v.patient_id, v.patient_portal_token, p.name AS patient_name
+        `SELECT v.id, v.bill_no, v.patient_id, v.patient_portal_token, v.amount_due, v.payment_status, p.name AS patient_name
          FROM visits v
          JOIN patients p ON p.id = v.patient_id
          WHERE v.id = ?`,
@@ -1270,6 +1300,7 @@ visitRouter.patch(
       if (!visit) {
         return res.status(404).json({ message: "Report visit not found" });
       }
+      requireReportPayment(visit);
 
       const storedPhone = phone.startsWith("+") ? `+${phoneDigits}` : phoneDigits;
       const portalToken = visit.patient_portal_token || createPatientPortalToken();
@@ -1296,6 +1327,21 @@ visitRouter.patch(
     } catch (error) {
       next(error);
     }
+  }
+);
+
+visitRouter.get(
+  "/:id/report-share-status",
+  allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIAN_ROLES),
+  allowPermissions(PERMISSIONS.SHARE_WHATSAPP_PDF),
+  async (req, res, next) => {
+    try {
+      const visit = await get("SELECT amount_due, payment_status FROM visits WHERE id = ?", [req.params.id]);
+      if (!visit) return res.status(404).json({ message: "Report visit not found" });
+      requireReportPayment(visit);
+      res.set("Cache-Control", "no-store");
+      return res.json({ allowed: true });
+    } catch (error) { next(error); }
   }
 );
 
@@ -1358,6 +1404,7 @@ visitRouter.get(
       if (!report) {
         return res.status(404).json({ message: "Report not found" });
       }
+      if (req.query.whatsapp === "1") requireReportPayment(report.visit);
 
       if (req.query.format === "html") {
         if (req.query.download) {
@@ -1404,6 +1451,7 @@ visitRouter.get(
           reportHeaderSpaceMm: businessSettings.reportHeaderSpaceMm,
           reportFooterSpaceMm: businessSettings.reportFooterSpaceMm,
           reportDoctorName: businessSettings.reportDoctorName,
+          reportDoctorCategory: businessSettings.reportDoctorCategory,
           reportDoctorQualification: businessSettings.reportDoctorQualification,
           reportDoctorRegistrationNo: businessSettings.reportDoctorRegistrationNo,
           reportDoctorSignatureDataUrl: businessSettings.reportDoctorSignatureDataUrl,
@@ -1415,6 +1463,7 @@ visitRouter.get(
           reportActionPatientPhone: report.patient.phone,
           canDownloadReportPdf,
           canShareWhatsAppPdf,
+          reportSharePaymentPending: !reportPaymentComplete(report.visit),
         }));
       }
 

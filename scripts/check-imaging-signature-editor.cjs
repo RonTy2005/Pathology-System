@@ -1,0 +1,53 @@
+const { app, BrowserWindow } = require('electron');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+
+async function main() {
+  await app.whenReady();
+  const root = path.resolve(__dirname, '../frontend');
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (pathname === '/') {
+      res.setHeader('Content-Type', 'text/html');
+      res.end(`<!doctype html><html><head><link rel="stylesheet" href="/styles/app.css"></head><body data-imaging-department="usg"><section data-imaging-panel="queue"></section><section data-imaging-panel="report-maker"><div id="imagingReportEditor"></div><div id="imagingPendingReports"></div></section>
+        <script>window.API={request:async(url,opts)=>{if(opts){window.savedBody=JSON.parse(opts.body);return {report:{status:'draft',reportText:window.savedBody.reportText,selectedReportDoctors:[{name:'Dr Example',signatureDataUrl:'data:image/png;base64,AA=='}]}}}if(url.includes('/pending'))return {studies:[]};return {study:{id:1,visit_id:1,test_name:'USG',patient_name:'Test',modality:'usg'},report:{reportText:'[[LABSHIELD_RICH]]<p>First paragraph</p><p>Second paragraph</p>',status:'draft'},editorHeader:{businessName:'Test',reportHeaderSpaceMm:15,reportFooterSpaceMm:15,letterheadDataUrl:'data:image/png;base64,AA==',defaultReportIncludesLetterhead:true},reportDoctors:[{key:'test-key',name:'Dr Example',signatureDataUrl:'data:image/png;base64,AA=='}],reportOutput:{print:true,download:true}}}};</script>
+        <script src="/scripts/imaging-report-content.js"></script><script src="/scripts/imaging-report-maker.js"></script></body></html>`);
+      return;
+    }
+    const file = path.resolve(root, `.${pathname}`);
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return res.writeHead(404).end();
+    res.setHeader('Content-Type', pathname.endsWith('.js') ? 'application/javascript' : 'text/css');
+    res.end(fs.readFileSync(file));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const win = new BrowserWindow({show:false,width:1300,height:900});
+  try {
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
+    await win.webContents.executeJavaScript(`window.openImagingTextReport({visit_test_id:1})`);
+    const result = await win.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
+      let n=0; function ready(){const checkbox=document.querySelector('[data-imaging-doctor]'); if(!checkbox){if(++n>100)return reject(Error(document.querySelector('#imagingReportEditor').textContent));return setTimeout(ready,20)}
+        checkbox.click(); const page=document.querySelector('#imagingWordDocument'), body=document.querySelector('#imagingTextReportBody'), block=body.querySelector('[data-imaging-signature-block]');
+        if(!block)return reject(Error('Signature block missing'));
+        document.querySelector('#openImagingPrintOptions').click();
+        const outputPanel=document.querySelector('[data-ribbon-panel="output"]'), choice=outputPanel.querySelector('[data-imaging-output-letterhead]');
+        const printOptions=!outputPanel.hidden&&Boolean(outputPanel.querySelector('[data-imaging-output="print"]'))&&Boolean(outputPanel.querySelector('[data-imaging-output="download"]'));
+        choice.value='without';choice.dispatchEvent(new Event('change',{bubbles:true}));
+        const hidesLetterhead=page.classList.contains('imaging-hide-letterhead');
+        const transfer=new DataTransfer(), first=body.firstElementChild.getBoundingClientRect(), bounds=body.getBoundingClientRect();
+        block.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));
+        body.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:bounds.left+10,clientY:first.bottom-1}));
+        block.focus(); block.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})); block.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
+        const placed=page.contains(block)&&block.dataset.align==='left'&&body.firstElementChild.textContent.includes('First paragraph')&&block.previousElementSibling?.textContent.includes('First paragraph');
+        document.querySelector('#saveImagingTextDraft').click(); function saved(){if(window.savedBody)resolve({placed,printOptions,hidesLetterhead,body:window.savedBody.reportText,doctors:window.savedBody.reportDoctorSelections});else if(++n>200)reject(Error('Save did not complete'));else setTimeout(saved,20)}saved();}ready()})`);
+    assert.equal(result.placed,true);
+    assert.equal(result.printOptions,true);
+    assert.equal(result.hidesLetterhead,true);
+    assert.match(result.body, /First paragraph<\/p><hr data-imaging-signature-align="left" contenteditable="false"><p>Second paragraph/);
+    assert.doesNotMatch(result.body, /Dr Example|data:image/);
+    assert.deepEqual(result.doctors,['test-key']);
+    console.log('Signature renders inside A4, moves and saves its placement.');
+  } finally { win.destroy(); server.close(); app.quit(); }
+}
+main().catch(error => { console.error(error); app.exit(1); });

@@ -4507,10 +4507,11 @@ function buildHemoglobinReportBody(test, patientGender) {
     return name === "hb" || name === "hemoglobinhb" || name === "haemoglobinhb" || name.includes("hemoglobin") || name.includes("haemoglobin");
   }) || (test.parameters || [])[0];
   const isFemale = String(patientGender || "").toLowerCase().startsWith("f");
-  const normalRange = isFemale ? "12.0 - 15.5" : "13.5 - 17.5";
+  const normalRange = String(hemoglobinResult?.normal_range || "").trim()
+    || (isFemale ? "12.0 - 15.5" : "13.5 - 17.5");
   const unit = hemoglobinResult?.unit || "g/dL";
   const value = hemoglobinResult?.value || "-";
-  const status = getCbcStatus(hemoglobinResult?.value, normalRange);
+  const status = getCbcStatus(hemoglobinResult?.value, normalRange, hemoglobinResult);
   const statusText = status
     ? ` <span class="hemoglobin-status ${status.className}">${status.label}</span>`
     : "";
@@ -10930,12 +10931,16 @@ function buildCultureReportBody(test, { cultureName, aliases }) {
   const comments = field(["Comments", "Comment", "Remarks"]);
   const narrative = value => escapeHtml(String(value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
   const method = field(["Method / Analyzer", "Method / Reagent", "Culture Method", "Method"]);
-  const methodText = String(method.value || "").trim() || "Bacterial culture; interpretation per laboratory protocol";
+  const methodText = String(method.value || "").trim();
+  const hiddenNames = [...aliases, "Comments", "Comment", "Remarks", "Method / Analyzer", "Method / Reagent", "Culture Method", "Method"].map(normalizeParameterName);
+  const extraRows = (test?.parameters || []).filter(parameter =>
+    !hiddenNames.includes(normalizeParameterName(parameter.parameter_name)) && String(parameter.value ?? "").trim()
+  ).map(parameter => `<tr><td>${escapeHtml(parameter.parameter_name)}</td><td>${narrative(parameter.value)}</td><td>${narrative(parameter.normal_range)}</td><td>${narrative(parameter.unit)}</td></tr>`).join("");
 
   return `
     <table class="results-table culture-table">
       <thead><tr><th style="width: 38%">Investigation</th><th style="width: 25%">Result</th><th style="width: 25%">Reference Value</th><th style="width: 12%">Unit</th></tr></thead>
-      <tbody><tr><td><strong>${escapeHtml(cultureName)}</strong><div class="single-analyte-method">${narrative(methodText)}</div></td><td><span class="${status?.className || ""}">${narrative(result.value)}</span></td><td>${escapeHtml(String(result.normal_range || "").trim() || "No significant growth")}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr></tbody>
+      <tbody><tr><td><strong>${escapeHtml(cultureName)}</strong>${methodText ? `<div class="single-analyte-method">${narrative(methodText)}</div>` : ""}</td><td><span class="${status?.className || ""}">${narrative(result.value)}</span></td><td>${escapeHtml(String(result.normal_range || "").trim() || "No significant growth")}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr>${extraRows}</tbody>
     </table>
     <div class="single-analyte-notes culture-notes"><div class="report-note-heading">Comments:</div><p>${narrative(comments.value)}</p></div>
   `;
@@ -22219,17 +22224,19 @@ function buildReportHtml(reportData) {
     patientPhone: reportData.reportActionPatientPhone,
     canDownload: reportData.canDownloadReportPdf === true,
     canShareWhatsApp: reportData.canShareWhatsAppPdf === true,
+    sharePaymentPending: reportData.reportSharePaymentPending === true,
   });
   const letterheadDataUrl = /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/]+={0,2}$/i.test(String(reportData.letterheadDataUrl || ""))
     ? String(reportData.letterheadDataUrl)
     : "";
   const reportingDoctors = [{
     name: reportData.reportDoctorName,
+    category: reportData.reportDoctorCategory || 'blood',
     qualification: reportData.reportDoctorQualification,
     registrationNo: reportData.reportDoctorRegistrationNo,
     signatureDataUrl: reportData.reportDoctorSignatureDataUrl,
   }, ...parseAdditionalReportDoctors(reportData.additionalReportDoctors)];
-  const doctorSections = reportingDoctors.map(doctor => {
+  const doctorSections = reportingDoctors.filter(doctor => doctor.category !== 'other').map(doctor => {
     const signature = /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/]+={0,2}$/i.test(String(doctor.signatureDataUrl || "")) ? String(doctor.signatureDataUrl) : "";
     const name = escapeHtml(doctor.name || "");
     const qualification = escapeHtml(doctor.qualification || "");
@@ -23245,6 +23252,7 @@ function buildReportHtml(reportData) {
           cursor: pointer;
         }
         .report-view-controls button[data-report-action="download"] { background: #334155; }
+        .report-view-controls button:disabled { opacity: .5; cursor: not-allowed; }
         .view-only-print-notice { display: none; }
         
         .header-table {
@@ -24457,7 +24465,7 @@ function buildReportHtml(reportData) {
   `, [singleTest]), singleTest));
 }
 
-function buildReportActionControls({ show, visitId, patientPhone = "", canDownload, canShareWhatsApp }) {
+function buildReportActionControls({ show, visitId, patientPhone = "", canDownload, canShareWhatsApp, sharePaymentPending = false }) {
   const normalizedVisitId = Number.parseInt(visitId, 10);
   if (!show || !Number.isInteger(normalizedVisitId) || normalizedVisitId <= 0 || (!canDownload && !canShareWhatsApp)) {
     return "";
@@ -24469,7 +24477,8 @@ function buildReportActionControls({ show, visitId, patientPhone = "", canDownlo
     <div class="report-view-controls" data-report-visit-id="${normalizedVisitId}" data-patient-phone="${storedPhone}">
       <span>Report actions</span>
       ${canDownload ? `<button type="button" data-report-action="download">Download PDF</button>` : ""}
-      ${canShareWhatsApp ? `<button type="button" data-report-action="whatsapp">Share on WhatsApp</button>` : ""}
+      ${canShareWhatsApp ? `<button type="button" data-report-action="whatsapp" ${sharePaymentPending ? 'disabled title="Clear the outstanding bill before sharing"' : ''}>Share on WhatsApp</button>` : ""}
+      ${canShareWhatsApp && sharePaymentPending ? '<span>Clear the outstanding bill before sharing.</span>' : ''}
     </div>
     <script>
       (() => {
@@ -24531,6 +24540,7 @@ function buildMultiTestReportHtml(reportData, tests) {
     patientPhone: reportData.reportActionPatientPhone,
     canDownload: reportData.canDownloadReportPdf === true,
     canShareWhatsApp: reportData.canShareWhatsAppPdf === true,
+    sharePaymentPending: reportData.reportSharePaymentPending === true,
   });
   const reportHeaderSpaceMm = Number.isInteger(Number(reportData.reportHeaderSpaceMm))
     && Number(reportData.reportHeaderSpaceMm) >= 0

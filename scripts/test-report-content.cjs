@@ -7492,6 +7492,25 @@ test('Urine Culture does not invent findings, no-growth comments or performed su
   assert.equal(getReportContent({ name: 'Urine Culture', sample_type: 'Blood' }), null);
 });
 
+test('urine culture reports include entered isolate and susceptibility without inventing results', () => {
+  const schema = getFallbackReportParameters({ name: 'Urine Culture & Sensitivity', sample_type: 'Urine' });
+  for (const name of ['Culture, Urine', 'Specimen / Collection Type', 'Report Status', 'Organism Isolated', 'Colony Count', 'Antimicrobial Susceptibility', 'Culture Method', 'Comments']) {
+    assert.ok(schema.some(field => field.parameterName === name), name);
+  }
+  const html = buildReportHtml(sampleReport({ name:'Urine Culture & Sensitivity', sample_type:'Urine', parameters:[
+    { parameter_name:'Culture, Urine', value:'Significant growth' },
+    { parameter_name:'Organism Isolated', value:'E. coli <isolate>' },
+    { parameter_name:'Colony Count', value:'100000', unit:'CFU/mL' },
+    { parameter_name:'Antimicrobial Susceptibility', value:'Drug A: susceptible\nDrug B: resistant' },
+    { parameter_name:'Report Status', value:'Final' },
+  ] }));
+  assert.match(html, /E\. coli &lt;isolate&gt;/);
+  assert.match(html, /100000/);
+  assert.match(html, /Drug A: susceptible<br \/>Drug B: resistant/);
+  assert.match(html, /Report Status/);
+  assert.doesNotMatch(html, /Bacterial culture; interpretation per laboratory protocol/);
+});
+
 test('each urine culture report in a multi-test visit receives its own notes', () => {
   const input = { name: 'Urine Culture', sample_type: 'Urine', parameters: [{ parameter_name: 'Culture, Urine', value: 'Laboratory finding' }] };
   const html = buildReportHtml({ ...sampleReport(input), tests: [input, { name: 'Urinary V M A', sample_type: 'Urine', parameters: [] }] });

@@ -380,6 +380,8 @@ async function startLocalServer() {
   const databasePreparation = await prepareServerDatabase();
   process.env.LAB_LMS_APP_ROOT = appRoot;
   process.env.LAB_LMS_DATA_DIR = app.getPath("userData");
+  if (databasePreparation?.initializedFromSeed) process.env.LAB_LMS_FRESH_CATALOGUE = "1";
+  else delete process.env.LAB_LMS_FRESH_CATALOGUE;
 
   const { bootstrap } = require(path.join(appRoot, "server.js"));
   serverInstance = await bootstrap();

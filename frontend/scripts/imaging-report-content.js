@@ -51,7 +51,10 @@
         attrs.set(attr[1].toLowerCase(), (attr[2] ?? attr[3] ?? attr[4] ?? "").trim());
       }
       if (name === "br" || name === "hr") {
-        safe += name === "hr" && attrs.get("data-page-break") === "true" ? '<hr data-page-break="true" contenteditable="false">' : "<" + name + ">";
+        const signatureAlign = attrs.get("data-imaging-signature-align");
+        safe += name === "hr" && ["left", "center", "right"].includes(signatureAlign)
+          ? `<hr data-imaging-signature-align="${signatureAlign}" contenteditable="false">`
+          : name === "hr" && attrs.get("data-page-break") === "true" ? '<hr data-page-break="true" contenteditable="false">' : "<" + name + ">";
         continue;
       }
       const styles = new Map();

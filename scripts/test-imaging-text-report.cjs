@@ -25,6 +25,58 @@ function routeRequest(router, method, routePath, req) {
   });
 }
 
+test('cloud snapshot retains the saved imaging doctor signature', async () => {
+  const { createCloudSnapshotBuilder } = require('../src/services/cloudSnapshot');
+  const { buildImagingTextReportHtml } = require('../src/utils/imagingTextReportFormatter');
+  const signature = JSON.stringify({ name:'Dr Cloud', qualification:'MD', registrationNo:'42', signatureDataUrl:'data:image/png;base64,AA==' });
+  const build = createCloudSnapshotBuilder({
+    getBillBundle: async () => ({ patient:{name:'Test'}, visit:{patient_portal_token:'a'.repeat(43), bill_no:'B1', amount_due:0, payment_status:'paid'} }),
+    getReportBundle: async () => null, getBusinessSettings: async () => ({}),
+    get: async () => null,
+    all: async sql => sql.includes('FROM imaging_text_reports itr') ? [{visit_test_id:1, test_name:'USG', report_text:'Findings', report_doctor_json:signature}] : [],
+    buildBillHtml: () => '<p>bill</p>', buildImagingTextReportHtml,
+    getPatientPortalBillUrl: () => 'https://example.com/bill', getPatientPortalUrl: () => 'https://example.com/status',
+    getPatientPortalImagingTextReportUrl: () => 'https://example.com/report',
+  });
+  const snapshot = await build(1, 1, 'https://example.com');
+  assert.match(snapshot.reports[0].html, /Dr Cloud/);
+  assert.match(snapshot.reports[0].html, /data:image\/png;base64,AA==/);
+});
+
+test('report signatures support one or more selections and preserve older single-doctor reports', () => {
+  const { listImagingReportDoctors, parseImagingReportDoctors, resolveImagingReportDoctors } = require('../src/services/imagingReportDoctor');
+  const image = 'data:image/png;base64,AA==';
+  const settings = { reportDoctorName:'Scan doctor', reportDoctorCategory:'other', reportDoctorSignatureDataUrl:image,
+    additionalReportDoctors:[{name:'Another scan doctor',category:'other',signatureDataUrl:image},{name:'Blood doctor',category:'blood',signatureDataUrl:image}] };
+  const options = listImagingReportDoctors(settings);
+  assert.deepEqual(options.map(item => item.name), ['Scan doctor','Another scan doctor']);
+  const selected = resolveImagingReportDoctors(options.map(item => item.key), null, settings);
+  assert.deepEqual(selected.map(item => item.name), ['Scan doctor','Another scan doctor']);
+  const legacy = JSON.stringify(selected[0]);
+  assert.equal(parseImagingReportDoctors(legacy)[0].name, 'Scan doctor');
+  assert.deepEqual(resolveImagingReportDoctors(['saved:0'], legacy, {}).map(item => item.name), ['Scan doctor']);
+  assert.deepEqual(resolveImagingReportDoctors([], legacy, {}), []);
+  assert.throws(() => resolveImagingReportDoctors(['saved:1'], legacy, {}), /no longer available/);
+  const editor = fs.readFileSync(path.join(__dirname, '../frontend/scripts/imaging-report-maker.js'), 'utf8');
+  assert.match(editor, /type="checkbox" data-imaging-doctor/);
+});
+
+test('signature placement survives sanitization and appears between the intended report paragraphs', () => {
+  const { encodeMarkup, sanitizeStoredReport } = require('../frontend/scripts/imaging-report-content');
+  const { buildImagingTextReportHtml } = require('../src/utils/imagingTextReportFormatter');
+  const doctor = JSON.stringify([{name:'Dr Placement',signatureDataUrl:'data:image/png;base64,AA=='}]);
+  const text = encodeMarkup('<p>First paragraph</p><hr data-imaging-signature-align="left" contenteditable="false"><p>Second paragraph</p>');
+  assert.match(sanitizeStoredReport(text), /data-imaging-signature-align="left"/);
+  const html = buildImagingTextReportHtml({study:{test_name:'USG'},report:{report_text:text,report_doctor_json:doctor}});
+  assert.ok(html.indexOf('First paragraph') < html.indexOf('Dr Placement'));
+  assert.ok(html.indexOf('Dr Placement') < html.indexOf('Second paragraph'));
+  assert.match(html, /class="imaging-signature-block imaging-signature-left"/);
+  const noDoctor = buildImagingTextReportHtml({study:{test_name:'USG'},report:{report_text:text}});
+  assert.doesNotMatch(noDoctor, /data-imaging-signature-align="left"/);
+  const oldReport = buildImagingTextReportHtml({study:{test_name:'USG'},report:{report_text:'Findings',report_doctor_json:doctor}});
+  assert.ok(oldReport.indexOf('Findings') < oldReport.indexOf('Dr Placement'));
+});
+
 test("imaging technicians can draft and finalize only their own department's typed reports", async () => {
   const connection = require("../src/db/connection");
   const { run, get } = require("../src/db/helpers");
@@ -37,13 +89,13 @@ test("imaging technicians can draft and finalize only their own department's typ
     await run("CREATE TABLE visits (id INTEGER PRIMARY KEY, patient_id INTEGER, doctor_id INTEGER, bill_no TEXT, created_at TEXT, patient_portal_token TEXT, sample_source TEXT, associate_id INTEGER, associate_label TEXT)");
     await run("CREATE TABLE tests (id INTEGER PRIMARY KEY, name TEXT, category TEXT)");
     await run("CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, scan_done INTEGER, status TEXT, finalized_at TEXT)");
-    await run("CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER UNIQUE, title TEXT, report_text TEXT, status TEXT, created_by INTEGER, updated_by INTEGER, created_at TEXT, updated_at TEXT, finalized_at TEXT)");
+    await run("CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER UNIQUE, title TEXT, report_text TEXT, status TEXT, created_by INTEGER, updated_by INTEGER, created_at TEXT, updated_at TEXT, finalized_at TEXT, report_doctor_json TEXT)");
     await run("CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)");
     await run(`CREATE TABLE business_settings (
       id INTEGER PRIMARY KEY, business_name TEXT, facility_type TEXT, address TEXT, phone TEXT, email TEXT,
       registration_no TEXT, patient_portal_base_url TEXT, diagnostic_website_available INTEGER,
       business_opening_time TEXT, business_closing_time TEXT, business_logo_data_url TEXT,
-      report_doctor_name TEXT, report_doctor_qualification TEXT, report_doctor_registration_no TEXT,
+      report_doctor_name TEXT, report_doctor_category TEXT DEFAULT 'blood', report_doctor_qualification TEXT, report_doctor_registration_no TEXT,
       additional_report_doctors_json TEXT, setup_completed INTEGER, letterhead_data_url TEXT,
       default_report_includes_letterhead INTEGER, report_doctor_signature_data_url TEXT,
       report_header_space_mm INTEGER, report_footer_space_mm INTEGER, updated_at TEXT
@@ -53,8 +105,11 @@ test("imaging technicians can draft and finalize only their own department's typ
     await run("INSERT INTO patients VALUES (1, '20261130-0001', 'Sample Patient', 38, 'Female', '01234567890')");
     await run("INSERT INTO associates VALUES (1, 'Sample & Collection Centre')");
     await run("INSERT INTO visits VALUES (1, 1, 1, 'REG-20261130-0001', '2026-11-30T08:30:00Z', NULL, 'associate', 1, '')");
+    await run("ALTER TABLE visits ADD COLUMN amount_due REAL DEFAULT 0");
+    await run("ALTER TABLE visits ADD COLUMN payment_status TEXT DEFAULT 'paid'");
     await run("INSERT INTO business_settings (id, business_name, diagnostic_website_available) VALUES (1, 'Test Centre', 1)");
     await run("UPDATE business_settings SET letterhead_data_url = ?, report_header_space_mm = 40, report_footer_space_mm = 19, default_report_includes_letterhead = 1 WHERE id = 1", ["data:image/png;base64,AA=="]);
+    await run("UPDATE business_settings SET report_doctor_name = 'Dr Radiology', report_doctor_category = 'other', report_doctor_qualification = 'MD', report_doctor_registration_no = '123', report_doctor_signature_data_url = 'data:image/png;base64,AA==', additional_report_doctors_json = ? WHERE id = 1", [JSON.stringify([{ name:'Dr Second', category:'other', signatureDataUrl:'data:image/png;base64,AQ==' }, {name:'Dr Pathology', category:'blood', signatureDataUrl:'data:image/png;base64,Ag=='}])]);
     await run("INSERT INTO tests VALUES (1, 'CT Scan Brain', 'CT Scan')");
     await run("INSERT INTO visit_tests VALUES (1, 1, 1, 1, 'pending', NULL)");
     const { visitRouter } = require("../src/routes/visitRoutes");
@@ -92,6 +147,13 @@ test("imaging technicians can draft and finalize only their own department's typ
     assert.equal(read.body.editorHeader.reportFooterSpaceMm, 19);
     assert.equal(read.body.editorHeader.defaultReportIncludesLetterhead, true);
     assert.deepEqual(read.body.reportOutput, { preview: false, print: false, download: false, whatsapp: false });
+    assert.equal(read.body.reportDoctors[0].name, 'Dr Radiology');
+    assert.deepEqual(read.body.reportDoctors.map(doctor => doctor.name), ['Dr Radiology', 'Dr Second']);
+    await assert.rejects(request('put', '/tests/:visitTestId/imaging-text-report', { reportText:'Draft', reportDoctorSelection:'not-a-doctor' }), /no longer available/);
+    const unsignedPreview = await exportReport('download', downloader, { reportDoctorSelection: '' });
+    assert.doesNotMatch(unsignedPreview.body.html, /Dr Radiology/);
+    const signedPreview = await exportReport('download', downloader, { reportDoctorSelection: read.body.reportDoctors[0].key });
+    assert.match(signedPreview.body.html, /Dr Radiology/);
     const printAccess = await request("get", "/tests/:visitTestId/imaging-text-report", {}, printer);
     assert.deepEqual(printAccess.body.reportOutput, { preview: false, print: true, download: false, whatsapp: false });
     const viewAccess = await request("get", "/tests/:visitTestId/imaging-text-report", {}, { ...technician, permissions: [PERMISSIONS.VIEW_REPORTS] });
@@ -109,8 +171,12 @@ test("imaging technicians can draft and finalize only their own department's typ
       title: "CT Brain",
       reportText: formattedText,
       status: "finalized",
+      reportDoctorSelections: read.body.reportDoctors.map(doctor => doctor.key),
     });
     assert.equal(finalized.body.report.status, "finalized");
+    assert.equal(finalized.body.report.reportDoctor.name, 'Dr Radiology');
+    assert.deepEqual(finalized.body.report.selectedReportDoctors.map(doctor => doctor.name), ['Dr Radiology', 'Dr Second']);
+    await run("UPDATE business_settings SET report_doctor_name = 'Changed Doctor' WHERE id = 1");
     const savedReport = (await request("get", "/tests/:visitTestId/imaging-text-report")).body.report;
     assert.match(savedReport.reportText, /<h2 style="text-align:center">Findings/);
     assert.match(savedReport.reportText, /style="line-height:2"/);
@@ -155,14 +221,23 @@ test("imaging technicians can draft and finalize only their own department's typ
     assert.doesNotMatch(plainPrint.body.html, /class="imaging-letterhead-artwork" src=/);
     assert.match(plainPrint.body.html, /--imaging-letterhead-header:40mm;--imaging-letterhead-footer:19mm/);
     const savedPdf = await exportReport("download", downloader);
+    assert.match(savedPdf.body.html, /Dr Radiology/);
+    assert.match(savedPdf.body.html, /Dr Second/);
+    assert.doesNotMatch(savedPdf.body.html, /Dr Pathology/);
+    assert.doesNotMatch(savedPdf.body.html, /Changed Doctor/);
     assert.match(savedPdf.body.html, /Findings/);
     assert.match(savedPdf.body.html, /style="margin-left:20mm;margin-right:10mm;text-indent:-5mm">End of report/);
     assert.doesNotMatch(savedPdf.body.html, /This report was prepared electronically/);
     assert.equal(savedPdf.body.whatsapp, undefined);
     assert.match(savedPdf.body.fileName, /\.pdf$/);
+    await run("UPDATE visits SET amount_due = 50, payment_status = 'partial' WHERE id = 1");
+    await assert.rejects(exportReport("whatsapp", sharer), /Clear the outstanding bill/);
+    assert.ok((await exportReport("download", downloader)).body.html);
+    await run("UPDATE visits SET amount_due = 0, payment_status = 'paid' WHERE id = 1");
     const shared = await exportReport("whatsapp", sharer, { reportText: "Unsaved changes", includeLetterhead: false });
     assert.doesNotMatch(shared.body.html, /Unsaved changes|class="imaging-letterhead-artwork" src=/);
     assert.match(shared.body.html, /Findings/);
+    assert.match(shared.body.html, /Dr Radiology/);
     assert.equal(shared.body.whatsapp.phone, "01234567890");
     assert.match(shared.body.whatsapp.reportUrl, /\/imaging-text-reports\/1$/);
     await run("UPDATE business_settings SET default_report_includes_letterhead = 0 WHERE id = 1");
@@ -265,7 +340,7 @@ test("admins can add modalities to a technician's existing login and its active 
     await run(`CREATE TABLE users (
       id INTEGER PRIMARY KEY, username TEXT UNIQUE, password TEXT, role TEXT, full_name TEXT, employee_code TEXT,
       joining_date TEXT, employment_title TEXT, permissions TEXT, access_controls TEXT, diagnostic_modalities TEXT,
-      profile_image TEXT, id_card_updated_at TEXT, active INTEGER, created_at TEXT
+      profile_image TEXT, id_card_updated_at TEXT, password_changed_at TEXT, active INTEGER, created_at TEXT
     )`);
     await run("CREATE TABLE user_sessions (token TEXT PRIMARY KEY, user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
     await run("CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)");

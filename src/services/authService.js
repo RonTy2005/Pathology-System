@@ -121,6 +121,13 @@ async function invalidateUserSessions(userId) {
   await run("DELETE FROM user_sessions WHERE user_id = ?", [userId]);
 }
 
+async function invalidateOtherUserSessions(userId, currentToken) {
+  await run("DELETE FROM user_sessions WHERE user_id = ? AND token <> ?", [userId, currentToken]);
+  for (const [token, session] of sessions.entries()) {
+    if (Number(session.user?.id) === Number(userId) && token !== currentToken) sessions.delete(token);
+  }
+}
+
 // Permission changes should take effect without leaving an already signed-in
 // colleague stranded on an empty workspace. Keep their token, but replace the
 // cached user snapshot with the newly saved permissions. A restarted server
@@ -167,9 +174,11 @@ module.exports = {
   createSession,
   destroySession,
   invalidateUserSessions,
+  invalidateOtherUserSessions,
   refreshUserSessions,
   getSession,
   hashPassword,
+  verifyPassword,
   normalizePermissions,
   normalizeAccessControls,
 };

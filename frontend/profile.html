@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Profile | LabShield</title>
+  <link rel="stylesheet" href="styles/app.css" />
+  <link rel="stylesheet" href="styles/profile.css" />
+</head>
+<body class="profile-page">
+  <main class="profile-shell">
+    <header class="profile-topbar">
+      <a id="profileBack" class="profile-back" href="login.html">← Back to workspace</a>
+      <span class="profile-brand" data-business-name>Diagnostic Centre</span>
+      <button id="logoutBtn" class="profile-secondary" type="button">Logout</button>
+    </header>
+    <div class="profile-heading"><div><p class="profile-eyebrow">LABSHIELD ACCOUNT</p><h1 id="profileTitle">My profile</h1><p id="profileSubtitle">Your account and staff identity details.</p></div></div>
+    <p id="profileError" class="profile-message" role="alert" hidden></p>
+    <div id="profileContent" class="profile-layout" hidden>
+      <div class="profile-column">
+      <section class="profile-card profile-identity" aria-labelledby="identityTitle">
+        <div class="profile-avatar" id="avatarFallback" aria-hidden="true">LS</div>
+        <img id="profileAvatar" class="profile-avatar" alt="Profile photograph" hidden />
+        <div><p class="profile-eyebrow">STAFF PROFILE</p><h2 id="identityTitle"></h2><p id="profileRole" class="profile-muted"></p></div>
+        <dl class="profile-facts">
+          <div><dt>Username</dt><dd id="profileUsername"></dd></div>
+          <div><dt>Employee ID</dt><dd id="profileEmployeeId"></dd></div>
+          <div><dt>Joining date</dt><dd id="profileJoining"></dd></div>
+          <div><dt>System role</dt><dd id="profileSystemRole"></dd></div>
+          <div><dt>Account status</dt><dd id="profileAccountStatus"></dd></div>
+          <div><dt>Photo updated</dt><dd id="profileImageUpdated"></dd></div>
+          <div><dt>Password changed</dt><dd id="profilePasswordChanged"></dd></div>
+        </dl>
+      </section>
+      <section id="passwordSettings" class="profile-card" aria-labelledby="passwordTitle">
+        <p class="profile-eyebrow">ACCOUNT SECURITY</p><h2 id="passwordTitle">Change password</h2><p class="profile-muted">Enter your current password to set a new one. Other signed-in sessions will be signed out.</p>
+        <form id="profilePasswordForm" class="profile-form"><label for="currentPassword">Current password</label><input id="currentPassword" type="password" autocomplete="current-password" required /><label for="profileNewPassword">New password</label><input id="profileNewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required /><label for="confirmPassword">Confirm new password</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required /><button class="profile-primary" type="submit">Change password</button><p id="profilePasswordMessage" class="profile-message" role="status"></p></form>
+      </section>
+      </div>
+      <div class="profile-column">
+      <section class="profile-card profile-id-card" aria-labelledby="cardTitle">
+        <div class="profile-section-heading"><div><p class="profile-eyebrow">YOUR IDENTITY</p><h2 id="cardTitle">Staff ID card</h2><p class="profile-muted">Generated from the employee record.</p></div><button id="downloadProfileCard" class="profile-secondary" type="button">Download card</button></div>
+        <canvas id="profileCardCanvas" width="900" height="540" aria-label="Employee identity card"></canvas>
+      </section>
+      <section id="photoSettings" class="profile-card" aria-labelledby="photoTitle">
+        <p class="profile-eyebrow">PERSONALISE</p><h2 id="photoTitle">Profile photo</h2><p class="profile-muted">Choose a PNG, JPEG or WebP image up to 2 MB. Your updated photo will also appear on your staff ID card.</p>
+        <form id="profilePhotoForm" class="profile-form"><label for="profilePhoto">Choose an image</label><input id="profilePhoto" type="file" accept="image/png,image/jpeg,image/webp" required /><div class="profile-actions"><button class="profile-primary" type="submit">Update photo</button><button id="removeProfilePhoto" class="profile-secondary" type="button">Remove photo</button></div><p id="profilePhotoMessage" class="profile-message" role="status"></p></form>
+      </section>
+      <section id="profileAccess" class="profile-card" aria-labelledby="accessTitle" hidden><p class="profile-eyebrow">ACCOUNT ACCESS</p><h2 id="accessTitle">Assigned permissions</h2><p id="profilePermissions" class="profile-muted"></p><p id="profileControls" class="profile-muted"></p><p id="profileModalities" class="profile-muted"></p></section>
+      </div>
+    </div>
+  </main>
+  <script src="scripts/common.js"></script>
+  <script src="scripts/id-card.js"></script>
+  <script src="scripts/profile.js"></script>
+</body>
+</html>

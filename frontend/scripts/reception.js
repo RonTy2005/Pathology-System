@@ -2395,13 +2395,14 @@ async function loadResultsVisit(visitId) {
 
   for (const test of pathologyTests) {
     const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}`);
-    const matched = testCatalog.tests.find((item) => item.test_id === test.test_id || item.name === test.name);
+    const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`results-parameters-${test.id}`);
     holder.innerHTML = (matched?.parameters || [])
       .map((parameter) => renderResultParameterField(parameter, test.results || []))
       .join("");
 
     attachParameterCalculations(holder);
+    attachResultDefaults(holder, matched?.parameters, hasPermission("enter_blood_results") && test.status !== "reported");
   }
 
   resultsVisitDetails.querySelectorAll("[data-result-form]").forEach((form) => {

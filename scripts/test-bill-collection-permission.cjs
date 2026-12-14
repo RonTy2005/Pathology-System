@@ -30,7 +30,7 @@ test("login sends a collection-only account directly to Due Collection", () => {
   const scope = vm.createContext({});
   vm.runInContext(definition, scope);
   assert.equal(scope.getRoleHome("na", { permissions: [PERMISSIONS.COLLECT_DUE_PAYMENTS] }), "reception.html#due-collection");
-  assert.equal(scope.getRoleHome("na", { permissions: [] }), "login.html");
+  assert.equal(scope.getRoleHome("na", { permissions: [] }), "profile.html");
   assert.equal(scope.getRoleHome(ROLES.MANAGER, { permissions: [PERMISSIONS.COLLECT_DUE_PAYMENTS] }), "admin.html");
 });
 

@@ -30,6 +30,19 @@ function getFallbackReportParameters(test = {}) {
   const normalizedName = normalizeSchemaName(test.name);
   const normalizedCode = normalizeSchemaName(test.code);
 
+  if (["urineculture", "urineculturesensitivity", "urinecultureandsensitivity", "urineculturecs"].includes(normalizedName) || normalizedCode === "urineculture") {
+    return [
+      createParameter("Culture, Urine"),
+      createParameter("Specimen / Collection Type"),
+      createParameter("Report Status"),
+      createParameter("Organism Isolated"),
+      createParameter("Colony Count", { unit: "CFU/mL" }),
+      createParameter("Antimicrobial Susceptibility"),
+      createParameter("Culture Method"),
+      createParameter("Comments"),
+    ];
+  }
+
   if (normalizedCode === "fbsppbs" || ["fbsppbs", "fbsppbsfastingpostprandialbloodsugar", "fastingandpostprandialbloodsugar", "fastingpostprandialbloodsugar", "glucosefastingandpostprandial", "glucosefastingpp"].includes(normalizedName)) {
     return [
       createParameter("Glucose, Fasting, Plasma", { unit: "mg/dL", normalRange: "70.00 - 100.00" }),

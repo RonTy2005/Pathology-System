@@ -15,6 +15,19 @@ const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 const { sanitizeRichReportBody } = require("../utils/richReportBody");
 
+function withSampleCloudStatus(html, testId, jobId) {
+  const notice = `<style>@media print{#sampleCloudStatus{display:none!important}}#sampleCloudStatus{position:fixed;z-index:10000;top:10px;right:10px;max-width:320px;padding:10px 14px;border-radius:8px;background:#fff4d6;color:#654400;font:13px/1.4 Arial,sans-serif;box-shadow:0 2px 12px #0002}#sampleCloudStatus.ready{background:#e5f6ee;color:#165b42}#sampleCloudStatus.failed{background:#fff0ed;color:#8c2d1b}</style>
+    <div id="sampleCloudStatus" role="status">Preparing the sample QR link online…</div>
+    <script>(()=>{const box=document.getElementById('sampleCloudStatus');const token=new URLSearchParams(location.search).get('token')||'';
+      const endpoint='/api/tests/${Number(testId)}/sample-report-status?job=${jobId}&token='+encodeURIComponent(token);
+      async function check(){try{const response=await fetch(endpoint,{cache:'no-store'});if(!response.ok)throw Error();const data=await response.json();
+        if(data.state==='ready'){box.className='ready';box.textContent='Sample QR link is ready.';return;}
+        if(data.state==='failed')throw Error();setTimeout(check,1500);
+      }catch(_error){box.className='failed';box.textContent='Sample QR could not be published. Reopen the preview when the cloud connection is available.';}}
+      check();})();</script>`;
+  return html.replace(/<\/body>/i, `${notice}</body>`);
+}
+
 function normalizeParameterDefinition(parameter = {}) {
   const entryMode = (parameter.entryMode || parameter.entry_mode) === "calculated"
     ? "calculated"
@@ -41,6 +54,26 @@ function normalizeParameterDefinition(parameter = {}) {
 
 function normalizeReportBody(value) {
   return sanitizeRichReportBody(value);
+}
+
+async function saveResultDefaults(testId, requestedParameters) {
+  if (!Array.isArray(requestedParameters) || !requestedParameters.some(p => Object.prototype.hasOwnProperty.call(p, 'defaultResult'))) return;
+  await run('DELETE FROM test_result_defaults WHERE test_id = ?', [testId]);
+  for (const parameter of requestedParameters) {
+    const name = String(parameter.parameterName || parameter.parameter_name || '').trim();
+    const value = String(parameter.defaultResult ?? '').trim();
+    if (!name || !value || (parameter.entryMode || parameter.entry_mode) === 'calculated') continue;
+    if (value.length > 4000) { const error = new Error('Default result must be 4000 characters or fewer'); error.statusCode = 400; throw error; }
+    await run('INSERT INTO test_result_defaults (test_id, parameter_name, default_value) VALUES (?, ?, ?) ON CONFLICT(test_id, parameter_name) DO UPDATE SET default_value = excluded.default_value', [testId, name, value]);
+  }
+}
+
+function validateResultDefaults(parameters) {
+  if ((Array.isArray(parameters) ? parameters : []).some(p => String(p.defaultResult ?? '').trim().length > 4000)) {
+    const error = new Error('Default result must be 4000 characters or fewer');
+    error.statusCode = 400;
+    throw error;
+  }
 }
 
 function getStandardReportDescription(test) {
@@ -198,6 +231,7 @@ testRouter.post(
         reportHeaderSpaceMm: businessSettings.reportHeaderSpaceMm,
         reportFooterSpaceMm: businessSettings.reportFooterSpaceMm,
         reportDoctorName: businessSettings.reportDoctorName,
+        reportDoctorCategory: businessSettings.reportDoctorCategory,
         reportDoctorQualification: businessSettings.reportDoctorQualification,
         reportDoctorRegistrationNo: businessSettings.reportDoctorRegistrationNo,
         reportDoctorSignatureDataUrl: businessSettings.reportDoctorSignatureDataUrl,
@@ -780,6 +814,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
       reportHeaderSpaceMm: businessSettings.reportHeaderSpaceMm,
       reportFooterSpaceMm: businessSettings.reportFooterSpaceMm,
       reportDoctorName: businessSettings.reportDoctorName,
+      reportDoctorCategory: businessSettings.reportDoctorCategory,
       reportDoctorQualification: businessSettings.reportDoctorQualification,
       reportDoctorRegistrationNo: businessSettings.reportDoctorRegistrationNo,
       reportDoctorSignatureDataUrl: businessSettings.reportDoctorSignatureDataUrl,
@@ -788,12 +823,9 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
     };
     const cloud = require('../services/cloudSyncRuntime').getCloudSyncService();
     let html;
-    if (cloud?.publishSamplePreview) {
-      try {
-        ({ html } = await cloud.publishSamplePreview(test.id, (url) => buildReportHtml({ ...previewData, digitalReportUrl: url })));
-      } catch (_error) {
-        return res.status(503).send('The cloud sample preview could not be uploaded. Check the cloud connection and try again.');
-      }
+    if (cloud?.startSamplePreview) {
+      const preview = cloud.startSamplePreview(test.id, (url) => buildReportHtml({ ...previewData, digitalReportUrl: url }));
+      html = withSampleCloudStatus(preview.html, test.id, preview.jobId);
     } else {
       if (require('../utils/patientPortal').isCloudPatientPortalRequired()) {
         return res.status(503).send('Cloud report service is unavailable. Restart the LabShield server and try again.');
@@ -805,6 +837,12 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
   } catch (error) {
     next(error);
   }
+});
+
+testRouter.get("/:id/sample-report-status", allowPermissions(PERMISSIONS.MANAGE_TESTS), (req, res) => {
+  const state = require('../services/cloudSyncRuntime').getCloudSyncService()?.samplePreviewStatus?.(Number(req.params.id), String(req.query.job || ''));
+  res.set('Cache-Control', 'no-store');
+  return state ? res.json({ state }) : res.status(404).json({ message: 'Sample preview status unavailable' });
 });
 
 testRouter.get("/", async (req, res, next) => {
@@ -847,10 +885,11 @@ testRouter.get("/", async (req, res, next) => {
     for (const test of tests) {
       test.billing_only = isBillingOnlyTest(test);
       test.parameters = await all(
-        `SELECT id, parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order
-         FROM test_parameters
-         WHERE test_id = ?
-         ORDER BY display_order ASC, id ASC`,
+        `SELECT p.id, p.parameter_name, p.unit, p.normal_range, p.reference_value_customized, p.entry_mode, p.calculation_formula, p.calculation_precision, p.display_order,
+                (SELECT d.default_value FROM test_result_defaults d WHERE d.test_id = p.test_id AND d.parameter_name = p.parameter_name COLLATE NOCASE) AS default_result
+         FROM test_parameters p
+         WHERE p.test_id = ?
+         ORDER BY p.display_order ASC, p.id ASC`,
         [test.id]
       );
       test.standard_report_description = getStandardReportDescription(test);
@@ -876,6 +915,7 @@ testRouter.get("/categories", async (req, res, next) => {
 testRouter.post("/", allowPermissions(PERMISSIONS.MANAGE_TESTS), async (req, res, next) => {
   try {
     const { name, code, category, sampleType, price, turnaroundHours, parameters: requestedParameters = [] } = req.body;
+    validateResultDefaults(requestedParameters);
     const reportBody = normalizeReportBody(req.body.reportBody ?? req.body.report_body);
     const parameters = resolveTestParameters(requestedParameters, { name, category, sampleType });
     const created = await run(
@@ -902,6 +942,8 @@ testRouter.post("/", allowPermissions(PERMISSIONS.MANAGE_TESTS), async (req, res
         ]
       );
     }
+
+    await saveResultDefaults(created.id, requestedParameters);
 
     const test = await get("SELECT * FROM tests WHERE id = ?", [created.id]);
 
@@ -988,6 +1030,7 @@ testRouter.post(
 testRouter.put("/:id", allowPermissions(PERMISSIONS.MANAGE_TESTS), async (req, res, next) => {
   try {
     const { name, code, category, sampleType, price, turnaroundHours, active, parameters: requestedParameters = [] } = req.body;
+    validateResultDefaults(requestedParameters);
     const reportBody = normalizeReportBody(req.body.reportBody ?? req.body.report_body);
     const normalizedName = String(name || "").trim();
     const normalizedCode = String(code || "").trim() || null;
@@ -1030,6 +1073,7 @@ testRouter.put("/:id", allowPermissions(PERMISSIONS.MANAGE_TESTS), async (req, r
           [req.params.id, parameter.parameterName, parameter.unit, parameter.normalRange, parameter.referenceValueCustomized ? 1 : 0, parameter.entryMode, parameter.calculationFormula, parameter.calculationPrecision, index + 1]
         );
       }
+      await saveResultDefaults(req.params.id, requestedParameters);
     });
 
     await logAction({

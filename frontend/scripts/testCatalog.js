@@ -90,6 +90,8 @@ function readParameters() {
         parameterName: row.querySelector(".parameter-name").value.trim(),
         unit: row.querySelector(".parameter-unit").value.trim(),
         normalRange: row.querySelector(".parameter-range").value.trim(),
+        referenceValueCustomized: row.dataset.referenceValueCustomized === "true"
+          || row.querySelector(".parameter-range").value.trim() !== row.dataset.referenceValueOriginal,
         entryMode,
         calculationFormula: entryMode === "calculated"
           ? row.querySelector(".parameter-formula").value.trim()
@@ -151,6 +153,9 @@ function createParameterRow(parameter = {}) {
   row.querySelector(".parameter-name").value = parameter.parameterName || parameter.parameter_name || "";
   row.querySelector(".parameter-unit").value = parameter.unit || "";
   row.querySelector(".parameter-range").value = parameter.normalRange || parameter.normal_range || "";
+  row.dataset.referenceValueOriginal = row.querySelector(".parameter-range").value.trim();
+  row.dataset.referenceValueCustomized = (parameter.referenceValueCustomized === true || parameter.referenceValueCustomized === 1
+    || parameter.reference_value_customized === true || parameter.reference_value_customized === 1) ? "true" : "false";
   row.querySelector(".parameter-entry-mode").value = (parameter.entryMode || parameter.entry_mode) === "calculated"
     ? "calculated"
     : "manual";

@@ -224,6 +224,90 @@ if (document.readyState === "loading") {
   initialiseSidebarToggle();
 }
 
+// Keep split workspaces adjustable without changing their content or grid areas.
+function initialiseResizableSplits() {
+  document.querySelectorAll('.two-column, .imaging-report-maker-layout').forEach((layout, index) => {
+    const panes = Array.from(layout.children);
+    if (panes.length !== 2 || layout.dataset.splitReady) return;
+    layout.dataset.splitReady = 'true';
+    layout.classList.add('resizable-split');
+    const key = `labshield.split.${location.pathname}.${layout.closest('[id]')?.id || index}.${index}`;
+    const handle = document.createElement('div');
+    handle.className = 'split-divider';
+    handle.tabIndex = 0;
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-orientation', 'vertical');
+    handle.setAttribute('aria-label', 'Resize left and right sections');
+    handle.title = 'Drag to resize sections. Double-click to reset.';
+    layout.appendChild(handle);
+    let saved;
+    try { saved = Number(localStorage.getItem(key)); } catch (_) { /* Optional preference. */ }
+    if (saved >= 15 && saved <= 85) {
+      layout.style.setProperty('--split-columns', `minmax(0, ${saved}fr) minmax(0, ${100 - saved}fr)`);
+      layout.classList.add('split-adjusted');
+    }
+
+    function updateHandle() {
+      const box = layout.getBoundingClientRect();
+      const visible = panes.map(pane => pane.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+      const sideBySide = box.width > 0 && visible[0].width > 0 && visible[1].left >= visible[0].right - 1;
+      handle.hidden = !sideBySide;
+      if (!sideBySide) return;
+      const position = (visible[0].right + visible[1].left) / 2 - box.left;
+      handle.style.left = `${position}px`;
+      handle.setAttribute('aria-valuenow', String(Math.round(position / box.width * 100)));
+      handle.setAttribute('aria-valuemin', '15');
+      handle.setAttribute('aria-valuemax', '85');
+    }
+    function resize(clientX, persist = false) {
+      const box = layout.getBoundingClientRect();
+      if (!box.width) return;
+      const gap = parseFloat(getComputedStyle(layout).columnGap) || 0;
+      const usable = Math.max(1, box.width - gap);
+      const min = Math.min(240, usable * 0.3);
+      const width = Math.max(min, Math.min(usable - min, clientX - box.left - gap / 2));
+      const percent = Math.round(width / usable * 1000) / 10;
+      layout.style.setProperty('--split-columns', `minmax(0, ${percent}fr) minmax(0, ${100 - percent}fr)`);
+      layout.classList.add('split-adjusted');
+      if (persist) { try { localStorage.setItem(key, String(percent)); } catch (_) { /* Optional preference. */ } }
+      updateHandle();
+    }
+    handle.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      document.body.classList.add('resizing-split');
+    });
+    handle.addEventListener('pointermove', event => {
+      if (handle.hasPointerCapture(event.pointerId)) resize(event.clientX);
+    });
+    handle.addEventListener('pointerup', event => {
+      if (!handle.hasPointerCapture(event.pointerId)) return;
+      resize(event.clientX, true);
+      handle.releasePointerCapture(event.pointerId);
+      document.body.classList.remove('resizing-split');
+    });
+    handle.addEventListener('lostpointercapture', () => document.body.classList.remove('resizing-split'));
+    handle.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      event.preventDefault();
+      const center = handle.getBoundingClientRect().left + handle.offsetWidth / 2;
+      resize(center + (event.key === 'ArrowRight' ? 20 : -20), true);
+    });
+    handle.addEventListener('dblclick', () => {
+      layout.classList.remove('split-adjusted');
+      layout.style.removeProperty('--split-columns');
+      try { localStorage.removeItem(key); } catch (_) { /* Optional preference. */ }
+      updateHandle();
+    });
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(updateHandle).observe(layout);
+    window.addEventListener('resize', updateHandle);
+    updateHandle();
+  });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialiseResizableSplits, { once: true });
+else initialiseResizableSplits();
+
 // Keep the current workspace visible during a brief client/server LAN outage.
 // Electron reports the connection state without reloading the page.
 function showDesktopConnectionStatus(status) {
@@ -556,6 +640,51 @@ function protectPage(allowedRoles) {
   ensureDiagnosticWorkspaceNavigation(user);
   showPermissionNavigation();
 
+  const profileNav = document.querySelector(".sidebar-nav");
+  if (profileNav && !profileNav.querySelector('[data-profile-link]')) {
+    const link = document.createElement("a");
+    link.href = "profile.html";
+    link.dataset.profileLink = "true";
+    link.dataset.sidebarLabel = "My profile";
+    link.title = "My profile";
+    link.textContent = "My profile";
+    profileNav.appendChild(link);
+    const main = document.querySelector(".app-shell > main");
+    if (main) {
+      const workspace = document.createElement("div");
+      workspace.className = "profile-workspace";
+      workspace.hidden = true;
+      const frame = document.createElement("iframe");
+      frame.title = "Profile settings";
+      frame.className = "profile-workspace-frame";
+      workspace.appendChild(frame);
+      main.appendChild(workspace);
+      const closeProfile = () => {
+        workspace.hidden = true;
+        main.classList.remove("profile-workspace-active");
+        link.classList.remove("active");
+      };
+      window.openLabShieldProfile = (userId = null) => {
+        const query = new URLSearchParams({ embedded: "1" });
+        if (userId !== null && /^\d+$/.test(String(userId))) query.set("user", String(userId));
+        frame.src = `profile.html?${query.toString()}`;
+        workspace.hidden = false;
+        main.classList.add("profile-workspace-active");
+        profileNav.querySelectorAll("a").forEach((item) => item.classList.toggle("active", item === link));
+        window.scrollTo(0, 0);
+      };
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        window.openLabShieldProfile();
+      });
+      profileNav.addEventListener("click", (event) => {
+        const target = event.target.closest("a");
+        if (target && target !== link) closeProfile();
+      });
+    }
+  }
+
   // Reception and Admin already expose the catalogue in their own navigation.
   // Give other permitted roles an in-workspace launcher for the same catalogue.
   const pageName = window.location.pathname.split("/").pop();
@@ -638,12 +767,12 @@ function getRoleHome(role, user) {
       if (hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports") || hasPermission("share_whatsapp_pdf")) return "reception.html#reports";
       if (hasPermission("manage_tests")) return "reception.html#test-catalog";
       if (user?.accessControls?.edit_patient_details) return "reception.html#patient-management";
-      return "login.html";
+      return "profile.html";
     case "blood_sample_technician":
       if (hasPermission("enter_blood_results")) return "reception.html#results-entry";
       if (hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports") || hasPermission("share_whatsapp_pdf")) return "reception.html#reports";
       if (hasPermission("manage_patients")) return "reception.html#new-visit";
-      return "login.html";
+      return "profile.html";
     case "ct_technician": return "ct_technician.html";
     case "mri_technician": return "mri_technician.html";
     case "usg_technician": return "usg_technician.html";
@@ -1076,11 +1205,8 @@ async function shareAndDownloadReport(visitId, includeLetterhead = null, shareVi
     const billNo = visit.bill_no;
     const patientName = visit.patient_name;
 
-    const total = Number(visit.total_amount || 0);
-    const paid = Number(visit.amount_paid || 0);
-    if (paid < total) {
-      const proceed = confirm(`Patient has an outstanding balance of ${currency(total - paid)}. Proceed anyway?`);
-      if (!proceed) return;
+    if (shareViaWhatsApp && (Number(visit.amount_due) > 0.005 || visit.payment_status !== "paid")) {
+      throw new Error("Clear the outstanding bill in Due Collection before sharing this report on WhatsApp.");
     }
 
     const hasPathology = tests.some(t => isPathologyTest(t.name, t.category));
@@ -1128,6 +1254,7 @@ async function shareAndDownloadReport(visitId, includeLetterhead = null, shareVi
       const saved = await window.labLmsDesktop.saveReportPdf(reportHtml, pdfFileName);
       if (saved?.canceled) return;
       if (whatsappShare) {
+        await API.request(`/api/visits/${visitId}/report-share-status`);
         window.open(`https://wa.me/${whatsappShare.phone}?text=${encodeURIComponent(whatsappShare.message)}`, "_blank", "noopener");
       }
       return;
@@ -1186,6 +1313,7 @@ async function shareAndDownloadReport(visitId, includeLetterhead = null, shareVi
     }
 
     if (whatsappShare) {
+      await API.request(`/api/visits/${visitId}/report-share-status`);
       window.open(`https://wa.me/${whatsappShare.phone}?text=${encodeURIComponent(whatsappShare.message)}`, "_blank", "noopener");
     }
 
@@ -1281,7 +1409,7 @@ function renderResultAdditionalText(test, disabled = false) {
         <div class="report-addition-suggestion-menu" data-additional-text-suggestions hidden aria-label="Previously used report text"></div>
       </div>
       <div data-additional-mode-panel="test" ${selectedMode === "test" ? "" : "hidden"}>
-        <div class="additional-test-table-wrap"><table class="additional-test-entry-table"><thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th><th aria-label="Row actions"></th></tr></thead><tbody data-additional-test-rows>${rows.map((row) => renderAdditionalResultRow(row, disabled)).join("")}</tbody></table></div>
+        <div class="additional-test-table-wrap" data-additional-test-table ${rows.length ? "" : "hidden"}><table class="additional-test-entry-table"><thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th><th aria-label="Row actions"></th></tr></thead><tbody data-additional-test-rows>${rows.map((row) => renderAdditionalResultRow(row, disabled)).join("")}</tbody></table></div>
         <button type="button" class="secondary-btn" data-additional-test-row-add ${disabled ? "disabled" : ""}>Add row</button>
         <div class="report-addition-suggestion-menu" data-additional-row-suggestions hidden aria-label="Previously used test additions"></div>
       </div>
@@ -1318,6 +1446,8 @@ function attachResultAdditionalText(form) {
     const rows = holder.querySelector("[data-additional-test-rows]");
     if (!rows) return null;
     rows.insertAdjacentHTML("beforeend", renderAdditionalResultRow());
+    const table = holder.querySelector('[data-additional-test-table]');
+    if (table) table.hidden = false;
     const row = rows.lastElementChild;
     if (focus) row?.querySelector("[data-additional-investigation]")?.focus();
     return row;
@@ -1422,6 +1552,12 @@ function attachResultAdditionalText(form) {
     event.stopPropagation();
     const row = removeButton.closest("[data-additional-test-row]");
     row?.remove();
+    if (!holder.querySelector('[data-additional-test-row]')) {
+      const table = holder.querySelector('[data-additional-test-table]');
+      if (table) table.hidden = true;
+      suggestionState.activeRow = null;
+      hideSuggestionMenu(rowSuggestionMenu);
+    }
   });
 
   const testId = Number(form.dataset.testId);
@@ -1490,6 +1626,7 @@ function renderResultParameterField(parameter, savedResults = []) {
       "advice",
       "organism isolated",
       "antibiotic sensitivity",
+      "antimicrobial susceptibility",
       "drug sensitivity",
     ].includes(parameterName.toLowerCase());
 
@@ -1501,6 +1638,38 @@ function renderResultParameterField(parameter, savedResults = []) {
         : `<input placeholder="Enter value" value="${escapeResultFieldHtml(value)}" />`)}
     </label>
   `;
+}
+
+function attachResultDefaults(holder, parameters, canEdit) {
+  const defaults = new Map((parameters || [])
+    .filter(p => p.entry_mode !== 'calculated' && String(p.default_result ?? '').trim())
+    .map(p => [normalizeCalculationParameterName(p.parameter_name), String(p.default_result)]));
+  if (!canEdit || !defaults.size) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary-btn';
+  button.textContent = 'Apply default values';
+  const status = document.createElement('small');
+  status.className = 'result-template-note';
+  status.setAttribute('role', 'status');
+  holder.before(button, status);
+  button.addEventListener('click', () => {
+    let applied = 0;
+    holder.querySelectorAll('[data-parameter-row]').forEach(row => {
+      const input = row.querySelector('input, textarea');
+      const value = defaults.get(normalizeCalculationParameterName(row.dataset.parameterName));
+      if (!input || input.disabled || input.value.trim() || value === undefined || row.dataset.entryMode === 'calculated') return;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const marker = document.createElement('small');
+      marker.className = 'result-template-note';
+      marker.textContent = 'Default value — verify';
+      row.querySelector('span')?.append(marker);
+      input.addEventListener('input', () => marker.remove(), { once: true });
+      applied++;
+    });
+    status.textContent = applied ? `${applied} default value${applied === 1 ? '' : 's'} applied. Verify against the patient's actual results.` : 'No empty fields with defaults to fill.';
+  });
 }
 
 function attachParameterCalculations(container) {

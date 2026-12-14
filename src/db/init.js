@@ -74,6 +74,7 @@ async function createTables() {
   await ensureColumn("users", "access_controls", "TEXT");
   await ensureColumn("users", "diagnostic_modalities", "TEXT");
   await ensureColumn("users", "profile_image", "TEXT");
+  await ensureColumn("users", "password_changed_at", "TEXT");
   await ensureColumn("users", "id_card_updated_at", "TEXT");
   await ensureColumn("users", "active", "INTEGER DEFAULT 1");
   await ensureColumn("users", "created_at", "TEXT");
@@ -148,6 +149,7 @@ async function createTables() {
   await ensureColumn("business_settings", "report_header_space_mm", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn("business_settings", "report_footer_space_mm", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn("business_settings", "report_doctor_name", "TEXT");
+  await ensureColumn("business_settings", "report_doctor_category", "TEXT NOT NULL DEFAULT 'blood'");
   await ensureColumn("business_settings", "report_doctor_qualification", "TEXT");
   await ensureColumn("business_settings", "report_doctor_registration_no", "TEXT");
   await ensureColumn("business_settings", "report_doctor_signature_data_url", "TEXT");
@@ -237,6 +239,14 @@ async function createTables() {
   await ensureColumn("test_parameters", "calculation_formula", "TEXT");
   await ensureColumn("test_parameters", "calculation_precision", "INTEGER DEFAULT 2");
   await ensureColumn("test_parameters", "reference_value_customized", "INTEGER NOT NULL DEFAULT 0");
+
+  await run(`CREATE TABLE IF NOT EXISTS test_result_defaults (
+    test_id INTEGER NOT NULL,
+    parameter_name TEXT NOT NULL COLLATE NOCASE,
+    default_value TEXT NOT NULL,
+    PRIMARY KEY (test_id, parameter_name),
+    FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE
+  )`);
 
   await run(`
     CREATE TABLE IF NOT EXISTS test_bundle_items (
@@ -490,6 +500,7 @@ async function createTables() {
       FOREIGN KEY (updated_by) REFERENCES users(id)
     )
   `);
+  await ensureColumn("imaging_text_reports", "report_doctor_json", "TEXT");
 
   await run(`
     CREATE TABLE IF NOT EXISTS logs (
@@ -8788,6 +8799,34 @@ async function ensureUrineCultureTestConfiguration() {
   });
 }
 
+// Add missing entry fields once, after catalogue restoration. Existing lab
+// fields, prices, reference values, report notes and historical results remain intact.
+async function addUrineCultureEntryFields() {
+  const tests = await all(`SELECT id FROM tests WHERE active = 1 AND (
+    LOWER(TRIM(name)) IN ('urine culture', 'urine culture & sensitivity', 'urine culture and sensitivity', 'urine culture c/s')
+    OR UPPER(TRIM(COALESCE(code, ''))) = 'URINECULTURE')`);
+  const groups = [
+    ['Culture, Urine', ['culture urine', 'culture result', 'urine culture', 'result'], ''],
+    ['Specimen / Collection Type', ['specimen collection type', 'specimen', 'sample type'], ''],
+    ['Report Status', ['report status'], ''],
+    ['Organism Isolated', ['organism isolated', 'organism', 'isolate'], ''],
+    ['Colony Count', ['colony count', 'colony count quantitation', 'cfu ml'], 'CFU/mL'],
+    ['Antimicrobial Susceptibility', ['antimicrobial susceptibility', 'antibiotic sensitivity', 'drug sensitivity', 'sensitivity'], ''],
+    ['Culture Method', ['culture method', 'method analyzer', 'method reagent', 'method'], ''],
+    ['Comments', ['comments', 'comment', 'remarks'], ''],
+  ];
+  const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  for (const test of tests) {
+    const existing = await all('SELECT parameter_name, display_order FROM test_parameters WHERE test_id = ?', [test.id]);
+    const names = new Set(existing.map(row => normalize(row.parameter_name)));
+    let order = existing.reduce((max, row) => Math.max(max, Number(row.display_order) || 0), 0);
+    for (const [name, aliases, unit] of groups) {
+      if (aliases.some(alias => names.has(normalize(alias)))) continue;
+      await run('INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, entry_mode, display_order) VALUES (?, ?, ?, ?, ?, ?)', [test.id, name, unit, '', 'manual', ++order]);
+    }
+  }
+}
+
 // A combined routine examination and culture/susceptibility request. Keep this
 // separate from the existing Urine RE and Urine Culture catalogue entries so a
 // laboratory can continue to offer each investigation independently.
@@ -12925,8 +12964,10 @@ async function grantLegacyBloodResultEntryPermission() {
 }
 
 async function initializeDatabase() {
+  const catalogueProtection = require('./catalogueProtection').createCatalogueProtection({ get, run, transaction });
   try {
     await createTables();
+    if (process.env.LAB_LMS_FRESH_CATALOGUE !== "1") await catalogueProtection.begin();
     // Preserve the report body that existed before editor customisation was
     // introduced. Restore default can then safely return to that format.
     await run(`
@@ -13433,7 +13474,12 @@ async function initializeDatabase() {
     await retireDuplicateCatalogueTests();
     await ensureUserDefaults();
     await applyOneTimeMigration("blood-result-entry-permission-v1", grantLegacyBloodResultEntryPermission);
+    await catalogueProtection.restore();
+    await applyOneTimeMigration('urine-culture-entry-fields-v1', addUrineCultureEntryFields);
   } catch (error) {
+    // Restore before surfacing a startup failure. If restoration itself cannot
+    // run, retain the durable snapshot for recovery on the next startup.
+    await catalogueProtection.restore();
     if (error.code !== "SQLITE_IOERR") {
       throw error;
     }

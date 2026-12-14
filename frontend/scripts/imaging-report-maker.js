@@ -4,7 +4,7 @@
     buildImagingPatientHeader, formatPatientHeaderDate,
   } = ImagingReportContent;
   const state = {
-    study: null, report: null, editorHeader: null, reportOutput: {},
+    study: null, report: null, editorHeader: null, reportOutput: {}, reportDoctors: [],
     pending: [], pendingRequest: 0, allowedModalities: null, resizeObserver: null,
   };
   const savingBodies = new WeakSet();
@@ -13,6 +13,30 @@
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>\"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;",
   }[character]));
+
+  function signatureMarkup(doctor) {
+    if (!doctor?.name || !/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/]+={0,2}$/i.test(String(doctor.signatureDataUrl || ''))) return '';
+    return `<div class="imaging-report-signature"><img src="${escapeHtml(doctor.signatureDataUrl)}" alt=""><strong>${escapeHtml(doctor.name)}</strong>${doctor.qualification ? `<span>${escapeHtml(doctor.qualification)}</span>` : ''}${doctor.registrationNo ? `<span>Reg. No: ${escapeHtml(doctor.registrationNo)}</span>` : ''}</div>`;
+  }
+
+  function doctorChoices() {
+    const saved = state.report?.selectedReportDoctors || (state.report?.reportDoctor ? [state.report.reportDoctor] : []);
+    const same = (a, b) => ['name', 'qualification', 'registrationNo', 'signatureDataUrl'].every(field => String(a[field] || '') === String(b[field] || ''));
+    const choices = saved.map((doctor, index) => ({ ...doctor, key: `saved:${index}`, checked: true, saved: true }));
+    state.reportDoctors.forEach(doctor => { if (!saved.some(item => same(item, doctor))) choices.push({ ...doctor, checked: false }); });
+    return choices;
+  }
+
+  function doctorChoicesMarkup() {
+    const choices = doctorChoices();
+    if (!choices.length) return '<span class="helper">No Other modalities doctor signatures have been saved yet.</span>';
+    return choices.map(doctor => `<label class="imaging-doctor-choice"><input type="checkbox" data-imaging-doctor value="${escapeHtml(doctor.key)}" ${doctor.checked ? 'checked' : ''}><img src="${escapeHtml(doctor.signatureDataUrl)}" alt=""><span><strong>${escapeHtml(doctor.name)}</strong><small>${escapeHtml(doctor.qualification || '')}${doctor.saved ? ' · Saved with report' : ''}</small></span></label>`).join('');
+  }
+
+  function selectedReportDoctors(editor) {
+    const choices = doctorChoices();
+    return Array.from(editor.querySelectorAll('[data-imaging-doctor]:checked')).map(input => choices.find(doctor => doctor.key === input.value)).filter(Boolean);
+  }
 
   function getDepartmentKey() { return String(document.body.dataset.imagingDepartment || "").trim().toLowerCase(); }
   function setView(view, { syncHash = false } = {}) {
@@ -90,7 +114,7 @@
     if (!access.print && !access.download && !access.whatsapp) return "";
     return `<div class="imaging-report-output">
       <label>Letterhead <select data-imaging-output-letterhead>
-        <option value="">Business default</option>
+        <option value="">Business default (${header.defaultReportIncludesLetterhead === false || !header.letterheadDataUrl ? "without letterhead" : "with letterhead"})</option>
         <option value="with" ${letterheadChoice === "with" ? "selected" : ""} ${header.letterheadDataUrl ? "" : "disabled"}>With letterhead</option>
         <option value="without" ${letterheadChoice === "without" ? "selected" : ""}>Without letterhead</option>
       </select></label>
@@ -126,6 +150,7 @@
             ${ribbonCommand("redo", "Redo (Ctrl+Y)", "↷")}
             <button type="button" id="saveImagingTextDraft" title="Save draft (Ctrl+S)">Save draft</button>
             ${access.preview ? '<button type="button" id="previewImagingTextReport">Preview</button>' : ""}
+            ${access.print ? '<button type="button" id="openImagingPrintOptions" title="Print options (Ctrl+P)">Print options</button>' : ""}
             <button type="button" class="primary-btn" id="finalizeImagingTextReport">Finalize report</button>
           </div>
         </div>
@@ -203,6 +228,11 @@
   function reportBodyMarkup(body) {
     const copy = body.cloneNode(true);
     copy.querySelectorAll("[data-imaging-page-spacer]").forEach((spacer) => spacer.remove());
+    copy.querySelectorAll('[data-imaging-signature-block]').forEach(block => {
+      const marker = document.createElement('hr');
+      marker.dataset.imagingSignatureAlign = ['left', 'center', 'right'].includes(block.dataset.align) ? block.dataset.align : 'right';
+      block.replaceWith(marker);
+    });
     return copy.innerHTML;
   }
 
@@ -361,6 +391,7 @@
           continue;
         }
         const bounds = node.getBoundingClientRect();
+        if (node.matches('.imaging-signature-block') && bounds.bottom > bottom && bounds.height <= usable) return { node };
         if (node.matches("tr") && bounds.bottom > bottom && bounds.height <= usable) return { node, row: true };
         if (node.matches("br, hr") && bounds.bottom > bottom) return { node };
         const nested = findBoundary(node, bottom, usable, manualBreaks);
@@ -502,6 +533,67 @@
     let savedRange = null;
     let findOffset = 0;
 
+    function updateSignatureBlock() {
+      const doctors = selectedReportDoctors(editor);
+      let block = body.querySelector('[data-imaging-signature-block]');
+      const marker = body.querySelector('hr[data-imaging-signature-align]');
+      if (!doctors.length) { block?.remove(); marker?.remove(); requestPagination(); return; }
+      if (!block) {
+        block = document.createElement('div');
+        block.dataset.imagingSignatureBlock = '';
+        block.dataset.align = marker?.dataset.imagingSignatureAlign || 'right';
+        block.className = 'imaging-signature-block';
+        block.contentEditable = 'false';
+        block.draggable = true;
+        block.tabIndex = 0;
+        block.setAttribute('role', 'group');
+        block.setAttribute('aria-label', 'Doctor signature block. Drag between report paragraphs; use arrow keys to move or align.');
+        block.title = 'Drag to move between report paragraphs. Use left and right arrows to align.';
+        if (marker) marker.replaceWith(block); else body.append(block);
+      }
+      block.innerHTML = `<div class="imaging-report-signatures">${doctors.map(signatureMarkup).join('')}</div>`;
+      requestPagination();
+    }
+
+    let draggingSignature = false;
+    body.addEventListener('dragstart', event => {
+      if (!event.target.closest?.('[data-imaging-signature-block]')) return;
+      draggingSignature = true;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', 'LabShield signature block');
+    });
+    body.addEventListener('dragend', () => { draggingSignature = false; });
+    body.addEventListener('dragover', event => { if (draggingSignature) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } });
+    body.addEventListener('drop', event => {
+      if (!draggingSignature) return;
+      event.preventDefault();
+      const block = body.querySelector('[data-imaging-signature-block]');
+      if (!block) return;
+      const candidates = Array.from(body.children).filter(child => child !== block && !child.hasAttribute('data-imaging-page-spacer'));
+      const target = candidates.find(child => event.clientY < child.getBoundingClientRect().bottom);
+      const beforeTarget = target && event.clientY < target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
+      prepareForEdit();
+      if (target) {
+        if (beforeTarget) target.before(block); else target.after(block);
+      } else body.append(block);
+      const rect = body.getBoundingClientRect();
+      const ratio = (event.clientX - rect.left) / rect.width;
+      block.dataset.align = ratio < 1 / 3 ? 'left' : ratio < 2 / 3 ? 'center' : 'right';
+      draggingSignature = false;
+      requestPagination();
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    body.addEventListener('keydown', event => {
+      const block = event.target.closest?.('[data-imaging-signature-block]');
+      if (!block || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation(); prepareForEdit();
+      if (event.key === 'ArrowLeft') block.dataset.align = block.dataset.align === 'right' ? 'center' : 'left';
+      if (event.key === 'ArrowRight') block.dataset.align = block.dataset.align === 'left' ? 'center' : 'right';
+      if (event.key === 'ArrowUp' && block.previousElementSibling) block.previousElementSibling.before(block);
+      if (event.key === 'ArrowDown' && block.nextElementSibling) block.nextElementSibling.after(block);
+      block.focus(); requestPagination(); body.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
     function rememberSelection() {
       const selection = window.getSelection();
       if (selection.rangeCount && body.contains(selection.anchorNode) && body.contains(selection.focusNode)) {
@@ -552,7 +644,7 @@
     function updateCount() {
       requestPagination();
       updateRuler();
-      const words = body.innerText.trim().match(/\S+/g)?.length || 0;
+      const words = reportBodyMarkup(body).replace(/<[^>]*>/g, ' ').trim().match(/\S+/g)?.length || 0;
       count.textContent = `${words} ${words === 1 ? "word" : "words"}`;
       findOffset = 0;
       searchResult.textContent = "";
@@ -683,6 +775,10 @@
       button.addEventListener("click", () => command(button.dataset.editorCommand, button.dataset.editorValue || null));
     });
     ribbon.querySelectorAll("[data-ribbon-tab]").forEach((button) => button.addEventListener("click", () => changeTab(button.dataset.ribbonTab)));
+    editor.querySelector('#openImagingPrintOptions')?.addEventListener('click', () => {
+      changeTab('output');
+      ribbon.querySelector('[data-imaging-output-letterhead]')?.focus();
+    });
     const selectors = {
       imagingEditorFont: "fontName", imagingEditorFontSize: "fontSize",
       imagingEditorTextColor: "foreColor", imagingEditorHighlight: "backColor",
@@ -772,6 +868,10 @@
       if (key === "s") {
         event.preventDefault();
         saveReport(state.report?.status === "finalized" ? "finalized" : "draft");
+      } else if (key === "p" && state.reportOutput.print) {
+        event.preventDefault();
+        changeTab('output');
+        ribbon.querySelector('[data-imaging-output-letterhead]')?.focus();
       } else if (key === "f") {
         event.preventDefault();
         changeTab("view");
@@ -785,12 +885,14 @@
     body.addEventListener("keydown", handleShortcut);
     editor.querySelector("#saveImagingTextDraft").addEventListener("click", () => saveReport("draft"));
     editor.querySelector("#finalizeImagingTextReport").addEventListener("click", () => saveReport("finalized"));
+    editor.querySelector('#imagingReportDoctors')?.addEventListener('change', updateSignatureBlock);
     const feedback = editor.querySelector("#imagingTextReportMessage");
     bindLetterheadDisplay(ribbon, page, state.editorHeader);
     bindReportOutput(ribbon, () => outputSnapshot(body), feedback);
     editor.querySelector("#previewImagingTextReport")?.addEventListener("click", () => {
       openReportPreview(layout, outputSnapshot(body), ribbon.querySelector("[data-imaging-output-letterhead]")?.value || "");
     });
+    updateSignatureBlock();
     updateCount();
   }
 
@@ -811,6 +913,7 @@
     editor.innerHTML = `
       <div class="imaging-editor-status"><span id="imagingEditorStatus" class="status-pill ${report.status === "finalized" ? "done" : "pending"}">${status}</span>${document.getElementById("diagnosticModalityFilter") ? `<strong>${escapeHtml(study.test_name)}</strong>` : ""}<span id="imagingTextReportMessage" role="status"></span></div>
       ${hasSavedPadSpacing ? "" : '<p class="imaging-pad-layout-warning" role="status">The server sent no saved pad spacing. Restart LabShield Server and reopen this report to apply Business Settings.</p>'}
+      <fieldset class="imaging-doctor-selection"><legend>Reporting doctor signatures</legend><small>Select the signatures appropriate for this report.</small><div id="imagingReportDoctors" class="imaging-doctor-choices">${doctorChoicesMarkup()}</div></fieldset>
       ${renderRibbon()}
       <div class="imaging-editor-surface">
       <div class="imaging-editor-ruler" role="group" aria-label="Paragraph indents"><div class="imaging-ruler-scale">
@@ -856,6 +959,7 @@
     const message = editor.querySelector("#imagingTextReportMessage");
     const originalMarkup = reportBodyMarkup(body);
     const reportText = encodeMarkup(originalMarkup);
+    const reportDoctorSelections = Array.from(editor.querySelectorAll('[data-imaging-doctor]:checked'), input => input.value);
     if (reportText.length > MAX_LENGTH) {
       message.textContent = "This report is too long to save. Shorten the text or remove some formatting.";
       return;
@@ -865,13 +969,17 @@
       return;
     }
     savingBodies.add(body);
+    editor.querySelector('.imaging-doctor-selection').disabled = true;
     editor.querySelector("#saveImagingTextDraft").disabled = true;
     editor.querySelector("#finalizeImagingTextReport").disabled = true;
     message.textContent = status === "finalized" ? "Saving final report…" : "Saving draft…";
     try {
-      const data = await API.request(`/api/visits/tests/${study.id || study.visit_test_id}/imaging-text-report`, { method: "PUT", body: JSON.stringify({ title: state.report?.title || "", reportText, status }) });
+      const data = await API.request(`/api/visits/tests/${study.id || study.visit_test_id}/imaging-text-report`, { method: "PUT", body: JSON.stringify({ title: state.report?.title || "", reportText, status, reportDoctorSelections }) });
       if (state.study === study) {
+        const currentSelections = Array.from(editor.querySelectorAll('[data-imaging-doctor]:checked'), input => input.value);
+        const unchanged = JSON.stringify(currentSelections) === JSON.stringify(reportDoctorSelections);
         state.report = data.report;
+        if (unchanged) editor.querySelector('#imagingReportDoctors').innerHTML = doctorChoicesMarkup();
         const finalized = data.report.status === "finalized";
         editor.querySelector("[data-imaging-reported-at]").textContent = formatPatientHeaderDate(finalized ? data.report.finalizedAt : null);
         if (reportBodyMarkup(body) !== originalMarkup) {
@@ -886,6 +994,7 @@
       message.textContent = error.message || "Could not save the report.";
     } finally {
       savingBodies.delete(body);
+      editor.querySelector('.imaging-doctor-selection').disabled = false;
       if (state.study === study) syncSaveControls(editor);
     }
   }
@@ -893,10 +1002,12 @@
   function outputSnapshot(body) {
     return {
       studyId: state.study.id || state.study.visit_test_id,
+      visitId: state.study.visit_id,
       access: state.reportOutput,
       header: state.editorHeader,
       finalized: state.report?.status === "finalized",
       reportText: encodeMarkup(reportBodyMarkup(body)),
+      reportDoctorSelections: Array.from(document.querySelectorAll('#imagingReportDoctors [data-imaging-doctor]:checked'), input => input.value),
     };
   }
 
@@ -935,7 +1046,7 @@
           }
           const output = await API.request(`/api/visits/tests/${snapshot.studyId}/imaging-text-report/output`, {
             method: "POST",
-            body: JSON.stringify({ action, includeLetterhead, reportText: snapshot.reportText }),
+            body: JSON.stringify({ action, includeLetterhead, reportText: snapshot.reportText, reportDoctorSelections: snapshot.reportDoctorSelections }),
           });
           if (action === "print") {
             await printAuthorizedReport(popup, output.html);
@@ -961,6 +1072,7 @@
             : await downloadImagingBrowserPdf(output);
           if (saved?.canceled) { popup?.close(); feedback.textContent = ""; return; }
           if (shareUrl) {
+            await API.request(`/api/visits/${snapshot.visitId}/report-share-status`);
             popup.opener = null;
             popup.location.replace(shareUrl);
             feedback.textContent = "PDF saved. Attach it in the WhatsApp chat.";
@@ -1124,6 +1236,13 @@
     reportBody.removeAttribute("aria-multiline");
     reportBody.style.removeProperty("--imaging-first-page-body-height");
     reportBody.innerHTML = sanitizeMarkup(reportBodyMarkup(reportBody));
+    const signature = page.querySelector('[data-imaging-signature-block]');
+    const marker = reportBody.querySelector('hr[data-imaging-signature-align]');
+    if (signature && marker) {
+      const clone = signature.cloneNode(true);
+      clone.removeAttribute('draggable'); clone.removeAttribute('tabindex'); clone.removeAttribute('title');
+      marker.replaceWith(clone);
+    }
     preview.querySelectorAll("[contenteditable]").forEach((element) => element.removeAttribute("contenteditable"));
 
     const popup = window.open("", "_blank", "width=900,height=800");
@@ -1161,7 +1280,7 @@
         renderEmptyEditor("Your account no longer has access to this modality.");
         return;
       }
-      state.study = data.study; state.report = data.report; state.editorHeader = data.editorHeader;
+      state.study = data.study; state.report = data.report; state.editorHeader = data.editorHeader; state.reportDoctors = data.reportDoctors || [];
       state.reportOutput = data.reportOutput || {};
       renderEditor(); renderPendingReports();
     } catch (error) {

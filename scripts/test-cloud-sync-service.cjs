@@ -20,7 +20,7 @@ test('installation enrollment, new visits, retries and deletion reach the Worker
       'CREATE TABLE reports (id INTEGER PRIMARY KEY, visit_id INTEGER)',
       'CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER)',
       'CREATE TABLE imaging_report_files (id INTEGER PRIMARY KEY, visit_test_id INTEGER, mime_type TEXT, file_data BLOB)',
-      'CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER, title TEXT, report_text TEXT, status TEXT, finalized_at TEXT)',
+      'CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER, title TEXT, report_text TEXT, status TEXT, finalized_at TEXT, report_doctor_json TEXT)',
       'CREATE TABLE portal_labs (lab_id TEXT PRIMARY KEY, credential_hash TEXT NOT NULL)',
       'CREATE TABLE portal_revocations (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL)',
       'CREATE TABLE portal_visits (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot_hash TEXT NOT NULL, object_key TEXT NOT NULL, expires_at INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)',

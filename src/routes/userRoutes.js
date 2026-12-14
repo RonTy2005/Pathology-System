@@ -67,7 +67,7 @@ userRouter.get("/", async (_req, res, next) => {
 userRouter.get("/:id", async (req, res, next) => {
   try {
     const user = await get(
-      `SELECT id, username, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, diagnostic_modalities, profile_image, id_card_updated_at, active, created_at
+      `SELECT id, username, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, diagnostic_modalities, profile_image, id_card_updated_at, password_changed_at, active, created_at
        FROM users
        WHERE id = ?`,
       [req.params.id]
@@ -188,6 +188,7 @@ userRouter.patch("/:id", async (req, res, next) => {
       `UPDATE users
        SET username = ?,
            password = ?,
+           password_changed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE password_changed_at END,
            full_name = COALESCE(?, full_name),
            employee_code = COALESCE(?, employee_code),
            joining_date = COALESCE(?, joining_date),
@@ -203,6 +204,7 @@ userRouter.patch("/:id", async (req, res, next) => {
       [
         nextUsername,
         nextPassword,
+        req.body.password && canRecoverUserCredentials(req.user) ? 1 : 0,
         req.body.fullName || null,
         req.body.employeeCode || null,
         req.body.joiningDate || null,

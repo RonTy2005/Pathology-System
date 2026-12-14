@@ -284,15 +284,16 @@
               <div class="actions">
                 <button id="addReportDoctorBtn" class="secondary-btn" type="button">+ Add doctor</button>
               </div>
-              <p class="helper">All saved reporting doctors appear side by side after the report results. Select a doctor below to edit their details and signature. Extra doctors wrap onto another row when needed.</p>
+              <p class="helper">Choose Blood or Other modalities for each doctor. Other-modality technicians can select signatures while writing reports.</p>
               <div id="reportDoctorsList" class="report-doctors-list" aria-label="Reporting doctors"></div>
               <h3 id="reportDoctorEditorHeading">Edit reporting doctor</h3>
-              <p class="helper">Admins can update the reporting doctor details and signature shown after “End of Report” on blood and pathology reports. Facility, subscription, and letterhead settings remain Super Admin-only.</p>
+              <p class="helper">Admins can update reporting doctor details, category and signature. Facility, subscription, and letterhead settings remain Super Admin-only.</p>
               <div class="form-grid">
                 <label class="field">
                   <span>Reporting doctor name</span>
                   <input id="reportDoctorName" maxlength="100" placeholder="e.g. Dr. Ananya Sen" />
                 </label>
+                <label class="field"><span>Doctor category</span><select id="reportDoctorCategory"><option value="blood">Blood / Pathology</option><option value="other">Other modalities (USG, CT, X-ray, etc.)</option></select></label>
                 <label class="field">
                   <span>Qualification / designation</span>
                   <input id="reportDoctorQualification" maxlength="160" placeholder="e.g. MBBS, MD (Pathology)" />
@@ -856,7 +857,7 @@
                   </div>
                   <div id="testParameterRows"></div>
                 </div>
-                <small class="helper">Choose whether the result is entered manually or calculated. Calculated rows can include a formula below the four report columns.</small>
+                <small class="helper">Optional default results can be applied during result entry. Check them against the patient's actual results. Calculated results use their formula.</small>
               </section>
               <section class="catalog-report-description-editor" aria-labelledby="testReportBodyLabel">
                 <div class="catalog-report-description-header">
@@ -1147,6 +1148,7 @@
   <script src="scripts/reportEligibility.js"></script>
   <script src="scripts/common.js"></script>
   <script src="scripts/diagnostic-modalities.js"></script>
+  <script src="scripts/id-card.js"></script>
   <script src="scripts/admin.js"></script>
 </body>
 </html>

@@ -17,7 +17,7 @@ test('pilot sends only its selected test visit and queues later changes', async 
       'CREATE TABLE reports (id INTEGER PRIMARY KEY, visit_id INTEGER)',
       'CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER)',
       'CREATE TABLE imaging_report_files (id INTEGER PRIMARY KEY, visit_test_id INTEGER, mime_type TEXT, file_data BLOB)',
-      'CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER, title TEXT, report_text TEXT, status TEXT, finalized_at TEXT)',
+      'CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER, title TEXT, report_text TEXT, status TEXT, finalized_at TEXT, report_doctor_json TEXT)',
     ]) await run(sql);
     await run('INSERT INTO visits (id, amount_due, patient_portal_token) VALUES (1, 20, ?), (2, 50, ?)', ['T'.repeat(43), 'U'.repeat(43)]);
     const sent = [];

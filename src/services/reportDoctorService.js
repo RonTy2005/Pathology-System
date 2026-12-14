@@ -14,6 +14,7 @@ function parseAdditionalReportDoctors(value) {
     name: cleanDoctorText(doctor.name, 100),
     qualification: cleanDoctorText(doctor.qualification, 160),
     registrationNo: cleanDoctorText(doctor.registrationNo, 80),
+    category: doctor.category === 'other' ? 'other' : 'blood',
     signatureDataUrl: doctor.signatureDataUrl || null,
   }));
 }
@@ -41,12 +42,14 @@ function validateAdditionalReportDoctors(value) {
   }
   return value.map(doctor => {
     if (!doctor || typeof doctor !== "object" || Array.isArray(doctor)) badRequest("Enter valid reporting doctor details.");
+    if (doctor.category != null && !['blood', 'other'].includes(doctor.category)) badRequest('Choose Blood or Other modalities for each doctor.');
     const name = cleanDoctorText(doctor.name, 100);
     if (!name) badRequest("Enter a name for every additional reporting doctor, or remove the empty doctor.");
     return {
       name,
       qualification: cleanDoctorText(doctor.qualification, 160),
       registrationNo: cleanDoctorText(doctor.registrationNo, 80),
+      category: doctor.category === 'other' ? 'other' : 'blood',
       signatureDataUrl: validateReportDoctorSignatureImage(doctor.signatureDataUrl ?? null),
     };
   });

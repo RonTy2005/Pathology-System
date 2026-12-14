@@ -24,7 +24,7 @@ test('a user assigned Test Catalogue access opens the catalogue in their existin
   const scope = vm.createContext({});
   vm.runInContext(definition, scope);
   assert.equal(scope.getRoleHome(ROLES.NA, { permissions: [PERMISSIONS.MANAGE_TESTS] }), 'reception.html#test-catalog');
-  assert.equal(scope.getRoleHome(ROLES.NA, { permissions: [] }), 'login.html');
+  assert.equal(scope.getRoleHome(ROLES.NA, { permissions: [] }), 'profile.html');
   assert.match(legacyCatalogue, /window\.location\.replace\("admin\.html#window-test-catalog"\)/);
   assert.match(common, /link\.href = "#test-catalog"/);
   assert.match(common, /link\.dataset\.testCatalogLauncher = "true"/);
@@ -47,7 +47,7 @@ test('a user assigned Test Catalogue access opens the catalogue in their existin
 
 test('every catalogue action and both previews require manage_tests, regardless of role', () => {
   for (const [method, routePath] of [
-    ['post', '/builder-report-preview'], ['get', '/:id/sample-report'],
+    ['post', '/builder-report-preview'], ['get', '/:id/sample-report'], ['get', '/:id/sample-report-status'],
     ['post', '/'], ['post', '/import'], ['put', '/:id'], ['delete', '/:id'],
   ]) {
     const route = routeFor(method, routePath);

@@ -8,7 +8,7 @@ const { parseAdditionalReportDoctors, validateAdditionalReportDoctors, validateR
 const image = 'data:image/png;base64,AAAA';
 
 test('report doctors validate images and names without accepting malformed lists', () => {
-  assert.deepEqual(validateAdditionalReportDoctors([{ name: ' Dr. Second ', qualification: 'MD', signatureDataUrl: image }]), [{ name: 'Dr. Second', qualification: 'MD', registrationNo: '', signatureDataUrl: image }]);
+  assert.deepEqual(validateAdditionalReportDoctors([{ name: ' Dr. Second ', qualification: 'MD', signatureDataUrl: image }]), [{ name: 'Dr. Second', qualification: 'MD', registrationNo: '', category:'blood', signatureDataUrl: image }]);
   for (const input of [null, {}, [null], [{name: ''}], [{name:'Doctor', signatureDataUrl:'https://example.invalid/image'}], Array(24).fill({name:'Doctor'})]) assert.throws(() => validateAdditionalReportDoctors(input), error => error.statusCode === 400);
   assert.throws(() => validateReportDoctorSignatureImage('data:image/png;base64,' + 'A'.repeat(3 * 1024 * 1024)), /2 MB/);
   assert.equal(validateReportDoctorSignatureImage(null), null);
@@ -38,6 +38,15 @@ test('report signatures retain the original doctor and escape ordered additional
   assert.match(single,/Original doctor/);
 });
 
+test('blood reports include blood doctors and exclude other-modality doctors', () => {
+  const data = { ...sampleReport({ name:'Total Protein', parameters:[] }), reportDoctorName:'Blood doctor', reportDoctorCategory:'blood', reportDoctorSignatureDataUrl:image, additionalReportDoctors:[{ name:'Scan doctor', category:'other', signatureDataUrl:image }] };
+  const html = buildReportHtml(data);
+  assert.match(html, /Blood doctor/);
+  assert.doesNotMatch(html, /Scan doctor/);
+  const otherPrimary = buildReportHtml({ ...data, reportDoctorCategory:'other' });
+  assert.doesNotMatch(otherPrimary, /Blood doctor|Scan doctor/);
+});
+
 test('all report previews and authenticated and QR report routes carry additional doctors', () => {
   for (const [file, count] of [['testRoutes.js',2],['patientPortalRoutes.js',2],['visitRoutes.js',1]]) {
     const source=fs.readFileSync(require.resolve('../src/routes/'+file),'utf8');
@@ -54,12 +63,14 @@ test('settings persist multiple doctors and legacy edits preserve them, with adm
     await run(`CREATE TABLE business_settings(id INTEGER PRIMARY KEY,business_name TEXT,facility_type TEXT,address TEXT,phone TEXT,email TEXT,registration_no TEXT,patient_portal_base_url TEXT,business_opening_time TEXT,business_closing_time TEXT,business_logo_data_url TEXT,report_doctor_name TEXT,report_doctor_qualification TEXT,report_doctor_registration_no TEXT,setup_completed INTEGER,letterhead_data_url TEXT,default_report_includes_letterhead INTEGER,report_doctor_signature_data_url TEXT,report_header_space_mm INTEGER,report_footer_space_mm INTEGER,updated_at TEXT)`);
     await run("INSERT INTO business_settings(id,business_name,report_doctor_name,report_doctor_signature_data_url) VALUES(1,'Lab','Legacy doctor',?)",[image]);
     await ensureColumn('business_settings','additional_report_doctors_json',"TEXT NOT NULL DEFAULT '[]'");
-    await ensureColumn('business_settings','additional_report_doctors_json',"TEXT NOT NULL DEFAULT '[]'");
+    await ensureColumn('business_settings','report_doctor_category',"TEXT NOT NULL DEFAULT 'blood'");
+    await ensureColumn('business_settings','diagnostic_website_available','INTEGER DEFAULT 1');
     const migrated=await getBusinessSettings({includeReportDoctorSignature:true});
     assert.equal(migrated.reportDoctorName,'Legacy doctor');
+    assert.equal(migrated.reportDoctorCategory,'blood');
     assert.equal(migrated.reportDoctorSignatureDataUrl,image);
     assert.deepEqual(migrated.additionalReportDoctors,[]);
-    const doctors=[{name:'Extra doctor',qualification:'MD',registrationNo:'2',signatureDataUrl:image}];
+    const doctors=[{name:'Extra doctor',qualification:'MD',registrationNo:'2',category:'other',signatureDataUrl:image}];
     await updateBusinessSettings('Lab',{additionalReportDoctors:doctors,updateAdditionalReportDoctors:true});
     await updateBusinessSettings('Lab',{reportDoctorName:'Changed first',reportDoctorQualification:'MD',reportDoctorRegistrationNo:'1',updateReportDoctorDetails:true});
     assert.deepEqual((await getBusinessSettings({includeReportDoctorSignature:true})).additionalReportDoctors,doctors);
@@ -76,8 +87,9 @@ test('settings persist multiple doctors and legacy edits preserve them, with adm
     }
     const denied=await patch({id:2,role:'technician'},{additionalReportDoctors:[]});
     assert.equal(denied.statusCode,403);
-    const saved=await patch({id:1,role:'admin'},{reportDoctorName:'Original updated',additionalReportDoctors:doctors});
+    const saved=await patch({id:1,role:'admin'},{reportDoctorName:'Original updated',reportDoctorCategory:'other',additionalReportDoctors:doctors});
     assert.equal(saved.body.reportDoctorSignatureDataUrl,image);
+    assert.equal(saved.body.reportDoctorCategory,'other');
     assert.deepEqual(saved.body.additionalReportDoctors,doctors);
     await assert.rejects(patch({id:1,role:'admin'},{additionalReportDoctors:[{name:''}]}),error=>error.statusCode===400);
     assert.deepEqual((await getBusinessSettings({includeReportDoctorSignature:true})).additionalReportDoctors,doctors);
@@ -96,7 +108,7 @@ test('doctor editor retains unsaved changes while adding, switching, removing an
   const scope={
     reportDoctorsDraft:[],activeReportDoctorIndex:0,reportDoctorEditorBusy:false,
     reportDoctorSignatureDataUrl:null,reportDoctorSignatureHasPendingChange:false,reportDoctorSignatureSourceImage:null,
-    reportDoctorNameInput:input(),reportDoctorQualificationInput:input(),reportDoctorRegistrationNoInput:input(),reportDoctorSignatureFileInput:input(),
+    reportDoctorNameInput:input(),reportDoctorCategoryInput:input(),reportDoctorQualificationInput:input(),reportDoctorRegistrationNoInput:input(),reportDoctorSignatureFileInput:input(),
     reportDoctorsList:{innerHTML:''},addReportDoctorBtn:{},reportDoctorEditorHeading:{},reportDoctorSignatureForm:{querySelector:()=>null},
     removeReportDoctorSignatureBtn:{},resetReportDoctorSignatureAdjustmentsBtn:{},reportDoctorSignatureControls:()=>[],
     escapeHtml:value=>String(value).replaceAll('<','&lt;'),showMessage(){},renderReportDoctorSignaturePreview(){},setReportDoctorSignatureSource:async()=>{},window:{confirm:()=>true},

@@ -87,7 +87,7 @@ async function fixture(t) {
   };
 }
 
-test("a fresh renamed database is backed up and replaced by historical clinical records", async (t) => {
+test("a readable current database with no patient records is not replaced by a historical database", async (t) => {
   const f = await fixture(t);
   const currentPath = path.join(f.dataDirectory, "lab-lms.db");
   const legacyPath = path.join(f.appDataDirectory, "lab-system", "lab-lms.db");
@@ -96,11 +96,10 @@ test("a fresh renamed database is backed up and replaced by historical clinical 
   await createDatabase(f.packagedCataloguePath, { label: "seed" });
 
   const result = await prepareServerDatabase({ ...f, sqlite3, appVersion: "1.2.0", log: { info() {} } });
-  assert.equal(result.recoveredFrom, legacyPath);
-  assert.equal((await readValue(currentPath, "SELECT COUNT(*) AS count FROM patients")).count, 4);
-  assert.equal((await readValue(currentPath, "SELECT name FROM tests LIMIT 1")).name, "legacy");
-  assert.ok(result.backupPath, "the recovered database receives a pre-version backup");
-  assert.equal((await fs.readdir(path.join(f.dataDirectory, "recovery-backups"))).length, 1);
+  assert.equal(result.recoveredFrom, null);
+  assert.equal((await readValue(currentPath, "SELECT COUNT(*) AS count FROM patients")).count, 0);
+  assert.equal((await readValue(currentPath, "SELECT name FROM tests LIMIT 1")).name, "fresh");
+  assert.ok(result.backupPath, "the current database receives a pre-version backup");
 });
 
 test("an active current database is never overwritten by a historical database", async (t) => {
@@ -126,7 +125,16 @@ test("a first installation prefers a valid historical catalogue over the package
 
   const result = await prepareServerDatabase({ ...f, sqlite3, appVersion: "1.2.0", log: { info() {} } });
   assert.equal(result.recoveredFrom, legacyPath);
+  assert.equal(result.initializedFromSeed, false);
   assert.equal((await readValue(currentPath, "SELECT name FROM tests LIMIT 1")).name, "custom legacy catalogue");
+});
+
+test("a first installation with no existing database identifies the packaged seed", async (t) => {
+  const f = await fixture(t);
+  await createDatabase(f.packagedCataloguePath, { label: "seed" });
+  const result = await prepareServerDatabase({ ...f, sqlite3, appVersion: "1.2.0", log: { info() {} } });
+  assert.equal(result.initializedFromSeed, true);
+  assert.equal((await readValue(result.databasePath, "SELECT name FROM tests LIMIT 1")).name, "seed");
 });
 
 test("an unreadable current database is preserved instead of silently replaced", async (t) => {

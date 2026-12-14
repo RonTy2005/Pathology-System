@@ -78,7 +78,8 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
   }
   const publishSamplePreview = createCloudSamplePreviewPublisher({ baseUrl: base.origin, credential,
     enroll: () => enrollment.enroll(), sendSnapshot: sync.sendSnapshot });
-  return { flush, retryNow, status, publishSamplePreview, stop: () => clearInterval(timer), labId, startAfterVisitId, tokens: visits.map((visit) => visit.patient_portal_token) };
+  return { flush, retryNow, status, publishSamplePreview, startSamplePreview: publishSamplePreview.start,
+    samplePreviewStatus: publishSamplePreview.status, stop: () => clearInterval(timer), labId, startAfterVisitId, tokens: visits.map((visit) => visit.patient_portal_token) };
 }
 
 module.exports = { startCloudSyncService };

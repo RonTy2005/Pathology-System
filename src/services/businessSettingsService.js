@@ -43,6 +43,7 @@ async function getBusinessSettings({ includeLetterhead = false, includeReportDoc
             business_closing_time,
             ${includeBusinessLogo ? "business_logo_data_url," : ""}
             report_doctor_name,
+            report_doctor_category,
             report_doctor_qualification,
             report_doctor_registration_no,
             additional_report_doctors_json,
@@ -88,6 +89,7 @@ async function getBusinessSettings({ includeLetterhead = false, includeReportDoc
     businessClosingTime: normalizeBusinessTime(settings?.business_closing_time) || "",
     hasBusinessLogo: Boolean(settings?.has_business_logo),
     reportDoctorName: normalizeText(settings?.report_doctor_name),
+    reportDoctorCategory: settings?.report_doctor_category === 'other' ? 'other' : 'blood',
     reportDoctorQualification: normalizeText(settings?.report_doctor_qualification),
     reportDoctorRegistrationNo: normalizeText(settings?.report_doctor_registration_no),
     hasReportDoctorSignature: Boolean(settings?.has_report_doctor_signature) || additionalReportDoctors.some(doctor => doctor.signatureDataUrl),
@@ -138,6 +140,8 @@ async function updateBusinessSettings(businessName, {
   reportFooterSpaceMm,
   updateReportLayout = false,
   reportDoctorName,
+  reportDoctorCategory,
+  updateReportDoctorCategory = false,
   reportDoctorQualification,
   reportDoctorRegistrationNo,
   updateReportDoctorDetails = false,
@@ -209,6 +213,11 @@ async function updateBusinessSettings(businessName, {
       "report_doctor_registration_no = ?"
     );
     params.push(reportDoctorName, reportDoctorQualification, reportDoctorRegistrationNo);
+  }
+
+  if (updateReportDoctorCategory) {
+    assignments.push('report_doctor_category = ?');
+    params.push(reportDoctorCategory === 'other' ? 'other' : 'blood');
   }
 
   if (updateReportDoctorSignature) {

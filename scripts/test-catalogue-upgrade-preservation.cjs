@@ -1,0 +1,68 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createCatalogueProtection } = require('../src/db/catalogueProtection');
+const connection = require('../src/db/connection');
+const { run, get, all, transaction } = require('../src/db/helpers');
+
+test('startup preserves lab prices, report formats and reference fields through catalogue migrations', async () => {
+  await connection.switchDatabasePath(':memory:');
+  try {
+    const { initializeDatabase } = require('../src/db/init');
+    await initializeDatabase();
+    const test = await get("SELECT id FROM tests WHERE LOWER(code) = 'cbc' LIMIT 1");
+    assert.ok(test);
+    await run("UPDATE tests SET price = 713, report_body = ?, default_report_body = ? WHERE id = ?", ['Local format', 'Local default', test.id]);
+    const parameter = await get('SELECT id FROM test_parameters WHERE test_id = ? ORDER BY id LIMIT 1', [test.id]);
+    assert.ok(parameter);
+    await run("UPDATE test_parameters SET normal_range = ?, reference_value_customized = 1, unit = ? WHERE id = ?", ['Lab reference 1-9', 'local unit', parameter.id]);
+    const before = await all('SELECT * FROM test_parameters WHERE test_id = ? ORDER BY id', [test.id]);
+    await run('INSERT INTO test_result_defaults (test_id, parameter_name, default_value) VALUES (?, ?, ?)', [test.id, before[0].parameter_name, 'Lab default']);
+    await initializeDatabase();
+    assert.deepEqual(await get('SELECT price, report_body, default_report_body FROM tests WHERE id = ?', [test.id]),
+      { price: 713, report_body: 'Local format', default_report_body: 'Local default' });
+    assert.deepEqual(await all('SELECT * FROM test_parameters WHERE test_id = ? ORDER BY id', [test.id]), before);
+    assert.equal((await get('SELECT default_value FROM test_result_defaults WHERE test_id = ? AND parameter_name = ?', [test.id, before[0].parameter_name])).default_value, 'Lab default');
+    assert.ok((await get('SELECT COUNT(*) AS count FROM tests')).count > 1);
+  } finally { await connection.closeDatabase(); }
+});
+
+test('an interrupted catalogue migration is restored before taking a new snapshot', async () => {
+  await connection.switchDatabasePath(':memory:');
+  try {
+    await run('CREATE TABLE tests (id INTEGER PRIMARY KEY, price REAL, report_body TEXT, default_report_body TEXT, active INTEGER)');
+    await run('CREATE TABLE test_parameters (id INTEGER PRIMARY KEY AUTOINCREMENT, test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER)');
+    await run("INSERT INTO tests VALUES (1, 850, 'My format', 'My default', 1)");
+    await run("INSERT INTO test_parameters VALUES (1, 1, 'Hb', 'g/dL', 'Lab range', 1, 'manual', NULL, 2, 1)");
+    const guard = createCatalogueProtection({ get, run, transaction });
+    await guard.begin();
+    await run("UPDATE tests SET price=10, report_body='Default', active=0");
+    await run('DELETE FROM test_parameters');
+    await guard.begin();
+    assert.deepEqual(await get('SELECT price, report_body FROM tests'), { price:850, report_body:'My format' });
+    assert.equal((await get('SELECT active FROM tests')).active, 1);
+    assert.equal((await get('SELECT normal_range FROM test_parameters')).normal_range, 'Lab range');
+    await guard.restore();
+  } finally { await connection.closeDatabase(); }
+});
+
+test('urine culture upgrade adds missing entry fields without replacing lab settings', async () => {
+  await connection.switchDatabasePath(':memory:');
+  try {
+    const { initializeDatabase } = require('../src/db/init');
+    await initializeDatabase();
+    const test = await get("SELECT id FROM tests WHERE LOWER(name) = 'urine culture' LIMIT 1");
+    assert.ok(test);
+    await run("DELETE FROM app_migrations WHERE name = 'urine-culture-entry-fields-v1'");
+    await run('DELETE FROM test_parameters WHERE test_id = ?', [test.id]);
+    await run("INSERT INTO test_parameters (test_id, parameter_name, normal_range, display_order) VALUES (?, 'Culture, Urine', 'Local range', 1)", [test.id]);
+    await run("UPDATE tests SET price = 777, report_body = 'Local report note' WHERE id = ?", [test.id]);
+    await initializeDatabase();
+    const fields = await all('SELECT parameter_name, normal_range FROM test_parameters WHERE test_id = ? ORDER BY display_order', [test.id]);
+    assert.equal(fields[0].normal_range, 'Local range');
+    assert.ok(fields.some(field => field.parameter_name === 'Organism Isolated'));
+    assert.ok(fields.some(field => field.parameter_name === 'Antimicrobial Susceptibility'));
+    assert.deepEqual(await get('SELECT price, report_body FROM tests WHERE id = ?', [test.id]), {price:777, report_body:'Local report note'});
+    await initializeDatabase();
+    assert.deepEqual(await all('SELECT parameter_name, normal_range FROM test_parameters WHERE test_id = ? ORDER BY display_order', [test.id]), fields);
+  } finally { await connection.closeDatabase(); }
+});
