@@ -17,6 +17,11 @@ function createCloudSyncPump({ queue, buildSnapshot, sendSnapshot, now = Date.no
           await queue.acknowledge(change.visit_id, change.revision);
           sent += 1;
         } catch (error) {
+          if (error?.expiredOrRevoked) {
+            // An expired or revoked link must never be recreated by automatic retry.
+            await queue.acknowledge(change.visit_id, change.revision);
+            continue;
+          }
           failed += 1;
           await queue.retry(change.visit_id, change.revision, change.attempts, now());
           onError(error);

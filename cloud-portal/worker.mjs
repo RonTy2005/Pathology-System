@@ -1,3 +1,5 @@
+import { snapshotDeadline } from './retention.mjs';
+
 // The legacy LAB_CREDENTIALS secret remains supported for the initial pilot.
 // New installations enroll independent credentials, storing only their hashes.
 const TOKEN = /^[A-Za-z0-9_-]{40,128}$/;
@@ -75,7 +77,45 @@ async function authorized(request, env, labId) {
   return mismatch === 0;
 }
 
+async function expireVisit(env, tokenHash, row) {
+  // Mark first: this blocks an in-flight or future sync from restoring data.
+  await env.DB.prepare('INSERT OR IGNORE INTO portal_revocations (token_hash, lab_id) VALUES (?, ?)')
+    .bind(tokenHash, row.lab_id).run();
+  let cursor;
+  do {
+    const page = await env.REPORTS.list({ prefix: `${row.lab_id}/${tokenHash}/`, ...(cursor ? { cursor } : {}) });
+    if (page.objects.length) await env.REPORTS.delete(page.objects.map(item => item.key));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  await env.DB.prepare('DELETE FROM portal_visits WHERE token_hash = ? AND lab_id = ?').bind(tokenHash, row.lab_id).run();
+}
+
+function expiredResponse(asHtml = false, status = 410) {
+  const message = 'This online copy has expired or is unavailable. Please contact the diagnostic centre.';
+  return asHtml ? reply(status, `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Report unavailable</title></head><body><main><h1>Online report unavailable</h1><p>${message}</p></main></body></html>`, 'text/html; charset=utf-8') : reply(status, { message });
+}
+
+export async function cleanupExpired(env, now = Date.now()) {
+  // Process bounded batches on each scheduled run. Legacy rows are examined as
+  // well so their original billing date can be recovered from the snapshot.
+  const { results = [] } = await env.DB.prepare('SELECT token_hash, lab_id, object_key, expires_at, updated_at FROM portal_visits WHERE expires_at IS NULL OR expires_at <= ? ORDER BY COALESCE(expires_at, 0) LIMIT 100').bind(now).all();
+  for (const row of results) {
+    let deadline = row.expires_at;
+    if (deadline == null) {
+      const object = await env.REPORTS.get(row.object_key);
+      const snapshot = object ? await object.json() : null;
+      deadline = snapshotDeadline(snapshot, row.updated_at);
+      if (deadline == null) continue;
+      await env.DB.prepare('UPDATE portal_visits SET expires_at = ? WHERE token_hash = ? AND expires_at IS NULL').bind(deadline, row.token_hash).run();
+    }
+    if (deadline <= now) await expireVisit(env, row.token_hash, row);
+  }
+}
+
 export default {
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(cleanupExpired(env));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const registration = url.pathname.match(/^\/internal\/labs\/(lab_[a-f0-9]{32})$/);
@@ -170,21 +210,27 @@ export default {
         if (report.contentHash && !(await env.REPORTS.head(`${labId}/${tokenHash}/files/${report.contentHash}`))) return reply(400, { message: 'Report file not uploaded' });
       }
       const snapshotHash = await digest(raw);
-      const current = await env.DB.prepare('SELECT lab_id, revision, snapshot_hash, object_key FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
+      const current = await env.DB.prepare('SELECT lab_id, revision, snapshot_hash, object_key, expires_at, updated_at FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
       if (current && current.lab_id !== labId) return reply(409, { message: 'Token unavailable' });
+      let expiresAt = snapshotDeadline(data, current?.updated_at || new Date().toISOString());
+      if (current?.expires_at != null) expiresAt = Math.min(expiresAt, current.expires_at);
+      if (expiresAt <= Date.now()) {
+        if (current) await expireVisit(env, tokenHash, current);
+        return expiredResponse();
+      }
       if (current && data.revision <= current.revision) {
         if (data.revision === current.revision && snapshotHash === current.snapshot_hash) return reply(200, { ok: true });
         return reply(409, { message: 'Outdated revision', currentRevision: current.revision });
       }
       const objectKey = `${labId}/${tokenHash}/${data.revision}-${snapshotHash}`;
       await env.REPORTS.put(objectKey, raw, { httpMetadata: { contentType: 'application/json' } });
-      const result = await env.DB.prepare(`INSERT INTO portal_visits (token_hash, lab_id, revision, snapshot_hash, object_key)
-        SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM portal_revocations WHERE token_hash = ?)
+      const result = await env.DB.prepare(`INSERT INTO portal_visits (token_hash, lab_id, revision, snapshot_hash, object_key, expires_at)
+        SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM portal_revocations WHERE token_hash = ?)
         ON CONFLICT(token_hash) DO UPDATE SET revision = excluded.revision,
-        snapshot_hash = excluded.snapshot_hash, object_key = excluded.object_key, updated_at = CURRENT_TIMESTAMP
+        snapshot_hash = excluded.snapshot_hash, object_key = excluded.object_key, expires_at = MIN(COALESCE(portal_visits.expires_at, excluded.expires_at), excluded.expires_at), updated_at = CURRENT_TIMESTAMP
         WHERE portal_visits.lab_id = excluded.lab_id AND portal_visits.revision < excluded.revision
           AND NOT EXISTS (SELECT 1 FROM portal_revocations WHERE token_hash = excluded.token_hash)`)
-        .bind(tokenHash, labId, data.revision, snapshotHash, objectKey, tokenHash).run();
+        .bind(tokenHash, labId, data.revision, snapshotHash, objectKey, expiresAt, tokenHash).run();
       if (!result.meta?.changes) {
         // Concurrent retries may upload the exact same immutable object. Never
         // delete it if another request has already committed that object.
@@ -206,11 +252,16 @@ export default {
       : url.pathname.match(/^\/api\/patient-reports\/([A-Za-z0-9_-]{40,128})\/(status|bill|report|imaging-reports\/\d+|imaging-text-reports\/\d+)$/);
     if (!match || request.method !== 'GET') return reply(404, { message: 'Not found' });
     const tokenHash = await digest(match[1]);
-    const row = await env.DB.prepare('SELECT lab_id, object_key FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
-    if (!row) return reply(404, { message: 'Not found' });
+    const row = await env.DB.prepare('SELECT lab_id, object_key, expires_at, updated_at FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
+    if (!row) return expiredResponse(match[2] !== 'status', 404);
     const object = await env.REPORTS.get(row.object_key);
     if (!object) return reply(503, { message: 'Record temporarily unavailable' });
     const data = await object.json();
+    const expiresAt = row.expires_at ?? snapshotDeadline(data, row.updated_at);
+    if (expiresAt != null && expiresAt <= Date.now()) {
+      await expireVisit(env, tokenHash, row);
+      return expiredResponse(match[2] !== 'status');
+    }
     const links = data.paymentComplete ? data.reports.map(({ id, label }) => ({ id, label, url: `/api/patient-reports/${encodeURIComponent(match[1])}/report?id=${encodeURIComponent(id)}` })) : [];
     if (match[2] === 'status') return reply(200, {
       patientName: data.patientName || '', billNo: data.billNo || '', registeredAt: data.registeredAt || '',

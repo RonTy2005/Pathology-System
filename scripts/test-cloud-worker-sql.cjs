@@ -11,7 +11,7 @@ test('real SQLite rejects stale uploads after an authenticated revocation', asyn
   try {
     await run('CREATE TABLE portal_labs (lab_id TEXT PRIMARY KEY, credential_hash TEXT NOT NULL)');
     await run('CREATE TABLE portal_revocations (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL)');
-    await run('CREATE TABLE portal_visits (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot_hash TEXT NOT NULL, object_key TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+    await run('CREATE TABLE portal_visits (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot_hash TEXT NOT NULL, object_key TEXT NOT NULL, expires_at INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
     const env = {
       ENROLL_RATE_LIMITER: { limit: async () => ({ success: true }) },
       DB: { prepare: sql => ({ bind: (...params) => ({ first: () => get(sql, params), run: async () => ({ meta: await run(sql, params) }) }) }) },
@@ -45,5 +45,35 @@ test('real SQLite rejects stale uploads after an authenticated revocation', asyn
     assert.equal(objects.size, 0);
     assert.equal((await call(`/internal/sync/${lab}`, 'POST', { ...snapshot, revision: 3 })).status, 410);
     assert.equal((await worker.fetch(new Request(`https://test.example/api/patient-reports/${token}/bill`), env)).status, 404);
+  } finally { await connection.closeDatabase(); }
+});
+
+test('billing date fixes the 90-day deadline and cleanup removes cloud files without resurrection', async () => {
+  const connection = require('../src/db/connection');
+  await connection.switchDatabasePath(':memory:');
+  const { run, get, all } = require('../src/db/helpers');
+  const objects = new Map();
+  try {
+    await run('CREATE TABLE portal_labs (lab_id TEXT PRIMARY KEY, credential_hash TEXT NOT NULL)');
+    await run('CREATE TABLE portal_revocations (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL)');
+    await run('CREATE TABLE portal_visits (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot_hash TEXT NOT NULL, object_key TEXT NOT NULL, expires_at INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+    const env = { LAB_CREDENTIALS: JSON.stringify({ lab: 'k'.repeat(40) }),
+      DB: { prepare: sql => ({ bind: (...params) => ({ first: () => get(sql, params), all: async () => ({ results: await all(sql, params) }), run: async () => ({ meta: await run(sql, params) }) }) }) },
+      REPORTS: { put: async (k,v) => objects.set(k,v), get: async k => objects.has(k) ? { json: async () => JSON.parse(objects.get(k)) } : null,
+        list: async ({prefix}) => ({ objects: [...objects.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})), truncated:false }),
+        delete: async keys => { for (const key of [].concat(keys)) objects.delete(key); } } };
+    const module = await import(pathToFileURL(path.join(__dirname, '../cloud-portal/worker.mjs')).href);
+    const token = 'R'.repeat(43), day = 86400000, now = Date.now();
+    const snapshot = { token, revision:1, registeredAt:new Date(now - 89*day).toISOString(), paymentComplete:true, billHtml:'sample', reports:[{id:'report',label:'Report',html:'sample'}] };
+    const upload = body => module.default.fetch(new Request('https://test.example/internal/sync/lab', {method:'POST',headers:{authorization:`Bearer ${'k'.repeat(40)}`},body:JSON.stringify(body)}), env);
+    assert.equal((await upload(snapshot)).status, 200);
+    const first = await get('SELECT expires_at FROM portal_visits');
+    assert.equal(first.expires_at, now + day);
+    assert.equal((await upload({...snapshot, revision:2, registeredAt:new Date(now).toISOString()})).status, 200);
+    assert.equal((await get('SELECT expires_at FROM portal_visits')).expires_at, first.expires_at);
+    await module.cleanupExpired(env, first.expires_at);
+    assert.equal(objects.size, 0);
+    assert.equal(await get('SELECT * FROM portal_visits'), undefined);
+    assert.equal((await upload({...snapshot, revision:3})).status, 410);
   } finally { await connection.closeDatabase(); }
 });

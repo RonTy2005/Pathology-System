@@ -40,6 +40,7 @@ function createCloudSyncTransport({ endpoint, credential, fetchImpl = globalThis
       // Never acknowledge a snapshot when the server is unavailable or rejects it.
       if (!response.ok) {
         const error = new Error(`Cloud sync failed with HTTP ${response.status}`);
+        if (response.status === 410) error.expiredOrRevoked = true;
         if (response.status === 409 && typeof response.json === 'function') {
           try {
             const body = await response.json();

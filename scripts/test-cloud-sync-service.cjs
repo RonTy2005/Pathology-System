@@ -23,7 +23,7 @@ test('installation enrollment, new visits, retries and deletion reach the Worker
       'CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER, title TEXT, report_text TEXT, status TEXT, finalized_at TEXT)',
       'CREATE TABLE portal_labs (lab_id TEXT PRIMARY KEY, credential_hash TEXT NOT NULL)',
       'CREATE TABLE portal_revocations (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL)',
-      'CREATE TABLE portal_visits (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot_hash TEXT NOT NULL, object_key TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)',
+      'CREATE TABLE portal_visits (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot_hash TEXT NOT NULL, object_key TEXT NOT NULL, expires_at INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)',
     ]) await run(sql);
     const firstToken = 'A'.repeat(43), secondToken = 'B'.repeat(43);
     await run("INSERT INTO patients (id, name) VALUES (1, 'Fictional')");
