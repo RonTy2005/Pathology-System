@@ -6,6 +6,13 @@ const { buildQrCodeDataUrl } = require("./qrCode");
 // the laboratory's existing portal address for any other patient.
 let pilotPortal = null;
 let cloudPortal = null;
+let cloudPortalRequired = false;
+function requireCloudPatientPortal() {
+  cloudPortalRequired = true;
+}
+function isCloudPatientPortalRequired() {
+  return cloudPortalRequired;
+}
 function setPilotPatientPortal(token, baseUrl) {
   if (!/^[A-Za-z0-9_-]{40,128}$/.test(String(token || ""))) throw new Error("Invalid pilot portal token");
   const url = new URL(baseUrl);
@@ -26,6 +33,11 @@ function setCloudPatientPortal(baseUrl, tokens = []) {
 }
 
 function createPatientPortalToken({ cloud = false } = {}) {
+  if (cloud && cloudPortalRequired && !cloudPortal) {
+    const error = new Error('Cloud report service is unavailable. Restart the LabShield server before registering a new visit.');
+    error.statusCode = 503;
+    throw error;
+  }
   const token = crypto.randomBytes(32).toString("base64url");
   if (cloud && cloudPortal) cloudPortal.tokens.add(token);
   return token;
@@ -122,6 +134,8 @@ function getPatientPortalQrUrl(portalUrl) {
 }
 
 module.exports = {
+  requireCloudPatientPortal,
+  isCloudPatientPortalRequired,
   setCloudPatientPortal,
   setPilotPatientPortal,
   createPatientPortalToken,

@@ -795,6 +795,9 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
         return res.status(503).send('The cloud sample preview could not be uploaded. Check the cloud connection and try again.');
       }
     } else {
+      if (require('../utils/patientPortal').isCloudPatientPortalRequired()) {
+        return res.status(503).send('Cloud report service is unavailable. Restart the LabShield server and try again.');
+      }
       html = buildReportHtml({ ...previewData, digitalReportUrl: getTestReportPreviewUrl(req, test.id, businessSettings.patientPortalBaseUrl) });
     }
     res.set("Cache-Control", "no-store");

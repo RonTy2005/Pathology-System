@@ -52,6 +52,7 @@ async function bootstrap() {
   // Cloud sync is enabled for new visits by default. The opt-out remains useful
   // for offline maintenance; existing visits keep their earlier portal links.
   if (process.env.LABSHIELD_CLOUD_PILOT !== '1' && process.env.LABSHIELD_CLOUD_SYNC !== '0') {
+    require('./src/utils/patientPortal').requireCloudPatientPortal();
     try {
       const { run, get, all, transaction } = require('./src/db/helpers');
       const { getBillBundle, getReportBundle } = require('./src/routes/visitRoutes');
