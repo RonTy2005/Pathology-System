@@ -141,6 +141,7 @@ let currentBusinessName = DEFAULT_BUSINESS_NAME;
 
 if (window.labLmsDesktop) {
   document.documentElement.classList.add("labshield-desktop");
+  if (window.labLmsDesktop.legacyWindows) document.documentElement.classList.add("labshield-legacy-windows");
 }
 
 // Windows 7-era display drivers can retain blank compositor tiles after a
@@ -149,19 +150,24 @@ if (window.labLmsDesktop) {
 function enableDesktopScrollRepaintRecovery() {
   if (!window.labLmsDesktop?.requestRepaint) return;
   let repaintTimer = null;
+  let lastRequest = 0;
   const requestRepaint = () => {
     if (document.hidden) return;
+    lastRequest = Date.now();
     window.labLmsDesktop.requestRepaint();
   };
   const queueRepaint = () => {
     if (repaintTimer) window.clearTimeout(repaintTimer);
+    if (Date.now() - lastRequest >= 400) requestRepaint();
+    const wait = Math.max(180, 400 - (Date.now() - lastRequest));
     repaintTimer = window.setTimeout(() => {
       repaintTimer = null;
       requestRepaint();
-    }, 140);
+    }, wait);
   };
 
   window.addEventListener("scroll", queueRepaint, { passive: true });
+  document.addEventListener("scroll", queueRepaint, { capture: true, passive: true });
   window.addEventListener("focus", requestRepaint);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) requestRepaint();
@@ -1046,6 +1052,22 @@ async function shareBillPdfViaWhatsApp(visitId, billNo = "") {
   }
 }
 
+let browserPdfLibraryPromise = null;
+function ensureBrowserPdfLibrary() {
+  if (typeof html2pdf === 'function') return Promise.resolve();
+  if (browserPdfLibraryPromise) return browserPdfLibraryPromise;
+  browserPdfLibraryPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    script.async = true;
+    const timer = setTimeout(() => { script.remove(); reject(new Error('The PDF generator could not be loaded. Check your connection and try again.')); }, 15000);
+    script.onload = () => { clearTimeout(timer); resolve(); };
+    script.onerror = () => { clearTimeout(timer); script.remove(); reject(new Error('The PDF generator could not be loaded. Check your connection and try again.')); };
+    document.head.appendChild(script);
+  }).catch(error => { browserPdfLibraryPromise = null; throw error; });
+  return browserPdfLibraryPromise;
+}
+
 async function downloadBillPdf(visitId, billNo = "") {
   const billHtml = await API.request(`/api/visits/${visitId}/bill?format=html`);
   const cleanBillNo = String(billNo || `visit-${visitId}`).replace(/[^a-z0-9_-]/gi, "_");
@@ -1054,9 +1076,7 @@ async function downloadBillPdf(visitId, billNo = "") {
   if (window.labLmsDesktop?.saveBillPdf) {
     return window.labLmsDesktop.saveBillPdf(billHtml, pdfFileName);
   }
-  if (typeof html2pdf !== "function") {
-    throw new Error("The PDF generator is not available. Refresh the page and try again.");
-  }
+  await ensureBrowserPdfLibrary();
 
   const finishBrowserPdfExport = beginBrowserPdfExport();
   const iframe = document.createElement("iframe");
@@ -1129,7 +1149,7 @@ async function downloadBillPdf(visitId, billNo = "") {
 }
 
 async function saveBrowserReportPdf(iframeDoc, options) {
-  if (typeof html2pdf !== "function") throw new Error("PDF tools are unavailable. Please reload and try again.");
+  await ensureBrowserPdfLibrary();
   if (iframeDoc.defaultView.__labReportPaginationPromise) {
     await iframeDoc.defaultView.__labReportPaginationPromise;
   }

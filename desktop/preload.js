@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer } = require("electron");
+const os = require("os");
 
 contextBridge.exposeInMainWorld("labLmsConnection", {
   getStatus: () => ipcRenderer.invoke("lab-lms:connection-status"),
@@ -12,6 +13,7 @@ contextBridge.exposeInMainWorld("labLmsConnection", {
 });
 
 contextBridge.exposeInMainWorld("labLmsDesktop", {
+  legacyWindows: process.platform === "win32" && /^6\.1(?:\.|$)/.test(os.release()),
   saveReportPdf: (html, fileName) => ipcRenderer.invoke("lab-lms:save-report-pdf", { html, fileName }),
   saveBillPdf: (html, fileName) => ipcRenderer.invoke("lab-lms:save-report-pdf", { html, fileName, kind: "bill" }),
   requestRepaint: () => ipcRenderer.send("lab-lms:request-repaint"),

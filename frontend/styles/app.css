@@ -4036,3 +4036,22 @@ body:has(.app-shell) {
 @media (min-width: 901px) and (max-width: 980px) {
   .imaging-report-maker-layout.resizable-split.split-adjusted { grid-template-columns: var(--split-columns) !important; }
 }
+
+/* Windows 7 uses Chromium's software renderer. Avoid expensive translucent
+   layers and large shadows in the interactive workspace, while keeping
+   selection, focus, document contents and print output intact. */
+@media screen {
+  html.labshield-legacy-windows body { background: #f2f5f4 !important; }
+  html.labshield-legacy-windows .app-shell :is(.panel, .page-header, .metric-card, .result-card, .selection-card, .totals-card, .billing-box, .selected-tests, .list-item, .empty-state) {
+    background: #fff;
+    box-shadow: none;
+    backdrop-filter: none;
+    contain: none;
+  }
+  html.labshield-legacy-windows .app-shell .sidebar { background: #123e38; box-shadow: none; backdrop-filter: none; }
+  html.labshield-legacy-windows #visitForm > .inline-grid > .field,
+  html.labshield-legacy-windows #visitForm > .field { background: #fff; box-shadow: none; }
+  html.labshield-legacy-windows .app-shell :is(input, select, textarea, button) { transition: none; }
+  html.labshield-legacy-windows .app-shell :is(input, select, textarea, button):focus-visible { outline: 2px solid #087f73; outline-offset: 1px; }
+  html.labshield-legacy-windows .is-selected-result-visit { background: #e4f6f1 !important; box-shadow: inset 4px 0 #087f73 !important; }
+}

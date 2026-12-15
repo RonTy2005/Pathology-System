@@ -3383,7 +3383,6 @@ function copyQuoteToClipboard() {
             : "#new-visit";
     }
 
-    initializeNavigation();
     if (newPatientBillingHistoryCard) {
       newPatientBillingHistoryCard.hidden = getUser()?.role !== "receptionist";
     }
@@ -3400,18 +3399,13 @@ function copyQuoteToClipboard() {
     startRecentVisitsBusinessDayWatcher();
     setDefaultResultsDateRange();
     setDefaultCollectionDateRange();
+    // Navigation loads the visible workspace. Avoid loading every hidden
+    // patient list and then loading the active list a second time at startup.
+    initializeNavigation();
     
     // loadAssociates called at top level
     
-    reloadRecentVisits().catch(e => console.error("Recent visits load failed", e));
     loadVendorsForExpenses().catch(e => console.error("Vendors load failed", e));
-    reloadPatientSearch().catch(e => console.error("Patient search load failed", e));
-    reloadResultsVisits().catch(e => console.error("Results visits load failed", e));
-    loadReceptionSummary().catch(e => console.error("Summary load failed", e));
-
-    if (window.location.hash === "#daily-accounts") {
-      loadDailyAccounts().catch(e => console.error("Daily accounts load failed", e));
-    }
   } catch (err) {
     console.error("Initialization error:", err);
   }

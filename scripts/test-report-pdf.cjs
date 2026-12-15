@@ -135,7 +135,7 @@ function browserPdfFixture({ pageCount = 2, blank = false } = {}) {
   };
   const source = fs.readFileSync(path.join(__dirname, "../frontend/scripts/common.js"), "utf8");
   const helper = source.slice(source.indexOf("async function saveBrowserReportPdf("), source.indexOf("\nasync function shareAndDownloadReport("));
-  const save = vm.runInNewContext(helper + "\nsaveBrowserReportPdf", { html2pdf });
+  const save = vm.runInNewContext(helper + "\nsaveBrowserReportPdf", { html2pdf, ensureBrowserPdfLibrary: async () => {} });
   return { save, doc, calls, pdf };
 }
 

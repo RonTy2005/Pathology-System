@@ -1574,11 +1574,28 @@ function openTaskWindow(hash) {
 let salesChart = null;
 let revenueChart = null;
 let loadingCharts = false;
+let chartLibraryPromise = null;
+
+function ensureChartLibrary() {
+  if (typeof Chart !== 'undefined') return Promise.resolve();
+  if (chartLibraryPromise) return chartLibraryPromise;
+  chartLibraryPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/chart.js';
+    script.async = true;
+    const timeout = setTimeout(() => { script.remove(); reject(new Error('Chart library timed out')); }, 12000);
+    script.onload = () => { clearTimeout(timeout); resolve(); };
+    script.onerror = () => { clearTimeout(timeout); script.remove(); reject(new Error('Chart library unavailable')); };
+    document.head.appendChild(script);
+  }).catch(error => { chartLibraryPromise = null; throw error; });
+  return chartLibraryPromise;
+}
 
 async function loadCharts() {
   if (loadingCharts) return;
   loadingCharts = true;
   try {
+    await ensureChartLibrary();
     const data = await API.request("/api/dashboard/charts");
     
     // 1. Sales Trend Chart
@@ -1701,7 +1718,7 @@ async function loadDashboard() {
     )
     .join("");
 
-  await loadCharts();
+  void loadCharts();
 
   auditLog.innerHTML = data.recentLogs
     .map(

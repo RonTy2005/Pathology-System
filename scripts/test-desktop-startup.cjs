@@ -86,6 +86,9 @@ test('the desktop shell requests a throttled native repaint after a long scroll'
   assert.match(main, /now - lastDesktopRepaintAt < 350/);
   assert.match(common, /function enableDesktopScrollRepaintRecovery\(\)/);
   assert.match(common, /window\.addEventListener\("scroll", queueRepaint, \{ passive: true \}\)/);
+  assert.match(common, /document\.addEventListener\("scroll", queueRepaint, \{ capture: true, passive: true \}\)/);
+  assert.match(preload, /legacyWindows: process\.platform === "win32"/);
+  assert.match(common, /labshield-legacy-windows/);
 });
 
 test('Windows validates the actual scheduled task definition without registering or launching anything', {skip:process.platform!=='win32'}, () => {
