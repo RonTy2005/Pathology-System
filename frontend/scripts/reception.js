@@ -104,6 +104,7 @@ const editTestSearch = document.getElementById("editTestSearch");
 const editTestResults = document.getElementById("editTestResults");
 const editSelectedTestsView = document.getElementById("editSelectedTests");
 let selectedPatient = null;
+let patientEditRequest = 0;
 let editSelectedTests = [];
 let editSelectedDoctor = null;
 let editSelectedAssociateObj = null;
@@ -725,6 +726,7 @@ async function searchTests(term) {
       testSearch.value = "";
       testResults.innerHTML = "";
       renderSelectedTests();
+      testSearch.focus();
     });
   });
 
@@ -733,6 +735,7 @@ async function searchTests(term) {
       if (promptForNewRegistrationTest(button.dataset.addNewTestName, selectedTests, renderSelectedTests)) {
         testSearch.value = "";
         testResults.innerHTML = "";
+        testSearch.focus();
       }
     });
   });
@@ -1177,6 +1180,7 @@ bindAutocompleteKeyboardNavigation(testSearch, testResults);
 bindAutocompleteKeyboardNavigation(editTestSearch, editTestResults);
 bindAutocompleteKeyboardNavigation(editDoctorSearch, editDoctorResults);
 bindAutocompleteKeyboardNavigation(patientNameInput, patientNameResults);
+bindNewVisitEnterNavigation(document.getElementById("visitForm"));
 document.getElementById("discount").addEventListener("input", updateTotals);
 document.getElementById("amountPaid").addEventListener("input", updateTotals);
 patientNameInput.addEventListener("input", (event) => {
@@ -1826,6 +1830,7 @@ function initializeNavigation() {
 }
 
 function renderPatientSearchResults(patients) {
+  showSelectedResultPatient(document.getElementById('managementSelectedPatient'), selectedPatient && { ...selectedPatient, patient_name: selectedPatient.name });
   if (!patients.length) {
     patientSearchResults.innerHTML = `<div class="empty-state">No patients found.</div>`;
     return;
@@ -1843,14 +1848,14 @@ function renderPatientSearchResults(patients) {
         }
         
         return `
-        <div class="list-item" data-patient-id="${patient.id}" style="position: relative; cursor: pointer;">
+        <button type="button" class="list-item result-visit-option${String(selectedPatient?.id) === String(patient.id) ? ' is-selected-result-visit' : ''}" data-patient-id="${escapeHtml(String(patient.id))}" ${String(selectedPatient?.id) === String(patient.id) ? 'aria-current="true"' : ''} style="position: relative; cursor: pointer;">
           ${dotHTML}
           <div style="padding-right: 20px;">
-            <strong>${patient.name}</strong><br />
-            <span>${patient.patient_code} • Age: ${patient.age || "-"} • ${patient.gender || "-"} • ${patient.phone || "No phone"}</span><br />
-            <span>${patient.tests ? `Tests: ${patient.tests}` : "No tests registered yet"}</span>
+            <strong>${escapeHtml(patient.name || '')}</strong><br />
+            <span>${escapeHtml(patient.patient_code || '')} • Age: ${escapeHtml(String(patient.age || '-'))} • ${escapeHtml(patient.gender || '-')} • ${escapeHtml(patient.phone || 'No phone')}</span><br />
+            <span>${patient.tests ? `Tests: ${escapeHtml(patient.tests)}` : "No tests registered yet"}</span>
           </div>
-        </div>
+        </button>
         `;
       }
     )
@@ -1872,6 +1877,15 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
     && !["blood_sample_technician", "usg_technician", "mri_technician", "ct_technician", "diagnostic_technician"].includes(getUser()?.role);
   const canEditPatientDetails = hasAccessControl("edit_patient_details");
   const billHistoryOnly = document.getElementById("patientBillHistoryOnly");
+  if (!canManagePatientVisits && !canEditPatientDetails && !hasPermission("manage_billing")) return;
+  const request = ++patientEditRequest;
+  selectedPatient = patient;
+  patientSearchResults.querySelectorAll('[data-patient-id]').forEach(item => {
+    const selected = String(item.dataset.patientId) === String(patient.id);
+    item.classList.toggle('is-selected-result-visit', selected);
+    if (selected) item.setAttribute('aria-current', 'true'); else item.removeAttribute('aria-current');
+  });
+  showSelectedResultPatient(document.getElementById('managementSelectedPatient'), { ...patient, patient_name: patient.name });
   if (!canManagePatientVisits && !canEditPatientDetails) {
     if (!hasPermission("manage_billing")) return;
     selectedPatient = patient;
@@ -1883,9 +1897,10 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
     billHistoryList.innerHTML = `<div class="empty-state">Loading bill history...</div>`;
     API.request(`/api/visits/patient/${patient.id}`)
       .then((visits) => {
-        if (selectedPatient?.id === patient.id) renderPatientHistory(visits, billHistoryList);
+        if (request === patientEditRequest && selectedPatient?.id === patient.id) renderPatientHistory(visits, billHistoryList);
       })
       .catch((error) => {
+        if (request !== patientEditRequest || selectedPatient?.id !== patient.id) return;
         billHistoryList.innerHTML = `<div class="empty-state">Could not load bill history: ${escapeHtml(error.message)}</div>`;
       });
     return;
@@ -1946,9 +1961,10 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
       billHistoryList.innerHTML = `<div class="empty-state">Loading bill history...</div>`;
       API.request(`/api/visits/patient/${patient.id}`)
         .then((visits) => {
-          if (selectedPatient?.id === patient.id) renderPatientHistory(visits, billHistoryList);
+          if (request === patientEditRequest && selectedPatient?.id === patient.id) renderPatientHistory(visits, billHistoryList);
         })
         .catch((error) => {
+          if (request !== patientEditRequest || selectedPatient?.id !== patient.id) return;
           billHistoryList.innerHTML = `<div class="empty-state">Could not load bill history: ${escapeHtml(error.message)}</div>`;
         });
     }
@@ -1959,6 +1975,7 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
   const preferredVisitQuery = preferredVisitId ? `?visitId=${encodeURIComponent(preferredVisitId)}` : "";
   API.request(`/api/visits/latest-for-patient/${patient.id}${preferredVisitQuery}`)
     .then(data => {
+      if (request !== patientEditRequest || selectedPatient?.id !== patient.id) return;
       if (data.visit) {
         activeEditVisitId = data.visit.id;
         existingVisitTestsList = data.tests || [];
@@ -2003,6 +2020,7 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
       updateEditTotals();
     })
     .catch(err => {
+      if (request !== patientEditRequest || selectedPatient?.id !== patient.id) return;
       console.error("Latest visit load failed", err);
       if (evtContainer) evtContainer.innerHTML = `<div class="empty-state">Could not load latest visit details.</div>`;
     });
@@ -2010,9 +2028,11 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
   // Load all visits for history
   API.request(`/api/visits/patient/${patient.id}`)
     .then(visits => {
+      if (request !== patientEditRequest || selectedPatient?.id !== patient.id) return;
       renderPatientHistory(visits);
     })
     .catch(err => {
+      if (request !== patientEditRequest || selectedPatient?.id !== patient.id) return;
       console.error("Visit history load failed", err);
       if (historyContainer) historyContainer.innerHTML = `<div class="empty-state">Could not load visit history.</div>`;
     });
@@ -2065,6 +2085,7 @@ document.getElementById("patientEditForm").addEventListener("submit", async (eve
       patientEditForm.hidden = true;
       document.getElementById("patientEditEmptyState").hidden = false;
       selectedPatient = null;
+      showSelectedResultPatient(document.getElementById('managementSelectedPatient'), null);
       await reloadPatientSearch();
     } catch (error) {
       showMessage("patientEditMessage", error.message, true);
@@ -2131,6 +2152,7 @@ document.getElementById("patientEditForm").addEventListener("submit", async (eve
     document.getElementById("patientEditEmptyState").hidden = false;
     if (deleteSelectedPatientBtn) deleteSelectedPatientBtn.hidden = true;
     selectedPatient = null;
+    showSelectedResultPatient(document.getElementById('managementSelectedPatient'), null);
     editSelectedTests = [];
     editSelectedDoctor = null;
     editSelectedAssociateObj = null;
@@ -2171,6 +2193,7 @@ document.getElementById("patientEditForm").addEventListener("submit", async (eve
     activePatientId = null;
     activeEditVisitId = null;
     selectedPatient = null;
+    showSelectedResultPatient(document.getElementById('managementSelectedPatient'), null);
     existingVisitTestsList = [];
     originalVisitTotal = null;
     editSelectedTests = [];
@@ -2203,6 +2226,7 @@ document.getElementById("patientEditForm").addEventListener("submit", async (eve
       document.getElementById("patientEditEmptyState").hidden = false;
       deleteSelectedPatientBtn.hidden = true;
       selectedPatient = null;
+      showSelectedResultPatient(document.getElementById('managementSelectedPatient'), null);
       activeEditVisitId = null;
       existingVisitTestsList = [];
       originalVisitTotal = null;
@@ -2295,6 +2319,7 @@ function getLocalDatetime() {
 
 // Result Entry Functionality
 let activeResultsVisitId = null;
+let resultsVisitRequest = 0;
 
 const resultsSearchInput = document.getElementById("resultsSearchInput");
 const resultsSearchDateFrom = document.getElementById("resultsSearchDateFrom");
@@ -2339,27 +2364,45 @@ async function loadResultsVisits(search = "", dateFrom = "", dateTo = "") {
   resultsSearchResults.innerHTML = filteredVisits
     .map(
       (visit) => `
-        <div class="list-item" data-visit-id="${visit.id}" style="position: relative; cursor: pointer;" tabindex="0">
+        <button type="button" class="list-item result-visit-option" data-visit-id="${visit.id}" style="position: relative; cursor: pointer;">
           <div style="position: absolute; top: 18px; right: 18px; width: 12px; height: 12px; border-radius: 50%; background-color: ${visit.status === 'reported' ? 'var(--primary)' : 'var(--danger)'}; box-shadow: 0 0 8px 1px ${visit.status === 'reported' ? 'var(--primary)' : 'var(--danger)'};" title="${visit.status === 'reported' ? 'Report Ready' : 'Report Not Ready'}"></div>
           <div style="padding-right: 20px;">
-            <strong>${visit.bill_no} • ${visit.patient_name}</strong><br />
-            <span>${visit.tests || "No pathology tests"} • ${visit.status} • ${formatDate(visit.created_at)}</span>
+            <strong>${escapeHtml(visit.bill_no)} • ${escapeHtml(visit.patient_name)}</strong><br />
+            <span>${escapeHtml(visit.tests || "No pathology tests")} • ${escapeHtml(visit.status)} • ${escapeHtml(formatDate(visit.created_at))}</span>
             ${visit.has_outside ? `<span class="pill" style="margin-left: 8px; background: #fff1f2; color: #e11d48; font-size: 0.7rem; padding: 2px 6px;">Contains Outside Report</span>` : ""}
           </div>
-        </div>
+        </button>
       `
     )
     .join("");
 
+  syncSelectedResultVisit(resultsSearchResults, activeResultsVisitId);
   resultsSearchResults.querySelectorAll("[data-visit-id]").forEach((button) => {
-    button.addEventListener("click", () => loadResultsVisit(button.dataset.visitId));
+    button.addEventListener("click", () => {
+      const loading = loadResultsVisit(button.dataset.visitId);
+      const request = resultsVisitRequest;
+      loading.catch(error => {
+        if (request !== resultsVisitRequest) return;
+        activeResultsVisitId = null; syncSelectedResultVisit(resultsSearchResults, null);
+        showSelectedResultPatient(document.getElementById('resultsSelectedPatient'), null);
+        resultsActions.hidden = true; resultsVisitDetails.textContent = error.message || 'Unable to load this patient.';
+      });
+    });
   });
 }
 
 async function loadResultsVisit(visitId) {
+  const request = ++resultsVisitRequest;
   activeResultsVisitId = visitId;
+  syncSelectedResultVisit(resultsSearchResults, visitId);
+  showSelectedResultPatient(document.getElementById('resultsSelectedPatient'), null);
+  resultsActions.hidden = true;
+  resultsVisitDetails.textContent = 'Loading patient details…';
   const data = await API.request(`/api/visits/${visitId}`);
+  if (request !== resultsVisitRequest) return;
   const reportData = await API.request(`/api/visits/${visitId}/report`).catch(() => null);
+  if (request !== resultsVisitRequest) return;
+  showSelectedResultPatient(document.getElementById('resultsSelectedPatient'), data.visit);
   const user = getUser();
   const canViewReports = hasPermission("view_reports");
 
@@ -2395,11 +2438,16 @@ async function loadResultsVisit(visitId) {
 
   for (const test of pathologyTests) {
     const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}`);
+    if (request !== resultsVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`results-parameters-${test.id}`);
     holder.innerHTML = (matched?.parameters || [])
       .map((parameter) => renderResultParameterField(parameter, test.results || []))
       .join("");
+
+    if (!hasPermission("enter_blood_results") || test.status === "reported") {
+      holder.querySelectorAll('[data-include-in-report]').forEach(box => { box.disabled = true; });
+    }
 
     attachParameterCalculations(holder);
     attachResultDefaults(holder, matched?.parameters, hasPermission("enter_blood_results") && test.status !== "reported");
@@ -2407,14 +2455,25 @@ async function loadResultsVisit(visitId) {
 
   resultsVisitDetails.querySelectorAll("[data-result-form]").forEach((form) => {
     attachResultAdditionalText(form);
+    form.dataset.keyboardSavedSnapshot = resultFormSnapshot(form);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const keyboard = form.dataset.keyboardSaveRequested === 'true';
+      delete form.dataset.keyboardSaveRequested;
+      const button = form.querySelector('button[type="submit"]');
+      const snapshot = resultFormSnapshot(form);
+      if (button?.disabled) return;
+      if (button) button.disabled = true;
       try {
         await saveResultsForm(form);
-        showMessage("resultsMessage", "Results saved");
+        if (resultFormSnapshot(form) === snapshot) {
+          markResultFormKeyboardSaved(form);
+          showMessage("resultsMessage", "Results saved");
+          if (keyboard) focusNextResultAfterSave(form, resultsVisitDetails, resultsFinalizeBtn);
+        } else showMessage("resultsMessage", "Saved. Changes made during saving are not yet saved.");
       } catch (error) {
         showMessage("resultsMessage", error.message, true);
-      }
+      } finally { if (button) button.disabled = false; }
     });
   });
 
@@ -2432,13 +2491,14 @@ async function saveResultsForm(form) {
     additionalReportText: form.querySelector("[data-additional-report-text]")?.value || "",
     additionalReportRows: getAdditionalReportRowsFromForm(form),
     parameters: Array.from(form.querySelectorAll("[data-parameter-row]")).map((row) => {
-      const input = row.querySelector("input, textarea");
+      const input = row.querySelector("input:not([type=checkbox]), textarea");
       return {
         parameter_name: row.dataset.parameterName,
         value: input ? input.value : "",
         unit: row.dataset.unit,
         normal_range: row.dataset.range,
         manualOverride: row.dataset.manualOverride === "true",
+        include_in_report: row.querySelector('[data-include-in-report]')?.checked !== false,
       };
     }),
   };
@@ -2448,6 +2508,7 @@ async function saveResultsForm(form) {
     body: JSON.stringify(payload),
   });
   markAdditionalReportDataSaved(form);
+  form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
 }
 
 async function reloadResultsVisits() {
@@ -2461,35 +2522,48 @@ resultsSearchInput.addEventListener("input", () => reloadResultsVisits());
 resultsSearchDateFrom.addEventListener("change", () => reloadResultsVisits());
 resultsSearchDateTo.addEventListener("change", () => reloadResultsVisits());
 
+resultsFinalizeBtn.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.repeat && !event.isComposing) resultsFinalizeBtn.dataset.keyboardFinalize = 'true';
+  else if (event.key === 'Enter' && event.repeat) event.preventDefault();
+});
 resultsFinalizeBtn.addEventListener("click", async () => {
   if (!activeResultsVisitId) return;
+  const visitId = activeResultsVisitId;
+  const keyboard = resultsFinalizeBtn.dataset.keyboardFinalize === 'true';
+  delete resultsFinalizeBtn.dataset.keyboardFinalize;
+  resultsFinalizeBtn.disabled = true;
   try {
-    await savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm);
-    const data = await API.request(`/api/visits/${activeResultsVisitId}/finalize-report`, { method: "POST" });
+    await savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId);
+    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST" });
+    if (String(activeResultsVisitId) !== String(visitId)) return;
     resultsPrintBtn.disabled = !hasPermission("print_reports");
     resultsViewReportBtn.disabled = !hasPermission("view_reports");
     showMessage("resultsMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);
+    if (keyboard && !resultsViewReportBtn.disabled && resultsViewReportBtn.offsetParent !== null) resultsViewReportBtn.focus();
     reloadResultsVisits();
     loadReceptionSummary();
   } catch (error) {
     showMessage("resultsMessage", error.message, true);
-  }
+  } finally { if (String(activeResultsVisitId) === String(visitId)) resultsFinalizeBtn.disabled = !hasPermission('finalize_reports'); }
 });
 
-resultsPrintBtn.addEventListener("click", async () => {
-  if (!activeResultsVisitId || !hasPermission("print_reports")) return;
+async function printResultsVisit(visitId = activeResultsVisitId) {
+  if (!visitId || !hasPermission("print_reports")) return;
   try {
-    await API.request(`/api/visits/${activeResultsVisitId}/print`, { method: "POST" });
-    openHtmlReport(activeResultsVisitId, true);
+    await savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId);
+    await API.request(`/api/visits/${visitId}/print`, { method: "POST" });
+    openHtmlReport(visitId, true);
     showMessage("resultsMessage", "Report opened for printing");
   } catch (error) {
     showMessage("resultsMessage", error.message, true);
   }
-});
+}
+resultsPrintBtn.addEventListener("click", () => printResultsVisit());
 
 resultsViewReportBtn.addEventListener("click", () => {
   if (activeResultsVisitId && hasPermission("view_reports")) {
-    openHtmlReport(activeResultsVisitId, false);
+    const visitId = activeResultsVisitId;
+    openHtmlReport(visitId, false, null, { beforeLoad: () => savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId), onEnterPrint: hasPermission('print_reports') ? () => printResultsVisit(visitId) : null });
   }
 });
 
@@ -2508,7 +2582,7 @@ resultsSaveAllBtn.addEventListener("click", async () => {
       const visitTestId = Number(form.dataset.visitTestId);
       const parameters = Array.from(form.querySelectorAll("[data-parameter-row]")).map((row) => ({
         parameter_name: row.dataset.parameterName,
-        value: row.querySelector("input, textarea")?.value || "",
+        value: row.querySelector("input:not([type=checkbox]), textarea")?.value || "",
         unit: row.dataset.unit,
         normal_range: row.dataset.range,
       }));
@@ -2517,7 +2591,7 @@ resultsSaveAllBtn.addEventListener("click", async () => {
       const additionalTextInput = form.querySelector("[data-additional-report-text]");
       const additionalRowsChanged = JSON.stringify(getAdditionalReportRowsFromForm(form))
         !== (form.querySelector("[data-additional-text-holder]")?.dataset.savedAdditionalRows || "[]");
-      if (parameters.some(p => p.value) || additionalTextInput?.value.trim()
+      if (parameters.some(p => p.value) || form.querySelector('[data-include-in-report]:not(:checked)') || additionalTextInput?.value.trim()
         || (additionalTextInput && additionalTextInput.value !== additionalTextInput.dataset.savedAdditionalText)
         || additionalRowsChanged) {
         await saveResultsForm(form);

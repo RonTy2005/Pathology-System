@@ -60,6 +60,7 @@ function normalizeSubmittedParameter(parameter = {}) {
     value: String(parameter.value ?? "").trim(),
     unit: String(parameter.unit || "").trim(),
     normalRange: String(parameter.normal_range || "").trim(),
+    includeInReport: parameter.include_in_report !== false && parameter.include_in_report !== 0,
     manualOverride: parameter.manualOverride === true
       || parameter.manual_override === true
       || parameter.manualOverride === 1
@@ -83,6 +84,7 @@ function applyCalculatedParameters(catalogParameters = [], submittedParameters =
       unit: parameter.unit,
       normal_range: parameter.normalRange,
       reference_value_customized: false,
+      include_in_report: parameter.includeInReport ? 1 : 0,
       entry_mode: "manual",
     }));
   }
@@ -100,6 +102,7 @@ function applyCalculatedParameters(catalogParameters = [], submittedParameters =
       unit: String(parameter.unit || submitted?.unit || "").trim(),
       normal_range: String(parameter.normal_range || submitted?.normalRange || "").trim(),
       reference_value_customized: parameter.reference_value_customized === 1 || parameter.reference_value_customized === true,
+      include_in_report: submitted?.includeInReport === false ? 0 : 1,
       entry_mode: manualOverride ? "manual" : entryMode,
       calculation_formula: entryMode === "calculated" && !manualOverride ? String(parameter.calculation_formula || "").trim() : "",
       calculation_precision: clampPrecision(parameter.calculation_precision),

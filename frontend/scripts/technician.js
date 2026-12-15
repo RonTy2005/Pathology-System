@@ -28,6 +28,8 @@ if (!hasPermission("enter_blood_results")) {
 
 let activeVisitId = null;
 let activePatientVisitId = null;
+let assignedVisitRequest = 0;
+let patientVisitRequest = 0;
 
 const visitsContainer = document.getElementById("technicianVisits");
 const visitDetails = document.getElementById("visitDetails");
@@ -89,8 +91,17 @@ async function loadAssignedVisits(search = "") {
     .join("");
 
   visitsContainer.querySelectorAll("[data-visit-id]").forEach((button) => {
-    button.addEventListener("click", () => loadVisit(button.dataset.visitId));
+    button.addEventListener("click", () => {
+      const loading = loadVisit(button.dataset.visitId); const request = assignedVisitRequest;
+      loading.catch(error => {
+        if (request !== assignedVisitRequest) return;
+        activeVisitId = null; syncSelectedResultVisit(visitsContainer, null);
+        showSelectedResultPatient(document.getElementById('assignedSelectedPatient'), null);
+        visitDetails.textContent = error.message || 'Unable to load this patient.';
+      });
+    });
   });
+  syncSelectedResultVisit(visitsContainer, activeVisitId);
 }
 
 async function loadPatientVisits(search = "", dateFrom = "", dateTo = "") {
@@ -120,8 +131,17 @@ async function loadPatientVisits(search = "", dateFrom = "", dateTo = "") {
     .join("");
 
   patientSearchResults.querySelectorAll("[data-visit-id]").forEach((button) => {
-    button.addEventListener("click", () => loadPatientVisit(button.dataset.visitId));
+    button.addEventListener("click", () => {
+      const loading = loadPatientVisit(button.dataset.visitId); const request = patientVisitRequest;
+      loading.catch(error => {
+        if (request !== patientVisitRequest) return;
+        activePatientVisitId = null; syncSelectedResultVisit(patientSearchResults, null);
+        showSelectedResultPatient(document.getElementById('searchSelectedPatient'), null);
+        patientVisitDetails.textContent = error.message || 'Unable to load this patient.';
+      });
+    });
   });
+  syncSelectedResultVisit(patientSearchResults, activePatientVisitId);
 }
 
 async function saveResultForm(form) {
@@ -131,13 +151,14 @@ async function saveResultForm(form) {
     additionalReportText: form.querySelector("[data-additional-report-text]")?.value || "",
     additionalReportRows: getAdditionalReportRowsFromForm(form),
     parameters: Array.from(form.querySelectorAll("[data-parameter-row]")).map((row) => {
-      const input = row.querySelector("input, textarea");
+      const input = row.querySelector("input:not([type=checkbox]), textarea");
       return {
         parameter_name: row.dataset.parameterName,
         value: input ? input.value : "",
         unit: row.dataset.unit,
         normal_range: row.dataset.range,
         manualOverride: row.dataset.manualOverride === "true",
+        include_in_report: row.querySelector('[data-include-in-report]')?.checked !== false,
       };
     }),
   };
@@ -147,12 +168,21 @@ async function saveResultForm(form) {
     body: JSON.stringify(payload),
   });
   markAdditionalReportDataSaved(form);
+  form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
 }
 
 async function loadVisit(visitId) {
+  const request = ++assignedVisitRequest;
   activeVisitId = Number(visitId);
+  syncSelectedResultVisit(visitsContainer, activeVisitId);
+  showSelectedResultPatient(document.getElementById('assignedSelectedPatient'), null);
+  visitDetails.textContent = 'Loading patient details…';
+  for (const button of [saveAllResultsBtn, finalizeBtn, printBtn, viewReportBtn]) button.disabled = true;
   const data = await API.request(`/api/visits/${visitId}`);
+  if (request !== assignedVisitRequest) return;
   const reportData = await API.request(`/api/visits/${visitId}/report`).catch(() => null);
+  if (request !== assignedVisitRequest) return;
+  showSelectedResultPatient(document.getElementById('assignedSelectedPatient'), data.visit);
   const user = getUser();
 
   const pathologyTests = data.tests.filter(t => isPathologyTest(t.name, t.category));
@@ -181,11 +211,16 @@ async function loadVisit(visitId) {
 
   for (const test of pathologyTests) {
     const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}`);
+    if (request !== assignedVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`parameters-${test.id}`);
     holder.innerHTML = (matched?.parameters || [])
       .map((parameter) => renderResultParameterField(parameter, test.results || []))
       .join("");
+
+    if (!hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit"))) {
+      holder.querySelectorAll('[data-include-in-report]').forEach(box => { box.disabled = true; });
+    }
 
     attachParameterCalculations(holder);
     attachResultDefaults(holder, matched?.parameters, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")));
@@ -193,14 +228,25 @@ async function loadVisit(visitId) {
 
   visitDetails.querySelectorAll("[data-result-form]").forEach((form) => {
     attachResultAdditionalText(form);
+    form.dataset.keyboardSavedSnapshot = resultFormSnapshot(form);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const keyboard = form.dataset.keyboardSaveRequested === 'true';
+      delete form.dataset.keyboardSaveRequested;
+      const button = form.querySelector('button[type="submit"]');
+      const snapshot = resultFormSnapshot(form);
+      if (button?.disabled) return;
+      if (button) button.disabled = true;
       try {
         await saveResultForm(form);
-        showMessage("techMessage", "Results saved");
+        if (resultFormSnapshot(form) === snapshot) {
+          markResultFormKeyboardSaved(form);
+          showMessage("techMessage", "Results saved");
+          if (keyboard) focusNextResultAfterSave(form, visitDetails, finalizeBtn);
+        } else showMessage("techMessage", "Saved. Changes made during saving are not yet saved.");
       } catch (error) {
         showMessage("techMessage", error.message, true);
-      }
+      } finally { if (button) button.disabled = false; }
     });
   });
 
@@ -223,9 +269,17 @@ async function loadVisit(visitId) {
 }
 
 async function loadPatientVisit(visitId) {
+  const request = ++patientVisitRequest;
   activePatientVisitId = visitId;
+  syncSelectedResultVisit(patientSearchResults, activePatientVisitId);
+  showSelectedResultPatient(document.getElementById('searchSelectedPatient'), null);
+  patientVisitDetails.textContent = 'Loading patient details…';
+  for (const button of [patientSaveAllResultsBtn, patientFinalizeBtn, patientPrintBtn, patientViewReportBtn]) button.disabled = true;
   const data = await API.request(`/api/visits/${visitId}`);
+  if (request !== patientVisitRequest) return;
   const reportData = await API.request(`/api/visits/${visitId}/report`).catch(() => null);
+  if (request !== patientVisitRequest) return;
+  showSelectedResultPatient(document.getElementById('searchSelectedPatient'), data.visit);
   const user = getUser();
 
   const pathologyTests = data.tests.filter(t => isPathologyTest(t.name, t.category));
@@ -254,11 +308,16 @@ async function loadPatientVisit(visitId) {
 
   for (const test of pathologyTests) {
     const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}`);
+    if (request !== patientVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`patient-parameters-${test.id}`);
     holder.innerHTML = (matched?.parameters || [])
       .map((parameter) => renderResultParameterField(parameter, test.results || []))
       .join("");
+
+    if (!hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit"))) {
+      holder.querySelectorAll('[data-include-in-report]').forEach(box => { box.disabled = true; });
+    }
 
     attachParameterCalculations(holder);
     attachResultDefaults(holder, matched?.parameters, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")));
@@ -266,14 +325,25 @@ async function loadPatientVisit(visitId) {
 
   patientVisitDetails.querySelectorAll("[data-result-form]").forEach((form) => {
     attachResultAdditionalText(form);
+    form.dataset.keyboardSavedSnapshot = resultFormSnapshot(form);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const keyboard = form.dataset.keyboardSaveRequested === 'true';
+      delete form.dataset.keyboardSaveRequested;
+      const button = form.querySelector('button[type="submit"]');
+      const snapshot = resultFormSnapshot(form);
+      if (button?.disabled) return;
+      if (button) button.disabled = true;
       try {
         await saveResultForm(form);
-        showMessage("patientTechMessage", "Results saved");
+        if (resultFormSnapshot(form) === snapshot) {
+          markResultFormKeyboardSaved(form);
+          showMessage("patientTechMessage", "Results saved");
+          if (keyboard) focusNextResultAfterSave(form, patientVisitDetails, patientFinalizeBtn);
+        } else showMessage("patientTechMessage", "Saved. Changes made during saving are not yet saved.");
       } catch (error) {
         showMessage("patientTechMessage", error.message, true);
-      }
+      } finally { if (button) button.disabled = false; }
     });
   });
 
@@ -310,65 +380,87 @@ function reloadPatientVisits() {
   loadPatientVisits(search, dateFrom, dateTo);
 }
 
+for (const button of [finalizeBtn, patientFinalizeBtn]) button.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.repeat && !event.isComposing) button.dataset.keyboardFinalize = 'true';
+  else if (event.key === 'Enter' && event.repeat) event.preventDefault();
+});
 finalizeBtn.addEventListener("click", async () => {
   if (!activeVisitId) return;
+  const visitId = activeVisitId;
+  const keyboard = finalizeBtn.dataset.keyboardFinalize === 'true';
+  delete finalizeBtn.dataset.keyboardFinalize;
+  finalizeBtn.disabled = true;
   try {
-    await savePendingResultAdditionalText(visitDetails, saveResultForm);
-    const data = await API.request(`/api/visits/${activeVisitId}/finalize-report`, { method: "POST" });
+    await savePendingResultAdditionalText(visitDetails, saveResultForm, visitId);
+    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST" });
+    if (activeVisitId !== visitId) return;
     printBtn.disabled = !hasPermission("print_reports");
     viewReportBtn.disabled = !hasPermission("view_reports");
     showMessage("techMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);
+    if (keyboard && !viewReportBtn.disabled && viewReportBtn.offsetParent !== null) viewReportBtn.focus();
     await loadAssignedVisits();
   } catch (error) {
     showMessage("techMessage", error.message, true);
-  }
+  } finally { if (activeVisitId === visitId) finalizeBtn.disabled = !hasPermission('finalize_reports'); }
 });
 
-printBtn.addEventListener("click", async () => {
-  if (!activeVisitId || !hasPermission("print_reports")) return;
+async function printTechnicianVisit(visitId = activeVisitId) {
+  if (!visitId || !hasPermission("print_reports")) return;
   try {
-    await API.request(`/api/visits/${activeVisitId}/print`, { method: "POST" });
-    openHtmlReport(activeVisitId, true);
+    await savePendingResultAdditionalText(visitDetails, saveResultForm, visitId);
+    await API.request(`/api/visits/${visitId}/print`, { method: "POST" });
+    openHtmlReport(visitId, true);
     showMessage("techMessage", "Report opened for printing");
   } catch (error) {
     showMessage("techMessage", error.message, true);
   }
-});
+}
+printBtn.addEventListener("click", () => printTechnicianVisit());
 
 viewReportBtn.addEventListener("click", () => {
   if (activeVisitId && hasPermission("view_reports")) {
-    openHtmlReport(activeVisitId);
+    const visitId = activeVisitId;
+    openHtmlReport(visitId, false, null, { beforeLoad: () => savePendingResultAdditionalText(visitDetails, saveResultForm, visitId), onEnterPrint: hasPermission('print_reports') ? () => printTechnicianVisit(visitId) : null });
   }
 });
 
 patientFinalizeBtn.addEventListener("click", async () => {
   if (!activePatientVisitId) return;
+  const visitId = activePatientVisitId;
+  const keyboard = patientFinalizeBtn.dataset.keyboardFinalize === 'true';
+  delete patientFinalizeBtn.dataset.keyboardFinalize;
+  patientFinalizeBtn.disabled = true;
   try {
-    await savePendingResultAdditionalText(patientVisitDetails, saveResultForm);
-    const data = await API.request(`/api/visits/${activePatientVisitId}/finalize-report`, { method: "POST" });
+    await savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId);
+    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST" });
+    if (activePatientVisitId !== visitId) return;
     patientPrintBtn.disabled = !hasPermission("print_reports");
     patientViewReportBtn.disabled = !hasPermission("view_reports");
     showMessage("patientTechMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);
+    if (keyboard && !patientViewReportBtn.disabled && patientViewReportBtn.offsetParent !== null) patientViewReportBtn.focus();
     reloadPatientVisits();
   } catch (error) {
     showMessage("patientTechMessage", error.message, true);
-  }
+  } finally { if (activePatientVisitId === visitId) patientFinalizeBtn.disabled = !hasPermission('finalize_reports'); }
 });
 
-patientPrintBtn.addEventListener("click", async () => {
-  if (!activePatientVisitId || !hasPermission("print_reports")) return;
+async function printPatientTechnicianVisit(visitId = activePatientVisitId) {
+  if (!visitId || !hasPermission("print_reports")) return;
   try {
-    await API.request(`/api/visits/${activePatientVisitId}/print`, { method: "POST" });
-    openHtmlReport(activePatientVisitId, true);
+    await savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId);
+    await API.request(`/api/visits/${visitId}/print`, { method: "POST" });
+    openHtmlReport(visitId, true);
     showMessage("patientTechMessage", "Report opened for printing");
   } catch (error) {
     showMessage("patientTechMessage", error.message, true);
   }
-});
+}
+patientPrintBtn.addEventListener("click", () => printPatientTechnicianVisit());
 
 patientViewReportBtn.addEventListener("click", () => {
   if (activePatientVisitId && hasPermission("view_reports")) {
-    openHtmlReport(activePatientVisitId);
+    const visitId = activePatientVisitId;
+    openHtmlReport(visitId, false, null, { beforeLoad: () => savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId), onEnterPrint: hasPermission('print_reports') ? () => printPatientTechnicianVisit(visitId) : null });
   }
 });
 

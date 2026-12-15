@@ -110,6 +110,32 @@ function bindAutocompleteKeyboardNavigation(input, container, options = {}) {
   });
 }
 
+// Enter advances through registration fields; autocomplete may consume Enter
+// first to select a highlighted patient, doctor, or test.
+function bindNewVisitEnterNavigation(form) {
+  if (!form || form.dataset.enterNavigationBound === 'true') return;
+  form.dataset.enterNavigationBound = 'true';
+  const fieldOrder = [
+    '#patientName', '#patientPhone', '#patientAge', '#patientGender', '#registrationTime',
+    '#sampleSource', '#associateSelectNew', '#doctorSearch', '#testSearch',
+    '#outsideTestName', '#outsideTestPrice', '#outsideLabName', '#addOutsideTestBtn',
+    '#discount', '#amountPaid', '#paymentMode', 'button[type="submit"]',
+  ];
+  form.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.key !== 'Enter' || event.repeat || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+    const index = fieldOrder.findIndex(selector => target.matches(selector));
+    if (index < 0) return;
+    const next = fieldOrder.slice(index + 1).map(selector => form.querySelector(selector))
+      .find(element => element && !element.disabled && !element.closest('[hidden]') && element.getClientRects().length);
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+    if (next instanceof HTMLInputElement && ['number', 'text', 'tel'].includes(next.type)) next.select();
+  });
+}
+
 const DEFAULT_BUSINESS_NAME = "Your Diagnostic Centre";
 let currentBusinessName = DEFAULT_BUSINESS_NAME;
 
@@ -875,7 +901,7 @@ function printHtmlInHiddenFrame(frame, html) {
     .catch(cleanup);
 }
 
-function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null) {
+function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null, options = {}) {
   const token = localStorage.getItem("labToken");
   const printFrame = shouldPrint ? createHiddenPrintFrame() : null;
   const popup = shouldPrint ? null : window.open("", "_blank", "width=900,height=700");
@@ -884,9 +910,9 @@ function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null) 
   if (popup) popup.document.write("<html><body><p>Loading report...</p></body></html>");
   const letterheadQuery = includeLetterhead === false ? "&letterhead=0" : includeLetterhead === true ? "&letterhead=1" : "";
   const printModeQuery = shouldPrint ? "&print=1" : "";
-  fetch(`/api/visits/${visitId}/report?format=html${letterheadQuery}${printModeQuery}`, {
+  Promise.resolve().then(() => options.beforeLoad?.()).then(() => fetch(`/api/visits/${visitId}/report?format=html${letterheadQuery}${printModeQuery}`, {
     headers: { Authorization: `Bearer ${token}` },
-  })
+  }))
     .then(r => r.ok ? r.text() : Promise.reject("Failed"))
     .then(html => {
       if (printFrame) {
@@ -896,8 +922,19 @@ function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null) 
       popup.document.open();
       popup.document.write(html);
       popup.document.close();
+      if (typeof options.onEnterPrint === 'function') {
+        let printing = false;
+        popup.document.addEventListener('keydown', async (event) => {
+          if (event.key !== 'Enter' || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.target?.closest?.('button, a, input, textarea, select, [contenteditable="true"]')) return;
+          event.preventDefault();
+          if (printing) return;
+          printing = true;
+          try { await options.onEnterPrint(); } finally { printing = false; }
+        }, true);
+      }
     })
-    .catch(() => { printFrame?.remove(); popup?.close(); alert("Unable to open report"); });
+    .catch(error => { printFrame?.remove(); popup?.close(); alert(error?.message || "Unable to open report"); });
 }
 
 function openHtmlBill(visitId, shouldPrint = false, existingPopup = null) {
@@ -1360,6 +1397,36 @@ function escapeResultFieldHtml(value = "") {
     .replaceAll("'", "&#39;");
 }
 
+const ADDITIONAL_RICH_PREFIX = 'LABSHIELD-RICH-1:';
+function parseAdditionalRichText(value) {
+  const text = String(value || '');
+  if (text.startsWith(ADDITIONAL_RICH_PREFIX)) {
+    try {
+      const parts = JSON.parse(text.slice(ADDITIONAL_RICH_PREFIX.length));
+      if (Array.isArray(parts) && parts.every(part => Array.isArray(part) && typeof part[0] === 'string' && typeof part[1] === 'boolean')) return parts;
+    } catch (_) { /* Preserve malformed and legacy text as plain text. */ }
+  }
+  return [[text, false]];
+}
+function renderAdditionalRichText(value) {
+  return parseAdditionalRichText(value).map(([text, bold]) => bold ? `<strong>${escapeResultFieldHtml(text)}</strong>` : escapeResultFieldHtml(text)).join('').replace(/\n/g, '<br>');
+}
+function serializeAdditionalRichText(editor) {
+  const parts = [];
+  const add = (text, bold) => { if (!text) return; const last = parts[parts.length - 1]; if (last && last[1] === bold) last[0] += text; else parts.push([text, bold]); };
+  const visit = (node, bold = false) => {
+    if (node.nodeType === Node.TEXT_NODE) { add(node.nodeValue, bold); return; }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (node.tagName === 'BR') { add('\n', bold); return; }
+    const block = node !== editor && ['DIV', 'P'].includes(node.tagName);
+    if (block && parts.length && !parts[parts.length - 1][0].endsWith('\n')) add('\n', bold);
+    const strong = bold || ['B', 'STRONG'].includes(node.tagName) || /^(bold|[6-9]00)$/.test(node.style.fontWeight);
+    node.childNodes.forEach(child => visit(child, strong));
+  };
+  visit(editor);
+  return parts.some(part => part[1]) ? ADDITIONAL_RICH_PREFIX + JSON.stringify(parts) : parts.map(part => part[0]).join('');
+}
+
 function normalizeAdditionalResultRows(value) {
   let rows = value;
   if (typeof rows === "string") {
@@ -1405,7 +1472,9 @@ function renderResultAdditionalText(test, disabled = false) {
       </div>
       <div data-additional-mode-panel="text" ${selectedMode === "text" ? "" : "hidden"}>
         <label for="${holderId}-input">Additional report text (optional)</label>
-        <textarea id="${holderId}-input" data-additional-report-text data-saved-additional-text="${escapeResultFieldHtml(text)}" rows="4" maxlength="20000" placeholder="Enter advice, instructions, or additional text for this report." ${disabled ? "disabled" : ""}>${escapeResultFieldHtml(text)}</textarea>
+        <textarea hidden data-additional-report-text data-saved-additional-text="${escapeResultFieldHtml(text)}" ${disabled ? "disabled" : ""}>${escapeResultFieldHtml(text)}</textarea>
+        <div id="${holderId}-input" class="additional-rich-editor" data-additional-rich-editor contenteditable="${disabled ? 'false' : 'true'}" role="textbox" aria-multiline="true" aria-label="Additional report text" data-placeholder="Enter advice, instructions, or additional text for this report.">${renderAdditionalRichText(text)}</div>
+        <small class="helper">Select text and press Ctrl+B to toggle bold.</small>
         <div class="report-addition-suggestion-menu" data-additional-text-suggestions hidden aria-label="Previously used report text"></div>
       </div>
       <div data-additional-mode-panel="test" ${selectedMode === "test" ? "" : "hidden"}>
@@ -1439,6 +1508,22 @@ function attachResultAdditionalText(form) {
   if (!button || !holder) return;
   const suggestionState = { text: [], rows: [], activeRow: null };
   const textInput = holder.querySelector("[data-additional-report-text]");
+  const textEditor = holder.querySelector('[data-additional-rich-editor]');
+  const syncTextEditor = () => { if (textInput && textEditor) textInput.value = serializeAdditionalRichText(textEditor); };
+  textEditor?.addEventListener('input', () => { syncTextEditor(); showTextSuggestions(textEditor.innerText); });
+  textEditor?.addEventListener('focus', () => showTextSuggestions(textEditor.innerText));
+  textEditor?.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
+      event.preventDefault();
+      document.execCommand('bold', false);
+      syncTextEditor();
+    }
+  });
+  textEditor?.addEventListener('paste', event => {
+    event.preventDefault();
+    document.execCommand('insertText', false, event.clipboardData?.getData('text/plain') || '');
+    syncTextEditor();
+  });
   const textSuggestionMenu = holder.querySelector("[data-additional-text-suggestions]");
   const rowSuggestionMenu = holder.querySelector("[data-additional-row-suggestions]");
 
@@ -1461,9 +1546,9 @@ function attachResultAdditionalText(form) {
   const showTextSuggestions = (filter = "") => {
     if (!textSuggestionMenu) return;
     const query = String(filter).trim().toLocaleLowerCase();
-    const matches = suggestionState.text.filter((suggestion) => !query || suggestion.toLocaleLowerCase().includes(query)).slice(0, 8);
+    const matches = suggestionState.text.filter((suggestion) => !query || parseAdditionalRichText(suggestion).map(part => part[0]).join('').toLocaleLowerCase().includes(query)).slice(0, 8);
     if (!matches.length) return hideSuggestionMenu(textSuggestionMenu);
-    textSuggestionMenu.innerHTML = `<div class="report-addition-suggestion-heading">Previously used text</div>${matches.map((suggestion, index) => `<button type="button" class="report-addition-suggestion" data-additional-template="text" data-template-index="${suggestionState.text.indexOf(suggestion)}">${escapeResultFieldHtml(suggestion)}</button>`).join("")}`;
+    textSuggestionMenu.innerHTML = `<div class="report-addition-suggestion-heading">Previously used text</div>${matches.map((suggestion) => `<button type="button" class="report-addition-suggestion" data-additional-template="text" data-template-index="${suggestionState.text.indexOf(suggestion)}">${renderAdditionalRichText(suggestion)}</button>`).join("")}`;
     textSuggestionMenu.hidden = false;
   };
   const showRowSuggestions = (filter = "", row = null) => {
@@ -1504,7 +1589,7 @@ function attachResultAdditionalText(form) {
     // removed, leave the table empty until the technician chooses this mode
     // again or clicks Add row.
     if (mode === "test" && !holder.querySelector("[data-additional-test-rows]")?.children.length) addAdditionalTestRow(focus);
-    if (focus) holder.querySelector(mode === "test" ? "[data-additional-investigation]" : "[data-additional-report-text]")?.focus();
+    if (focus) holder.querySelector(mode === "test" ? "[data-additional-investigation]" : "[data-additional-rich-editor]")?.focus();
   };
   button.addEventListener("click", () => {
     holder.hidden = !holder.hidden;
@@ -1537,7 +1622,7 @@ function attachResultAdditionalText(form) {
       const index = Number(template.dataset.templateIndex);
       if (template.dataset.additionalTemplate === "text" && suggestionState.text[index] !== undefined && textInput) {
         textInput.value = suggestionState.text[index];
-        textInput.focus();
+        if (textEditor) { textEditor.innerHTML = renderAdditionalRichText(textInput.value); textEditor.focus(); }
         hideSuggestionMenu(textSuggestionMenu);
       }
       if (template.dataset.additionalTemplate === "row" && suggestionState.rows[index]) {
@@ -1565,7 +1650,7 @@ function attachResultAdditionalText(form) {
     API.request(`/api/visits/test-addition-suggestions/${testId}`).then((data) => {
       suggestionState.text = Array.isArray(data?.textSuggestions) ? data.textSuggestions.filter((value) => typeof value === "string" && value.trim()) : [];
       suggestionState.rows = normalizeAdditionalResultRows(data?.rowSuggestions || []);
-      if (document.activeElement === textInput) showTextSuggestions(textInput.value);
+      if (document.activeElement === textEditor) showTextSuggestions(textEditor.innerText);
     }).catch(() => {
       // Suggestions are a convenience only; report entry must remain usable if
       // an older server has not yet received this update.
@@ -1573,12 +1658,14 @@ function attachResultAdditionalText(form) {
   }
 }
 
-async function savePendingResultAdditionalText(container, saveForm) {
+async function savePendingResultAdditionalText(container, saveForm, visitId = null) {
   for (const form of container.querySelectorAll("[data-result-form]")) {
+    if (visitId != null && String(form.dataset.visitId) !== String(visitId)) continue;
     const input = form.querySelector("[data-additional-report-text]");
     const holder = form.querySelector("[data-additional-text-holder]");
     const rowsChanged = holder && JSON.stringify(getAdditionalReportRowsFromForm(form)) !== (holder.dataset.savedAdditionalRows || "[]");
-    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged) {
+    const inclusionChanged = Array.from(form.querySelectorAll('[data-include-in-report]:not(:disabled)')).some(box => String(box.checked) !== box.dataset.savedChecked);
+    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged || inclusionChanged) {
       await saveForm(form);
     }
   }
@@ -1631,12 +1718,13 @@ function renderResultParameterField(parameter, savedResults = []) {
     ].includes(parameterName.toLowerCase());
 
   return `
-    <label class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} style="${isHeader ? headerStyle : ""}">
+    <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} style="${isHeader ? headerStyle : ""}">
       <span>${escapeResultFieldHtml(parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
         ? `<textarea placeholder="Enter result" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
         : `<input placeholder="Enter value" value="${escapeResultFieldHtml(value)}" />`)}
-    </label>
+      <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(parameterName)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
+    </div>
   `;
 }
 
@@ -1656,7 +1744,7 @@ function attachResultDefaults(holder, parameters, canEdit) {
   button.addEventListener('click', () => {
     let applied = 0;
     holder.querySelectorAll('[data-parameter-row]').forEach(row => {
-      const input = row.querySelector('input, textarea');
+      const input = row.querySelector('input:not([type=checkbox]), textarea');
       const value = defaults.get(normalizeCalculationParameterName(row.dataset.parameterName));
       if (!input || input.disabled || input.value.trim() || value === undefined || row.dataset.entryMode === 'calculated') return;
       input.value = value;
@@ -1678,7 +1766,7 @@ function attachParameterCalculations(container) {
   const calculatedRows = rows.filter((row) => row.dataset.entryMode === "calculated");
 
   rows.forEach((row) => {
-    const input = row.querySelector("input, textarea");
+    const input = row.querySelector("input:not([type=checkbox]), textarea");
     if (!input) return;
 
     inputs.set(normalizeCalculationParameterName(row.dataset.parameterName), input);
@@ -1695,7 +1783,7 @@ function attachParameterCalculations(container) {
   });
 
   calculatedRows.forEach((row) => {
-    const input = row.querySelector("input, textarea");
+    const input = row.querySelector("input:not([type=checkbox]), textarea");
     if (!input) return;
 
     input.classList.add("auto-calculated-input");
@@ -1765,7 +1853,7 @@ function attachParameterCalculations(container) {
     // repeat the pass until all formulas have had a chance to resolve.
     for (let pass = 0; pass < calculatedRows.length; pass += 1) {
       calculatedRows.forEach((row) => {
-        const input = row.querySelector("input, textarea");
+        const input = row.querySelector("input:not([type=checkbox]), textarea");
         if (!input) return;
         if (row.dataset.manualOverride === "true") return;
 
@@ -1800,6 +1888,12 @@ function attachResultEntryKeyboardNavigation(container) {
 
   form.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.repeat) { event.preventDefault(); return; }
+
+    if (event.target?.matches?.('button[type="submit"]') && !event.target.disabled) {
+      form.dataset.keyboardSaveRequested = 'true';
+      return;
+    }
 
     const currentField = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
       ? event.target
@@ -1809,7 +1903,7 @@ function attachResultEntryKeyboardNavigation(container) {
     // Shift+Enter remains available for line breaks in longer narrative fields.
     if (currentField instanceof HTMLTextAreaElement && event.shiftKey) return;
 
-    const editableFields = Array.from(form.querySelectorAll("[data-parameter-row] input, [data-parameter-row] textarea"))
+    const editableFields = Array.from(form.querySelectorAll("[data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea"))
       .filter((field) => !field.disabled && !field.readOnly && field.offsetParent !== null);
     const currentIndex = editableFields.indexOf(currentField);
     if (currentIndex < 0) return;
@@ -1824,17 +1918,62 @@ function attachResultEntryKeyboardNavigation(container) {
     }
 
     const saveButton = form.querySelector('button[type="submit"]:not([disabled])');
-    if (saveButton) {
-      form.requestSubmit(saveButton);
-    }
+    if (saveButton) saveButton.focus();
   });
+}
+
+function resultFormSnapshot(form) {
+  return JSON.stringify({
+    fields: Array.from(form.querySelectorAll('[data-parameter-row] input, [data-parameter-row] textarea'), input => input.type === 'checkbox' ? input.checked : input.value),
+    text: form.querySelector('[data-additional-report-text]')?.value || '',
+    rows: getAdditionalReportRowsFromForm(form),
+  });
+}
+
+function syncSelectedResultVisit(list, visitId) {
+  list?.querySelectorAll('[data-visit-id]').forEach(option => {
+    const selected = visitId != null && String(option.dataset.visitId) === String(visitId);
+    option.classList.toggle('is-selected-result-visit', selected);
+    if (selected) option.setAttribute('aria-current', 'true'); else option.removeAttribute('aria-current');
+  });
+}
+
+function showSelectedResultPatient(element, visit) {
+  if (!element) return;
+  element.replaceChildren();
+  if (!visit) { element.hidden = true; return; }
+  const label = document.createElement('span'); label.textContent = 'Selected patient';
+  const name = document.createElement('strong'); name.textContent = visit.patient_name || 'Patient';
+  const details = document.createElement('span');
+  details.textContent = [visit.bill_no, visit.patient_code ? `Patient ID: ${visit.patient_code}` : '', visit.age != null && visit.age !== '' ? `Age: ${visit.age}` : '', visit.gender || ''].filter(Boolean).join(' · ');
+  element.append(label, name, details); element.hidden = false;
+}
+
+function markResultFormKeyboardSaved(form) {
+  form.dataset.keyboardSavedSnapshot = resultFormSnapshot(form);
+  form.dataset.keyboardSaved = 'true';
+}
+
+function focusNextResultAfterSave(form, container, finalizeButton) {
+  if (!form.isConnected || !container.contains(form)) return;
+  const forms = Array.from(container.querySelectorAll('form[data-result-form]'));
+  const index = forms.indexOf(form);
+  const later = forms.slice(index + 1).find(candidate => candidate.dataset.keyboardSaved !== 'true' && candidate.querySelector('button[type="submit"]:not([disabled])') && candidate.querySelector('[data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])'));
+  const dirty = forms.find(candidate => candidate !== form && candidate.dataset.keyboardSavedSnapshot !== resultFormSnapshot(candidate) && candidate.querySelector('button[type="submit"]:not([disabled])'));
+  const next = later || dirty;
+  if (next) {
+    const field = next.querySelector('[data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])');
+    field?.focus(); field?.select?.();
+    return;
+  }
+  if (finalizeButton && !finalizeButton.disabled && finalizeButton.offsetParent !== null) finalizeButton.focus();
 }
 
 function attachCBCAutoCalc(container) {
   const inputs = {};
   container.querySelectorAll("[data-parameter-row]").forEach(row => {
     const name = row.dataset.parameterName;
-    const input = row.querySelector("input, textarea");
+    const input = row.querySelector("input:not([type=checkbox]), textarea");
     if (input) {
       inputs[name] = input;
       input.addEventListener("input", calculate);
@@ -1932,7 +2071,7 @@ function attachLFTAutoCalc(container) {
   const inputs = {};
   container.querySelectorAll("[data-parameter-row]").forEach(row => {
     const name = row.dataset.parameterName;
-    const input = row.querySelector("input, textarea");
+    const input = row.querySelector("input:not([type=checkbox]), textarea");
     if (input) {
       inputs[name] = input;
       input.addEventListener("input", calculate);
@@ -1973,7 +2112,7 @@ function attachPTAutoCalc(container) {
   const inputs = {};
   container.querySelectorAll("[data-parameter-row]").forEach(row => {
     const name = row.dataset.parameterName;
-    const input = row.querySelector("input, textarea");
+    const input = row.querySelector("input:not([type=checkbox]), textarea");
     if (input) {
       inputs[name] = input;
       input.addEventListener("input", calculate);

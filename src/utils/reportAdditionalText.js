@@ -3,6 +3,30 @@ function escapeAdditionalReportHtml(value = "") {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+const RICH_PREFIX = 'LABSHIELD-RICH-1:';
+function parseAdditionalReportText(value) {
+  const text = String(value || '');
+  if (text.startsWith(RICH_PREFIX)) {
+    try {
+      const parts = JSON.parse(text.slice(RICH_PREFIX.length));
+      if (Array.isArray(parts) && parts.every(part => Array.isArray(part) && typeof part[0] === 'string' && typeof part[1] === 'boolean')) return parts;
+    } catch (_) { /* Treat invalid and old records as plain text. */ }
+  }
+  return [[text, false]];
+}
+function renderAdditionalReportText(value) {
+  return parseAdditionalReportText(value).map(([text, bold]) => bold ? `<strong>${escapeAdditionalReportHtml(text)}</strong>` : escapeAdditionalReportHtml(text)).join('');
+}
+function joinAdditionalReportTexts(tests) {
+  const parts = [];
+  for (const test of tests) {
+    if (!String(test.additional_report_text || '').trim()) continue;
+    if (parts.length) parts.push(['\n\n', false]);
+    parts.push([`${test.name}:\n`, false], ...parseAdditionalReportText(test.additional_report_text));
+  }
+  return parts.some(part => part[1]) ? RICH_PREFIX + JSON.stringify(parts) : parts.map(part => part[0]).join('');
+}
+
 function parseAdditionalReportRows(value) {
   let rows = value;
   if (typeof rows === "string") {
@@ -28,7 +52,7 @@ function appendAdditionalReportText(html, tests = []) {
   const rows = parseAdditionalReportRows(test.additional_report_rows_json);
   if (!text.trim() && !rows.length) return html;
   const textMarkup = text.trim()
-    ? `<section class="additional-report-text" data-additional-report-text><p>${escapeAdditionalReportHtml(text)}</p></section>`
+    ? `<section class="additional-report-text" data-additional-report-text><p>${renderAdditionalReportText(text)}</p></section>`
     : "";
   const contentStart = html.search(/<div\b[^>]*class=["'][^"']*\bmain-content\b[^"']*["'][^>]*>/i);
   const marker = html.indexOf("<!-- supplemental-report-content -->", contentStart);
@@ -85,4 +109,4 @@ function appendAdditionalReportText(html, tests = []) {
   return output;
 }
 
-module.exports = { appendAdditionalReportText, parseAdditionalReportRows };
+module.exports = { appendAdditionalReportText, parseAdditionalReportRows, joinAdditionalReportTexts };

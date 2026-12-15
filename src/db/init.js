@@ -461,6 +461,7 @@ async function createTables() {
     )
   `);
   await ensureColumn("results", "entry_mode", "TEXT NOT NULL DEFAULT 'manual'");
+  await ensureColumn("results", "include_in_report", "INTEGER NOT NULL DEFAULT 1");
   await ensureColumn("results", "reference_value_customized", "INTEGER NOT NULL DEFAULT 0");
 
   // One current uploaded document per CT/USG/MRI study. Keeping the file with

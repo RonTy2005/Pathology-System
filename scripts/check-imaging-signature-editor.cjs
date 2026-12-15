@@ -47,6 +47,27 @@ async function main() {
     assert.match(result.body, /First paragraph<\/p><hr data-imaging-signature-align="left" contenteditable="false"><p>Second paragraph/);
     assert.doesNotMatch(result.body, /Dr Example|data:image/);
     assert.deepEqual(result.doctors,['test-key']);
+    const pasted = await win.webContents.executeJavaScript(`(() => {
+      const word='<html><head><style>p.MsoNormal {font-family:"Times New Roman",serif;font-size:14pt;line-height:115%;margin:0in 0in 8pt}.WordBold {font-weight:bold}</style></head><body><p class="MsoNormal"><span class="WordBold">LIVER</span><span style="mso-tab-count:1"> </span>Normal</p><script>bad()</script></body></html>';
+      const safe=ImagingReportContent.preparePastedMarkup(word);const saved=ImagingReportContent.sanitizeStoredReport(ImagingReportContent.encodeMarkup(safe));
+      return {safe,saved};
+    })()`);
+    assert.match(pasted.saved, /font-family:times new roman, serif/);
+    assert.match(pasted.saved, /font-size:14pt/);
+    assert.match(pasted.saved, /line-height:115%/);
+    assert.match(pasted.saved, /margin-bottom:8pt/);
+    assert.match(pasted.saved, /font-weight:bold/);
+    assert.match(pasted.saved, /white-space:pre;tab-size:8/);
+    assert.doesNotMatch(pasted.saved, /<script|bad\(\)/);
+    const pasteResult = await win.webContents.executeJavaScript(`(() => {
+      const body=document.querySelector('#imagingTextReportBody'); body.focus();
+      const range=document.createRange();range.selectNodeContents(body);range.collapse(false);window.getSelection().removeAllRanges();window.getSelection().addRange(range);
+      const data=new DataTransfer();data.setData('text/html','<style>p.MsoNormal {font-family:"Times New Roman",serif;font-size:14pt;margin-bottom:8pt}</style><p class="MsoNormal"><b>Pasted finding</b></p>');
+      body.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+      return {text:body.innerText,html:body.innerHTML};
+    })()`);
+    assert.match(pasteResult.text,/Pasted finding/);
+    assert.match(pasteResult.html,/font-family:\s*&quot;times new roman&quot;,\s*serif/i);
     console.log('Signature renders inside A4, moves and saves its placement.');
   } finally { win.destroy(); server.close(); app.quit(); }
 }

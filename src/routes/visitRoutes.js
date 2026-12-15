@@ -12,7 +12,7 @@ const { createPatientPortalToken, getPatientPortalReportUrl, getPatientPortalBil
 const { sanitizeStoredReport, MAX_LENGTH: MAX_IMAGING_REPORT_LENGTH } = require("../../frontend/scripts/imaging-report-content");
 const { listImagingReportDoctors, parseImagingReportDoctors, resolveImagingReportDoctors } = require('../services/imagingReportDoctor');
 const { buildQrCodeDataUrl } = require("../utils/qrCode");
-const { applyCalculatedParameters } = require("../utils/resultCalculations");
+const { applyCalculatedParameters, normalizeParameterName } = require("../utils/resultCalculations");
 const { expandTestBundleConfigs, expandBundleReportTests } = require("../services/testBundleService");
 const { materializeRegistrationTests } = require("../services/registrationTestService");
 const { getAssignedTechnicianId, getAllowedModalities, getImagingDepartmentForStudy } = require("../services/testAssignmentService");
@@ -874,7 +874,7 @@ async function getVisitDetails(visitId, user = null) {
 
   for (const test of tests) {
     test.results = await all(
-      `SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode
+      `SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report
        FROM results
        WHERE visit_test_id = ?
        ORDER BY id ASC`,
@@ -927,7 +927,7 @@ async function getReportBundle(visitId, reader = null) {
   for (const test of tests) {
     test.parameters = await all(
       `
-      SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode
+      SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report
       FROM results
       WHERE visit_test_id = ?
       ORDER BY id ASC
@@ -1816,7 +1816,16 @@ visitRouter.post(
         [visitTest.test_id]
       )
       : [];
-    const resolvedParameters = applyCalculatedParameters(catalogParameters, parameters);
+    // A client that has not updated yet does not send the inclusion field.
+    // Keep the saved choice when that client edits a result.
+    const priorResults = await all('SELECT parameter_name, include_in_report FROM results WHERE visit_test_id = ?', [visitTestId]);
+    const priorInclusion = new Map(priorResults.map(row => [normalizeParameterName(row.parameter_name), row.include_in_report]));
+    const submittedParameters = parameters.map(parameter => {
+      if (Object.prototype.hasOwnProperty.call(parameter, 'include_in_report')) return parameter;
+      const saved = priorInclusion.get(normalizeParameterName(parameter.parameter_name));
+      return saved === undefined ? parameter : { ...parameter, include_in_report: saved };
+    });
+    const resolvedParameters = applyCalculatedParameters(catalogParameters, submittedParameters);
 
     await transaction(async () => {
     await run("DELETE FROM results WHERE visit_test_id = ?", [visitTestId]);
@@ -1825,9 +1834,9 @@ visitRouter.post(
       await run(
         `
         INSERT INTO results (
-          visit_test_id, parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, entered_by, entered_at
+          visit_test_id, parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report, entered_by, entered_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         `,
         [
           visitTestId,
@@ -1837,6 +1846,7 @@ visitRouter.post(
           parameter.normal_range,
           parameter.reference_value_customized ? 1 : 0,
           parameter.entry_mode,
+          parameter.include_in_report,
           req.user.id,
         ]
       );

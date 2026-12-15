@@ -3290,6 +3290,7 @@ test('Lipid Profile automatically calculates and prints HDL : VLDL ratio before 
       unit: 'Ratio',
       normal_range: 'Calculated: HDL Cholesterol / VLDL Cholesterol',
       reference_value_customized: false,
+      include_in_report: 1,
       entry_mode: 'manual',
     },
   );

@@ -6,12 +6,11 @@
   const MAX_LENGTH = 30000;
   const tags = new Set("p div br span font h1 h2 h3 h4 h5 h6 strong b em i u s strike del sub sup blockquote ul ol li table thead tbody tfoot tr th td hr".split(" "));
   const aliases = { b: "strong", i: "em", strike: "s", del: "s" };
-  const fonts = new Set(["arial", "calibri", "cambria", "georgia", "times new roman", "trebuchet ms", "verdana", "courier new", "sans-serif", "serif", "monospace"]);
   const fontSizes = ["x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large"];
   const colorPattern = /^(?:#[\da-f]{3,8}|rgba?\([\d.,% ]+\)|black|white|red|blue|green|yellow|transparent)$/i;
   const fontSizePattern = /^(?:(?:[89]|[1-6]\d|7[0-2])(?:\.\d+)?(?:pt|px)|(?:xx?-|xxx-)?(?:small|large)|medium)$/i;
-  const lineHeightPattern = /^(?:normal|[1-3](?:\.\d{1,2})?)$/i;
-  const rulerIndentMm = "(?:[1-9]?\\d|1[0-5]\\d|16[0-2])mm";
+  const lineHeightPattern = /^(?:normal|[0-4](?:\.\d{1,2})?|(?:[1-9]\d?|1\d\d)(?:\.\d+)?(?:pt|px|%))$/i;
+  const spacingPattern = /^(?:0|-?(?:\d{1,3}(?:\.\d{1,3})?|\.\d{1,3})(?:px|pt|mm|cm|in|em))$/i;
   const stylePatterns = {
     "font-size": fontSizePattern,
     "font-weight": /^(?:normal|bold|[1-9]00)$/i,
@@ -20,9 +19,13 @@
     "text-decoration-line": /^(?:none|underline|line-through|underline line-through|line-through underline)$/i,
     "text-align": /^(?:left|center|right|justify|start|end)$/i,
     "line-height": lineHeightPattern,
-    "margin-left": new RegExp("^(?:0|(?:[1-9]\\d?|1\\d\\d|200)(?:\\.\\d+)?(?:px|pt)|" + rulerIndentMm + ")$", "i"),
-    "margin-right": new RegExp("^" + rulerIndentMm + "$", "i"),
-    "text-indent": new RegExp("^-?" + rulerIndentMm + "$", "i"),
+    "margin-left": spacingPattern,
+    "margin-right": spacingPattern,
+    "margin-top": spacingPattern,
+    "margin-bottom": spacingPattern,
+    "text-indent": spacingPattern,
+    "white-space": /^(?:normal|pre|pre-wrap|pre-line)$/i,
+    "tab-size": /^(?:[1-9]|1[0-6])$/,
     color: colorPattern,
     "background-color": colorPattern,
   };
@@ -60,8 +63,14 @@
       const styles = new Map();
       const addStyle = (property, value) => {
         if (property === "font-family") {
-          const families = value.split(",").map((family) => family.trim().replace(/^['"]|['"]$/g, "").toLowerCase()).filter((family) => fonts.has(family));
-          if (families.length) styles.set(property, families.join(", "));
+          const families = value.replace(/&quot;|&#34;|&#x22;/gi, '"').replace(/&#39;|&#x27;/gi, "'").split(",").map((family) => family.trim().replace(/^['"]|['"]$/g, "").toLowerCase()).filter((family) => /^[a-z0-9][a-z0-9 _-]{0,63}$/i.test(family));
+          if (families.length && families.length <= 8) styles.set(property, families.join(", "));
+        } else if (property === 'margin') {
+          const values = value.trim().split(/\s+/);
+          if (values.length >= 1 && values.length <= 4 && values.every(item => spacingPattern.test(item))) {
+            const [top, right = top, bottom = top, left = right] = values;
+            for (const [side, item] of Object.entries({top, right, bottom, left})) styles.set('margin-' + side, item.toLowerCase());
+          }
         } else if (Object.prototype.hasOwnProperty.call(stylePatterns, property) && stylePatterns[property].test(value)) {
           styles.set(property, value.toLowerCase());
         }
@@ -73,7 +82,8 @@
         const size = Number(attrs.get("size"));
         if (Number.isInteger(size) && size >= 1 && size <= 7) addStyle("font-size", fontSizes[size - 1]);
       }
-      for (const declaration of (attrs.get("style") || "").split(";")) {
+      const inlineStyle = (attrs.get("style") || "").replace(/&quot;|&#34;|&#x22;/gi, '"').replace(/&#39;|&#x27;/gi, "'");
+      for (const declaration of inlineStyle.split(";")) {
         const separator = declaration.indexOf(":");
         if (separator > 0) addStyle(declaration.slice(0, separator).trim().toLowerCase(), declaration.slice(separator + 1).trim());
       }
@@ -84,6 +94,38 @@
       safe += "<" + name + style + spans + ">";
     }
     return (safe + escapeAngles(withoutUnsafeBlocks.slice(offset))).trim();
+  }
+
+  // Word places much of the formatting in class rules and represents tabs as
+  // special spans. Inline simple class rules before the shared allow-list runs.
+  function preparePastedMarkup(source) {
+    if (typeof DOMParser === 'undefined') return sanitizeMarkup(source);
+    const doc = new DOMParser().parseFromString(String(source || ''), 'text/html');
+    const rules = [];
+    doc.querySelectorAll('style').forEach(style => {
+      const css = style.textContent.replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const declarations = match[2].trim();
+        for (const selector of match[1].split(',')) {
+          const simple = selector.trim();
+          if (/^(?:[a-z][a-z0-9-]*)?\.[a-z_][\w-]*$/i.test(simple)) rules.push({ selector: simple, declarations });
+        }
+      }
+    });
+    doc.querySelectorAll('body *').forEach(element => {
+      const inherited = rules.filter(rule => element.matches(rule.selector)).map(rule => rule.declarations).join(';');
+      const inline = element.getAttribute('style') || '';
+      if (inherited) element.setAttribute('style', inherited + ';' + inline);
+      const combined = element.getAttribute('style') || '';
+      if (/mso-tab-count\s*:/i.test(combined)) {
+        element.textContent = '\t';
+        element.setAttribute('style', (element.getAttribute('style') || '') + ';white-space:pre;tab-size:8');
+      } else if (/mso-spacerun\s*:\s*yes/i.test(combined)) {
+        element.textContent = element.textContent.replace(/ /g, '\u00a0');
+      }
+    });
+    const bodyStyle = doc.body.getAttribute('style');
+    return sanitizeMarkup(bodyStyle ? `<div style="${bodyStyle.replace(/"/g, '&quot;')}">${doc.body.innerHTML}</div>` : doc.body.innerHTML);
   }
 
   function encodeMarkup(markup) {
@@ -165,7 +207,7 @@
   }
 
   return {
-    RICH_PREFIX, MAX_LENGTH, sanitizeMarkup, encodeMarkup, sanitizeStoredReport,
+    RICH_PREFIX, MAX_LENGTH, sanitizeMarkup, preparePastedMarkup, encodeMarkup, sanitizeStoredReport,
     letterheadLayout, wrapLetterheadPrintContent, buildImagingPatientHeader, formatPatientHeaderDate,
   };
 });

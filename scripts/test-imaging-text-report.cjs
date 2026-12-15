@@ -77,6 +77,22 @@ test('signature placement survives sanitization and appears between the intended
   assert.ok(oldReport.indexOf('Findings') < oldReport.indexOf('Dr Placement'));
 });
 
+test('pasted typography and spacing survive save without unsafe CSS or scripts', () => {
+  const { encodeMarkup, sanitizeStoredReport } = require('../frontend/scripts/imaging-report-content');
+  const input = `<p style="font-family:'Times New Roman',serif;font-size:14pt;line-height:115%;margin:0in 0in 8pt;text-indent:-0.25in;background-image:url(https://bad.invalid/x)" onclick="bad()"><strong>Finding</strong><span style="white-space:pre;tab-size:8">\t</span>Normal</p><script>bad()</script>`;
+  const saved = sanitizeStoredReport(encodeMarkup(input));
+  assert.match(saved, /font-family:times new roman, serif/);
+  assert.match(saved, /font-size:14pt/);
+  assert.match(saved, /line-height:115%/);
+  assert.match(saved, /margin-bottom:8pt/);
+  assert.match(saved, /text-indent:-0.25in/);
+  assert.doesNotMatch(saved, /onclick|background-image|<script|bad\.invalid/);
+  const { buildImagingTextReportHtml } = require('../src/utils/imagingTextReportFormatter');
+  const html = buildImagingTextReportHtml({study:{test_name:'USG'},report:{report_text:saved}});
+  assert.match(html, /font-family:times new roman, serif/);
+  assert.match(html, /line-height:115%/);
+});
+
 test("imaging technicians can draft and finalize only their own department's typed reports", async () => {
   const connection = require("../src/db/connection");
   const { run, get } = require("../src/db/helpers");

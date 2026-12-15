@@ -6,6 +6,15 @@ const { buildReportHtml } = require('../src/utils/reportFormatter');
 const { sampleReport } = require('./audit-report-content.cjs');
 const { ROLES, PERMISSIONS } = require('../src/config/constants');
 
+test('bold additional text is rendered safely and old plain text stays unchanged', () => {
+  const encoded = 'LABSHIELD-RICH-1:' + JSON.stringify([['Normal ', false], ['bold <script>', true], [' end', false]]);
+  const html = buildReportHtml(sampleReport({ name:'Total Protein', parameters:[], additional_report_text:encoded }));
+  assert.match(html, /Normal <strong>bold &lt;script&gt;<\/strong> end/);
+  assert.doesNotMatch(html, /<strong>bold <script>/);
+  const legacy = buildReportHtml(sampleReport({ name:'Total Protein', parameters:[], additional_report_text:'Plain text' }));
+  assert.match(legacy, /<p>Plain text<\/p>/);
+});
+
 test('additional text appears below results, before template notes, escaped and only on its own test', () => {
   for (const entry of [
     { name: 'Total Protein', parameters: [{ parameter_name: 'Total Protein, Serum', value: '7.2' }] },
@@ -89,7 +98,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await run("CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, assigned_to INTEGER, status TEXT, result_entered_at TEXT, finalized_at TEXT, custom_test_name TEXT, custom_test_price REAL, external_lab_name TEXT, is_outside INTEGER, additional_report_text TEXT NOT NULL DEFAULT '', additional_report_rows_json TEXT NOT NULL DEFAULT '[]')");
     await run("CREATE TABLE report_addition_templates (id INTEGER PRIMARY KEY, test_id INTEGER NOT NULL, content_type TEXT NOT NULL, content TEXT NOT NULL, usage_count INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT, UNIQUE(test_id, content_type, content))");
     await run('CREATE TABLE test_parameters (id INTEGER PRIMARY KEY, test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER)');
-    await run('CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER, parameter_name TEXT, value TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, entered_by INTEGER, entered_at TEXT)');
+    await run('CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER, parameter_name TEXT, value TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, include_in_report INTEGER NOT NULL DEFAULT 1, entered_by INTEGER, entered_at TEXT)');
     await run('CREATE TABLE reports (id INTEGER PRIMARY KEY, visit_id INTEGER, report_no TEXT, generated_by INTEGER, finalized INTEGER, finalized_at TEXT)');
     await run('CREATE TABLE test_bundle_items (bundle_test_id INTEGER, component_test_id INTEGER, display_order INTEGER)');
     await run('CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)');
@@ -135,6 +144,18 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     assert.match(buildReportHtml({ ...bundle, embeddedPreview: true }), /Advice &lt;b&gt;literal&lt;\/b&gt;\nSecond line/);
     assert.match(buildReportHtml({ ...bundle, embeddedPreview: true }), /Manual smear review/);
     assert.match(buildReportHtml({ ...bundle, embeddedPreview: true }), /No abnormal cells/);
+    const excludedPayload = { ...payload, parameters: [{ ...payload.parameters[0], include_in_report: false }] };
+    await request('post', '/:id/results', excludedPayload);
+    assert.equal((await get('SELECT include_in_report FROM results WHERE visit_test_id = 1')).include_in_report, 0);
+    const excludedBundle = await getReportBundle(1);
+    const excludedHtml = buildReportHtml({ ...excludedBundle, embeddedPreview: true });
+    assert.doesNotMatch(excludedHtml, /<td>Total Protein, Serum<\/td>/);
+    assert.doesNotMatch(excludedHtml, /<td>7\.2<\/td>/);
+    assert.equal((await request('get', '/:id')).body.tests.find(entry => entry.id === 1).results[0].include_in_report, 0);
+    await request('post', '/:id/results', payload);
+    assert.equal((await get('SELECT include_in_report FROM results WHERE visit_test_id = 1')).include_in_report, 0, 'older clients preserve the saved inclusion choice');
+    payload.parameters[0].include_in_report = true;
+    await request('post', '/:id/results', payload);
     const noNote = { ...payload }; delete noNote.additionalReportText;
     await request('post', '/:id/results', noNote);
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, payload.additionalReportText, 'older clients preserve the saved text');

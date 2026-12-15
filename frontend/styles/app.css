@@ -103,6 +103,12 @@
 .imaging-pending-report small { color: var(--muted); }
 
 .imaging-editor-status { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; color:var(--muted); font-size:.88rem; }
+.selected-result-patient { position:sticky; top:0; z-index:4; display:flex; align-items:center; gap:7px 12px; flex-wrap:wrap; margin:0 0 14px; padding:11px 14px; border:1px solid #80c9bb; border-radius:10px; background:#e6f7f2; color:#174c43; box-shadow:0 3px 10px #123b2812; font-size:.85rem; }
+.selected-result-patient[hidden] { display:none; }
+.selected-result-patient strong { font-size:1rem; color:#063f36; }
+.is-selected-result-visit { border-color:#087f73 !important; background:#e4f6f1 !important; box-shadow:inset 4px 0 #087f73; }
+.is-selected-result-visit::after { content:'Selected'; display:inline-block; margin-top:7px; color:#087f73; font-size:.75rem; font-weight:700; }
+.result-visit-option { display:block; width:100%; text-align:left; font:inherit; color:inherit; }
 .imaging-pad-layout-warning { margin:0 0 10px; padding:8px 10px; border-left:3px solid #b45309; background:#fff7ed; color:#78350f; font-size:.85rem; }
 #imagingReportEditor { min-width:0; }
 .imaging-editor-ribbon {
@@ -1307,9 +1313,18 @@ html.patient-management-embed #patient-management {
 
 .result-parameter {
   display: grid;
-  grid-template-columns: 1fr 160px;
+  grid-template-columns: 20px minmax(0, 1fr) 160px;
   gap: 12px;
   align-items: center;
+}
+.result-parameter .result-include-checkbox { order:-1; width:16px; height:16px; margin:0; padding:0; accent-color:#087f73; }
+.additional-rich-editor { min-height:100px; width:100%; padding:10px 12px; border:1px solid #cddedb; border-radius:9px; background:#fff; color:#173e38; white-space:pre-wrap; overflow-wrap:anywhere; }
+.additional-rich-editor:focus { outline:2px solid #80c9bb; outline-offset:1px; }
+.additional-rich-editor:empty::before { content:attr(data-placeholder); color:#7c8e89; pointer-events:none; }
+.additional-rich-editor[contenteditable="false"] { background:#f3f6f5; }
+@media (max-width: 767px) {
+  .app-shell .result-parameter { grid-template-columns: 20px minmax(0, 1fr); }
+  .app-shell .result-parameter > input:not([type=checkbox]), .app-shell .result-parameter > textarea { grid-column: 2; }
 }
 
 .result-parameter .auto-calculated-input {
@@ -4003,6 +4018,13 @@ body:has(.app-shell) {
   }
 }
 .resizable-split { position: relative; }
+@media (max-width: 767px) {
+  .app-shell .result-parameter { grid-template-columns: 20px minmax(0, 1fr); }
+  .app-shell .result-parameter > input:not([type=checkbox]), .app-shell .result-parameter > textarea { grid-column: 2; }
+}
+@media (min-width: 981px) {
+  .patient-management-split { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items:start; }
+}
 .resizable-split > :not(.split-divider) { min-width: 0; }
 .split-divider { position: absolute; z-index: 5; top: 0; bottom: 0; width: 16px; transform: translateX(-50%); cursor: col-resize; touch-action: none; outline: none; }
 .split-divider::after { content: ''; position: absolute; left: 6px; top: 20px; bottom: 20px; width: 4px; border-radius: 5px; background: #b8d3cf; transition: background .15s; }

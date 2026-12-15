@@ -1,6 +1,6 @@
 (() => {
   const {
-    RICH_PREFIX, MAX_LENGTH, sanitizeMarkup, encodeMarkup, letterheadLayout,
+    RICH_PREFIX, MAX_LENGTH, sanitizeMarkup, preparePastedMarkup, encodeMarkup, letterheadLayout,
     buildImagingPatientHeader, formatPatientHeaderDate,
   } = ImagingReportContent;
   const state = {
@@ -845,7 +845,7 @@
       event.preventDefault();
       rememberSelection();
       const markup = clipboard.getData("text/html");
-      const safe = markup && sanitizeMarkup(markup);
+      const safe = markup && preparePastedMarkup(markup);
       if (safe) command("insertHTML", safe);
       else command("insertText", clipboard.getData("text/plain"));
     });

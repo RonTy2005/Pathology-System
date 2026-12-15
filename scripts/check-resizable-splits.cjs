@@ -71,6 +71,54 @@ async function main() {
       return {visibleWithRow,visibleWithOne,hiddenAfterLast,visibleAgain:!table.hidden,rows:form.querySelectorAll('[data-additional-test-row]').length};
     })()`);
     assert.deepEqual(addition, {visibleWithRow:true,visibleWithOne:true,hiddenAfterLast:true,visibleAgain:true,rows:1});
+    const boldText = await win.webContents.executeJavaScript(`(() => {
+      const form=document.createElement('form'); document.body.append(form);
+      form.innerHTML=renderResultAdditionalText({id:124},false);attachResultAdditionalText(form);
+      form.querySelector('[data-additional-text-toggle]').click();form.querySelector('[data-additional-mode="text"]').click();
+      const editor=form.querySelector('[data-additional-rich-editor]');editor.textContent='Normal important end';editor.focus();
+      const range=document.createRange();range.setStart(editor.firstChild,7);range.setEnd(editor.firstChild,16);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+      editor.dispatchEvent(new KeyboardEvent('keydown',{key:'b',ctrlKey:true,bubbles:true,cancelable:true}));
+      const saved=form.querySelector('[data-additional-report-text]').value;
+      return {bold:!!editor.querySelector('b,strong'), saved, restored:renderAdditionalRichText(saved)};
+    })()`);
+    assert.equal(boldText.bold, true, 'Ctrl+B should bold selected text');
+    assert.match(boldText.restored, /<strong>important<\/strong>/);
+    const registrationFlow = await win.webContents.executeJavaScript(`(() => {
+      const form=document.createElement('form');form.innerHTML='<input id="patientName"><input id="patientPhone"><input id="patientAge" type="number"><select id="patientGender"><option>Male</option><option>Female</option></select><input id="registrationTime"><select id="sampleSource"><option>lab</option></select><select id="associateSelectNew" disabled></select><input id="doctorSearch"><input id="testSearch"><div hidden><input id="outsideTestName"><input id="outsideTestPrice"><input id="outsideLabName"><button type="button" id="addOutsideTestBtn">Add</button></div><input type="number" id="discount"><input type="number" id="amountPaid"><select id="paymentMode"><option>Cash</option></select><button type="submit">Generate bill</button>';document.body.append(form);bindNewVisitEnterNavigation(form);
+      const enter=id=>{const field=form.querySelector(id);field.focus();const event=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});field.dispatchEvent(event);return document.activeElement.id || document.activeElement.textContent};
+      const age=enter('#patientAge'),gender=enter('#patientGender'),source=enter('#sampleSource'),doctor=enter('#doctorSearch'),test=enter('#testSearch'),discount=enter('#discount'),paid=enter('#amountPaid'),mode=enter('#paymentMode');
+      const genderField=form.querySelector('#patientGender');const arrow=new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true});genderField.dispatchEvent(arrow);
+      form.remove();return {age,gender,source,doctor,test,discount,paid,mode,arrowPrevented:arrow.defaultPrevented};
+    })()`);
+    assert.deepEqual(registrationFlow,{age:'patientGender',gender:'registrationTime',source:'doctorSearch',doctor:'testSearch',test:'discount',discount:'amountPaid',paid:'paymentMode',mode:'Generate bill',arrowPrevented:false});
+    const keyboardFlow = await win.webContents.executeJavaScript(`(() => {
+      const section=document.createElement('section');section.innerHTML='<div id="forms"><form data-result-form><label data-parameter-row><input value="A"></label><label data-parameter-row><input value="B"></label><button type="submit">Save</button></form><form data-result-form><label data-parameter-row><input value="C"></label><button type="submit">Save</button></form></div><button id="finish">Finalize</button>';document.body.append(section);
+      const forms=Array.from(section.querySelectorAll('form')),finish=section.querySelector('#finish');let saves=0;
+      forms.forEach(form=>{form.dataset.keyboardSavedSnapshot=resultFormSnapshot(form);attachResultEntryKeyboardNavigation(form.querySelector('[data-parameter-row]'));form.addEventListener('submit',event=>{event.preventDefault();saves++;markResultFormKeyboardSaved(form);if(form.dataset.keyboardSaveRequested==='true'){delete form.dataset.keyboardSaveRequested;focusNextResultAfterSave(form,section.querySelector('#forms'),finish)}})});
+      const enter=element=>element.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+      const [a,b]=forms[0].querySelectorAll('input');a.focus();enter(a);const firstAdvance=document.activeElement===b;
+      enter(b);const focusSave=document.activeElement===forms[0].querySelector('button')&&saves===0;
+      const save1=forms[0].querySelector('button');enter(save1);forms[0].requestSubmit(save1);
+      const nextForm=document.activeElement===forms[1].querySelector('input')&&saves===1;
+      const c=forms[1].querySelector('input');enter(c);const save2=forms[1].querySelector('button');enter(save2);forms[1].requestSubmit(save2);
+      const focusFinalize=document.activeElement===finish&&saves===2;
+      forms[0].querySelector('input').value='Unsaved edit';finish.blur();focusNextResultAfterSave(forms[1],section.querySelector('#forms'),finish);
+      const protectsEdits=document.activeElement===forms[0].querySelector('input');
+      finish.disabled=true;markResultFormKeyboardSaved(forms[0]);document.activeElement.blur();focusNextResultAfterSave(forms[1],section.querySelector('#forms'),finish);
+      return {firstAdvance,focusSave,nextForm,focusFinalize,protectsEdits,disabledNotFocused:document.activeElement!==finish};
+    })()`);
+    assert.deepEqual(keyboardFlow,{firstAdvance:true,focusSave:true,nextForm:true,focusFinalize:true,protectsEdits:true,disabledNotFocused:true});
+    const previewFlow = await win.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
+      const originalOpen=window.open,originalFetch=window.fetch; const frame=document.createElement('iframe');document.body.append(frame);
+      let calls=0;const sequence=[];window.open=()=>frame.contentWindow;window.fetch=async()=>{sequence.push('fetch');return {ok:true,text:async()=>'<html><body><button>Download</button><p>Report</p></body></html>'}};
+      openHtmlReport(123,false,null,{beforeLoad:async()=>{await new Promise(r=>setTimeout(r,10));sequence.push('saved')},onEnterPrint:async()=>{calls++}});
+      setTimeout(()=>{try{const doc=frame.contentDocument;doc.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+        doc.querySelector('button').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+        doc.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true}));
+        setTimeout(()=>{window.open=originalOpen;window.fetch=originalFetch;frame.remove();resolve({calls,sequence})},20);
+      }catch(e){reject(e)}},60);
+    })`);
+    assert.deepEqual(previewFlow,{calls:1,sequence:['saved','fetch']}, 'Pending changes save before fetching the preview, and Enter prints once');
     win.setSize(800, 700);
     const stacked = await win.webContents.executeJavaScript(`new Promise(resolve => setTimeout(() => resolve({hidden:document.querySelector('.split-divider').hidden,width:innerWidth,grid:getComputedStyle(document.querySelector('#test')).gridTemplateColumns}),300))`);
     assert.equal(stacked.hidden, true, `The divider should hide when sections stack: ${JSON.stringify(stacked)}`);

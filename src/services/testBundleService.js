@@ -37,6 +37,7 @@ function mergeComponentParameters(componentParameters, recordedParameters) {
       reference_value_customized: recorded?.reference_value_customized === 1 || recorded?.reference_value_customized === true
         || parameter.reference_value_customized === 1 || parameter.reference_value_customized === true,
       entry_mode: recorded?.entry_mode || parameter.entry_mode || "manual",
+      include_in_report: recorded?.include_in_report === 0 ? 0 : 1,
       value: recorded?.value || "",
     };
   });
