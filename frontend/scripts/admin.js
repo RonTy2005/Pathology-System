@@ -284,6 +284,8 @@ const ADMIN_ONLY_WINDOWS = new Set([
   "#window-id-card-studio",
   "#window-system-actions",
   "#window-due-reports-audit",
+  "#window-track-patient",
+  "#window-track-activity",
 ]);
 const SUPERADMIN_ONLY_WINDOWS = new Set(["#window-business-settings"]);
 
@@ -1031,6 +1033,8 @@ function createTestParameterRow(parameter = {}) {
       <button type="button" class="danger-btn compact-btn" data-remove-test-parameter aria-label="Remove parameter">Remove</button>
     </div>
     <label class="catalog-default-result">Optional default result <input data-catalog-default-result maxlength="4000" placeholder="Leave blank for no default" value="${escapeHtml(parameter.default_result ?? parameter.defaultResult ?? "")}" ${entryMode === "calculated" ? "disabled" : ""} /></label>
+    <div class="catalog-calculation-settings"><label>Normal lower limit <input data-catalog-bold-lower type="number" step="any" placeholder="Optional" value="${escapeHtml(parameter.bold_lower_limit ?? parameter.boldLowerLimit ?? '')}" /></label><label>Normal upper limit <input data-catalog-bold-upper type="number" step="any" placeholder="Optional" value="${escapeHtml(parameter.bold_upper_limit ?? parameter.boldUpperLimit ?? '')}" /></label></div>
+    <small class="catalog-default-result">Results below or above these limits appear bold and blue or red. The printed reference text is separate.</small>
     <div class="catalog-calculation-settings" data-calculation-settings ${entryMode === "calculated" ? "" : "hidden"}>
       <label>Formula <input data-catalog-calculation-formula placeholder="{Source parameter} * 2" value="${escapeHtml(parameter.calculation_formula || parameter.calculationFormula || "")}" /></label>
       <label>Decimals <input data-catalog-calculation-precision type="number" min="0" max="8" value="${escapeHtml(parameter.calculation_precision ?? parameter.calculationPrecision ?? 2)}" /></label>
@@ -1073,6 +1077,8 @@ function getTestParametersFromEditor() {
       parameterName: row.querySelector("[data-catalog-parameter-name]")?.value.trim() || "",
       entryMode: row.querySelector("[data-catalog-entry-mode]")?.value === "calculated" ? "calculated" : "manual",
       normalRange: row.querySelector("[data-catalog-normal-range]")?.value.trim() || "",
+      boldLowerLimit: row.querySelector('[data-catalog-bold-lower]')?.value ?? '',
+      boldUpperLimit: row.querySelector('[data-catalog-bold-upper]')?.value ?? '',
       defaultResult: row.querySelector("[data-catalog-default-result]")?.value.trim() || "",
       referenceValueCustomized: row.dataset.referenceValueCustomized === "true",
       unit: row.querySelector("[data-catalog-unit]")?.value.trim() || "",
@@ -1564,6 +1570,7 @@ function openTaskWindow(hash) {
   if (hash === '#window-doctor-setup') loadDoctors().catch(console.error);
   if (hash === '#window-test-catalog') loadTests().catch(console.error);
   if (hash === '#window-daily-accounts-log') loadDailyAccountsLog().catch(console.error);
+  if (hash === '#window-track-activity') loadTrackingActivity().catch(console.error);
   if (hash === '#window-expense-reports') populateExpenseCategoryOptions().catch(console.error);
   if (hash === '#window-due-reports-audit') {
     setDefaultAuditDueReportDates();
@@ -1700,6 +1707,98 @@ function initializeSectionNavigation() {
   openTaskWindow(initialHash);
 }
 
+function formatActivityTimestamp(value) {
+  if (!value) return "-";
+  const text = String(value);
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text) ? text.replace(' ', 'T') + 'Z' : text;
+  const date = new Date(normalized);
+  return Number.isNaN(date.getTime()) ? text : date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+let activityCursor = null;
+let activityRequest = 0;
+let patientTrackingCursor = null;
+let trackingPatientId = null;
+let patientTrackingRequest = 0;
+let patientSearchRequest = 0;
+let patientSearchTimer = null;
+
+function trackingEventMarkup(event) {
+  const labels = { patient:'Patient', name:'Name', patientCode:'Patient ID', billNo:'Bill', testName:'Test', tests:'Tests', category:'Category', amount:'Amount', discount:'Discount', mode:'Payment mode', newDue:'Due', enteredRegistrationTime:'Registration date', receivedAt:'Received on', reportedAt:'Reported on', scanDone:'Scan completed', parameterCount:'Parameters', visitCount:'Visits', testCount:'Tests', reportCount:'Reports' };
+  const details = Object.entries(event.details || {}).filter(([key]) => labels[key]).map(([key, value]) => {
+    const display = ['enteredRegistrationTime', 'receivedAt', 'reportedAt'].includes(key) ? formatActivityTimestamp(value) : Array.isArray(value) ? value.join(', ') : String(value);
+    return `${escapeHtml(labels[key])}: ${escapeHtml(display)}`;
+  }).join(' · ');
+  const action = String(event.action || '').replace(/_/g, ' ');
+  return `<div class="list-item"><strong>${escapeHtml(action)}</strong><br><span>${escapeHtml(formatActivityTimestamp(event.created_at))} · ${escapeHtml(event.full_name || event.username || 'System')}</span>${event.entity_type ? `<br><small>${escapeHtml(event.entity_type)}${event.entity_id ? ` #${escapeHtml(event.entity_id)}` : ''}</small>` : ''}${details ? `<br><small>${details}</small>` : ''}</div>`;
+}
+
+async function loadTrackingActivity(append = false) {
+  const request = ++activityRequest;
+  const list = document.getElementById('trackActivityResults');
+  const more = document.getElementById('trackActivityMore');
+  if (!append) { activityCursor = null; list.innerHTML = '<div class="empty-state">Loading activity…</div>'; }
+  const params = new URLSearchParams();
+  for (const [key, id] of [['q', 'trackActivityQuery'], ['from', 'trackActivityFrom'], ['to', 'trackActivityTo']]) {
+    const value = document.getElementById(id).value.trim(); if (value) params.set(key, value);
+  }
+  if (append && activityCursor) params.set('before', activityCursor);
+  more.disabled = true;
+  try {
+    const data = await API.request(`/api/dashboard/tracking/activity?${params}`);
+    if (request !== activityRequest) return;
+    const markup = data.events.map(trackingEventMarkup).join('');
+    if (append) list.insertAdjacentHTML('beforeend', markup); else list.innerHTML = markup || '<div class="empty-state">No activity found.</div>';
+    activityCursor = data.nextBefore; more.hidden = !activityCursor;
+  } catch (error) {
+    if (request === activityRequest) { if (!append) list.textContent = error.message || 'Unable to load activity.'; else list.insertAdjacentText('beforeend', error.message || 'Unable to load activity.'); }
+  } finally { if (request === activityRequest) more.disabled = false; }
+}
+
+async function searchTrackingPatients() {
+  const request = ++patientSearchRequest;
+  const query = document.getElementById('trackPatientSearch').value.trim();
+  const list = document.getElementById('trackPatientResults');
+  if (query.length < 2) { list.innerHTML = '<div class="empty-state">Enter at least two characters to search.</div>'; return; }
+  try {
+    const data = await API.request(`/api/dashboard/tracking/patients?q=${encodeURIComponent(query)}`);
+    if (request !== patientSearchRequest) return;
+    list.innerHTML = data.patients.map(patient => `<button type="button" class="list-item result-visit-option${Number(patient.id) === trackingPatientId ? ' is-selected-result-visit' : ''}" data-track-patient="${Number(patient.id)}"><strong>${escapeHtml(patient.name)}</strong><br><span>${escapeHtml(patient.patient_code || '')} · ${escapeHtml(patient.phone || 'No phone')}</span></button>`).join('') || '<div class="empty-state">No patients found.</div>';
+  } catch (error) { if (request === patientSearchRequest) list.textContent = error.message || 'Unable to search patients.'; }
+}
+
+async function loadTrackedPatient(id, append = false) {
+  const request = ++patientTrackingRequest;
+  const detail = document.getElementById('trackPatientDetail'), list = document.getElementById('trackPatientEvents'), more = document.getElementById('trackPatientMore');
+  if (!append) {
+    trackingPatientId = Number(id); patientTrackingCursor = null; detail.textContent = 'Loading patient history…'; list.innerHTML = ''; more.hidden = true;
+    document.querySelectorAll('[data-track-patient]').forEach(button => button.classList.toggle('is-selected-result-visit', Number(button.dataset.trackPatient) === trackingPatientId));
+  }
+  const requestedId = trackingPatientId;
+  more.disabled = true;
+  try {
+    const suffix = append && patientTrackingCursor ? `?before=${encodeURIComponent(patientTrackingCursor)}` : '';
+    const data = await API.request(`/api/dashboard/tracking/patients/${requestedId}${suffix}`);
+    if (request !== patientTrackingRequest || requestedId !== trackingPatientId) return;
+    if (!append) {
+      const p = data.patient;
+      detail.className = 'stack';
+      detail.innerHTML = `<div class="selection-card"><strong>${escapeHtml(p.name)}</strong><br>${escapeHtml(p.patient_code || '')} · ${escapeHtml(String(p.age ?? '-'))} · ${escapeHtml(p.gender || '-')}</div><strong>Visits</strong>${data.visits.map(v => `<div class="list-item"><strong>${escapeHtml(v.bill_no)}</strong> · ${escapeHtml(v.status)}<br><span>Registration date: ${escapeHtml(formatActivityTimestamp(v.created_at))}</span><br><span>${escapeHtml(v.tests || 'No tests')}</span><br><small>Total: ${escapeHtml(currency(v.total))} · Due: ${escapeHtml(currency(v.amount_due))}</small></div>`).join('') || '<div class="empty-state">No visits found.</div>'}<strong>Activity</strong>`;
+    }
+    const markup = data.events.map(trackingEventMarkup).join('');
+    if (append) list.insertAdjacentHTML('beforeend', markup); else list.innerHTML = markup || '<div class="empty-state">No linked activity found.</div>';
+    patientTrackingCursor = data.nextBefore; more.hidden = !patientTrackingCursor;
+  } catch (error) { if (request === patientTrackingRequest) { if (append) list.insertAdjacentText('beforeend', error.message || 'Unable to load activity.'); else detail.textContent = error.message || 'Unable to load patient history.'; } }
+  finally { if (request === patientTrackingRequest) more.disabled = false; }
+}
+
+document.getElementById('trackActivityForm')?.addEventListener('submit', event => { event.preventDefault(); loadTrackingActivity(); });
+document.getElementById('trackActivityMore')?.addEventListener('click', () => loadTrackingActivity(true));
+for (const id of ['trackActivityQuery', 'trackActivityFrom', 'trackActivityTo']) document.getElementById(id)?.addEventListener('input', () => { ++activityRequest; activityCursor = null; const more = document.getElementById('trackActivityMore'); more.hidden = true; more.disabled = false; });
+document.getElementById('trackPatientSearch')?.addEventListener('input', () => { clearTimeout(patientSearchTimer); ++patientSearchRequest; patientSearchTimer = setTimeout(searchTrackingPatients, 250); });
+document.getElementById('trackPatientResults')?.addEventListener('click', event => { const button = event.target.closest('[data-track-patient]'); if (button) loadTrackedPatient(button.dataset.trackPatient); });
+document.getElementById('trackPatientMore')?.addEventListener('click', () => loadTrackedPatient(trackingPatientId, true));
+
 async function loadDashboard() {
   const data = await API.request("/api/dashboard/overview");
   overviewCards.innerHTML = [
@@ -1722,12 +1821,20 @@ async function loadDashboard() {
 
   auditLog.innerHTML = data.recentLogs
     .map(
-      (log) => `
+      (log) => {
+        let meta = {};
+        try { meta = JSON.parse(log.meta || '{}') || {}; } catch (_) { /* Older log entries may not have metadata. */ }
+        const enteredDate = ['visit_create', 'patient_register', 'patient_register_tests', 'patient_create'].includes(log.action)
+          && meta.enteredRegistrationTime;
+        return `
         <div class="list-item">
-          <strong>${log.action}</strong><br />
-          <span>${log.full_name || "System"} • ${log.entity_type} • ${log.created_at}</span>
+          <strong>${escapeHtml(log.action || '')}</strong><br />
+          <span>${escapeHtml(log.full_name || "System")} • ${escapeHtml(log.entity_type || '')} • Recorded: ${escapeHtml(formatActivityTimestamp(log.created_at))}</span>
+          ${meta.patient ? `<br /><span>Patient: ${escapeHtml(meta.patient)}${meta.patientCode ? ` • ${escapeHtml(meta.patientCode)}` : ''}</span>` : ''}
+          ${enteredDate ? `<br /><span>Registration date for billing and reports: ${escapeHtml(formatActivityTimestamp(enteredDate))}</span>` : ''}
         </div>
-      `
+      `;
+      }
     )
     .join("");
 }
@@ -2693,6 +2800,9 @@ document.getElementById("testForm").addEventListener("submit", async (event) => 
     return;
   }
 
+  const saveButton = document.getElementById("saveTestBtn");
+  if (saveButton.disabled) return;
+
   const editingTestId = document.getElementById("editingTestId").value;
   const payload = {
     name: document.getElementById("testName").value.trim(),
@@ -2705,6 +2815,8 @@ document.getElementById("testForm").addEventListener("submit", async (event) => 
     reportBody: getReportBodyEditorValue(),
   };
 
+  saveButton.disabled = true;
+  let saved = false;
   try {
     if (editingTestId) {
       await API.request(`/api/tests/${editingTestId}`, {
@@ -2714,18 +2826,25 @@ document.getElementById("testForm").addEventListener("submit", async (event) => 
           active: true,
         }),
       });
-      alert("Test updated successfully");
     } else {
       await API.request("/api/tests", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      alert("Test added to catalog");
     }
+    saved = true;
     resetTestForm();
+    showMessage("testMessage", editingTestId ? "Test updated successfully" : "Test added to catalog");
+    // A native alert can leave older Electron windows without a usable text
+    // cursor. Return to search unless the user already chose another field.
+    if (testCatalogSearch && (document.activeElement === saveButton || document.activeElement === document.body)) {
+      testCatalogSearch.focus();
+    }
     await loadTests();
   } catch (error) {
-    showMessage("testMessage", error.message, true);
+    showMessage("testMessage", saved ? `Test saved, but the catalogue could not refresh: ${error.message}` : error.message, true);
+  } finally {
+    saveButton.disabled = false;
   }
 });
 

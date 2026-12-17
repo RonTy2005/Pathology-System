@@ -487,7 +487,7 @@ patientPortalRouter.get("/:token/imaging-text-reports/:visitTestId", async (req,
       return res.status(403).json({ message: "This report can be viewed after the bill is paid in full." });
     }
     const report = await get(
-      `SELECT itr.id, itr.title, itr.report_text, itr.status, itr.finalized_at, itr.report_doctor_json,
+      `SELECT itr.id, itr.title, itr.report_text, itr.status, itr.finalized_at, itr.report_doctor_json, itr.display_received_at, itr.display_reported_at,
               vt.id AS visit_test_id, t.name AS test_name, t.category,
               v.bill_no, v.created_at AS registered_at,
               p.id AS patient_id, p.patient_code, p.name AS patient_name, p.age, p.gender, d.name AS doctor_name,

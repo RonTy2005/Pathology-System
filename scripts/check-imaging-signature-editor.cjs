@@ -12,7 +12,7 @@ async function main() {
     if (pathname === '/') {
       res.setHeader('Content-Type', 'text/html');
       res.end(`<!doctype html><html><head><link rel="stylesheet" href="/styles/app.css"></head><body data-imaging-department="usg"><section data-imaging-panel="queue"></section><section data-imaging-panel="report-maker"><div id="imagingReportEditor"></div><div id="imagingPendingReports"></div></section>
-        <script>window.API={request:async(url,opts)=>{if(opts){window.savedBody=JSON.parse(opts.body);return {report:{status:'draft',reportText:window.savedBody.reportText,selectedReportDoctors:[{name:'Dr Example',signatureDataUrl:'data:image/png;base64,AA=='}]}}}if(url.includes('/pending'))return {studies:[]};return {study:{id:1,visit_id:1,test_name:'USG',patient_name:'Test',modality:'usg'},report:{reportText:'[[LABSHIELD_RICH]]<p>First paragraph</p><p>Second paragraph</p>',status:'draft'},editorHeader:{businessName:'Test',reportHeaderSpaceMm:15,reportFooterSpaceMm:15,letterheadDataUrl:'data:image/png;base64,AA==',defaultReportIncludesLetterhead:true},reportDoctors:[{key:'test-key',name:'Dr Example',signatureDataUrl:'data:image/png;base64,AA=='}],reportOutput:{print:true,download:true}}}};</script>
+        <script>window.reportDateInputValue=value=>{if(!value)return '';const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};window.API={request:async(url,opts)=>{if(opts){window.savedBody=JSON.parse(opts.body);return {report:{status:'draft',reportText:window.savedBody.reportText,selectedReportDoctors:[{name:'Dr Example',signatureDataUrl:'data:image/png;base64,AA=='}]}}}if(url.includes('/pending'))return {studies:[]};return {study:{id:1,visit_id:1,test_name:'USG',patient_name:'Test',modality:'usg',registered_at:'2020-01-01T03:00:00Z'},report:{reportText:'[[LABSHIELD_RICH]]<p>First paragraph</p><p>Second paragraph</p>',status:'draft'},editorHeader:{businessName:'Test',reportHeaderSpaceMm:15,reportFooterSpaceMm:15,letterheadDataUrl:'data:image/png;base64,AA==',defaultReportIncludesLetterhead:true},reportDoctors:[{key:'test-key',name:'Dr Example',signatureDataUrl:'data:image/png;base64,AA=='}],reportOutput:{print:true,download:true}}}};</script>
         <script src="/scripts/imaging-report-content.js"></script><script src="/scripts/imaging-report-maker.js"></script></body></html>`);
       return;
     }
@@ -40,10 +40,18 @@ async function main() {
         body.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:bounds.left+10,clientY:first.bottom-1}));
         block.focus(); block.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})); block.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
         const placed=page.contains(block)&&block.dataset.align==='left'&&body.firstElementChild.textContent.includes('First paragraph')&&block.previousElementSibling?.textContent.includes('First paragraph');
-        document.querySelector('#saveImagingTextDraft').click(); function saved(){if(window.savedBody)resolve({placed,printOptions,hidesLetterhead,body:window.savedBody.reportText,doctors:window.savedBody.reportDoctorSelections});else if(++n>200)reject(Error('Save did not complete'));else setTimeout(saved,20)}saved();}ready()})`);
+        const received=document.querySelector('#imagingReceivedAt'),reported=document.querySelector('#imagingReportedAt');
+        const defaultDates=received.value===reportDateInputValue('2020-01-01T03:00:00Z') && reported.value===reportDateInputValue(new Date());
+        received.value='2020-01-02T08:30';reported.value='2020-01-03T09:30';received.dispatchEvent(new Event('change',{bubbles:true}));reported.dispatchEvent(new Event('change',{bubbles:true}));
+        const shownDates=page.querySelector('[data-imaging-received-at]').textContent.includes('2020')&&page.querySelector('[data-imaging-reported-at]').textContent.includes('2020');
+        document.querySelector('#saveImagingTextDraft').click(); function saved(){if(window.savedBody)resolve({placed,printOptions,hidesLetterhead,defaultDates,shownDates,received:window.savedBody.receivedAt,reported:window.savedBody.reportedAt,expectedReceived:new Date('2020-01-02T08:30').toISOString(),expectedReported:new Date('2020-01-03T09:30').toISOString(),body:window.savedBody.reportText,doctors:window.savedBody.reportDoctorSelections});else if(++n>200)reject(Error('Save did not complete'));else setTimeout(saved,20)}saved();}ready()})`);
     assert.equal(result.placed,true);
     assert.equal(result.printOptions,true);
     assert.equal(result.hidesLetterhead,true);
+    assert.equal(result.defaultDates,true);
+    assert.equal(result.shownDates,true);
+    assert.equal(result.received,result.expectedReceived);
+    assert.equal(result.reported,result.expectedReported);
     assert.match(result.body, /First paragraph<\/p><hr data-imaging-signature-align="left" contenteditable="false"><p>Second paragraph/);
     assert.doesNotMatch(result.body, /Dr Example|data:image/);
     assert.deepEqual(result.doctors,['test-key']);

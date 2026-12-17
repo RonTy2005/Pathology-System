@@ -12,6 +12,7 @@ const { getCanonicalSchemaTargetForLegacyTest, getFallbackReportParameters } = r
 const { repairKnownCombinationSchemas } = require("../services/reportCombinationRepair");
 const { repairCellReportSchemas } = require("../services/cellReportService");
 const { getTestDepartmentRole } = require("../services/testAssignmentService");
+const { parseSimpleReferenceLimits } = require('../utils/resultCalculations');
 
 function buildNow() {
   return new Date().toISOString();
@@ -239,6 +240,8 @@ async function createTables() {
   await ensureColumn("test_parameters", "calculation_formula", "TEXT");
   await ensureColumn("test_parameters", "calculation_precision", "INTEGER DEFAULT 2");
   await ensureColumn("test_parameters", "reference_value_customized", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn("test_parameters", "bold_lower_limit", "REAL");
+  await ensureColumn("test_parameters", "bold_upper_limit", "REAL");
 
   await run(`CREATE TABLE IF NOT EXISTS test_result_defaults (
     test_id INTEGER NOT NULL,
@@ -416,6 +419,8 @@ async function createTables() {
   `);
 
   await ensureColumn("reports", "finalized_at", "TEXT");
+  await ensureColumn("reports", "display_received_at", "TEXT");
+  await ensureColumn("reports", "display_reported_at", "TEXT");
 
   await run(`
     CREATE TABLE IF NOT EXISTS report_user_actions (
@@ -462,6 +467,9 @@ async function createTables() {
   `);
   await ensureColumn("results", "entry_mode", "TEXT NOT NULL DEFAULT 'manual'");
   await ensureColumn("results", "include_in_report", "INTEGER NOT NULL DEFAULT 1");
+  await ensureColumn("results", "value_bold", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn("results", "auto_bold", "INTEGER NOT NULL DEFAULT 0");
+  await ensureColumn("results", "range_direction", "TEXT");
   await ensureColumn("results", "reference_value_customized", "INTEGER NOT NULL DEFAULT 0");
 
   // One current uploaded document per CT/USG/MRI study. Keeping the file with
@@ -502,6 +510,8 @@ async function createTables() {
     )
   `);
   await ensureColumn("imaging_text_reports", "report_doctor_json", "TEXT");
+  await ensureColumn("imaging_text_reports", "display_received_at", "TEXT");
+  await ensureColumn("imaging_text_reports", "display_reported_at", "TEXT");
 
   await run(`
     CREATE TABLE IF NOT EXISTS logs (
@@ -515,6 +525,7 @@ async function createTables() {
       FOREIGN KEY (user_id) REFERENCES users(id)
     )
   `);
+  await run('CREATE INDEX IF NOT EXISTS idx_logs_entity_id ON logs(entity_type, entity_id, id DESC)');
 
   await run(`
     CREATE TABLE IF NOT EXISTS salary_payments (
@@ -6944,6 +6955,31 @@ async function ensureFastingBloodSugarTestConfiguration() {
   });
 }
 
+async function ensurePairedBiochemistryTests(db = { all, get, run, transaction }) {
+  const pairs = [
+    { name: 'Amylase & Lipase', code: 'AMYLASE_LIPASE', aliases: ['amylaselipase', 'amylaseandlipase', 'lipaseamylase', 'lipaseandamylase'] },
+    { name: 'Urea & Creatinine', code: 'UREA_CREATININE', aliases: ['ureacreatinine', 'ureaandcreatinine', 'creatinineurea', 'creatinineandurea'] },
+  ];
+  const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const existing = await db.all('SELECT id, name, code FROM tests');
+  for (const pair of pairs) {
+    // Existing tests, including lab-authored formats and prices, are untouched.
+    if (existing.some(test => pair.aliases.includes(normalize(test.name)) || normalize(test.code) === normalize(pair.code))) continue;
+    await db.transaction(async () => {
+      const created = await db.run(
+        'INSERT INTO tests (name, code, category, sample_type, price, turnaround_hours, active, created_at) VALUES (?, ?, ?, ?, 0, ?, 1, ?)',
+        [pair.name, pair.code, 'Biochemistry', 'Serum', 24, buildNow()],
+      );
+      for (const [index, field] of getFallbackReportParameters(pair).entries()) {
+        await db.run(
+          'INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, entry_mode, calculation_formula, calculation_precision, display_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [created.id, field.parameterName, field.unit, field.normalRange, field.entryMode, field.calculationFormula, field.calculationPrecision, index + 1],
+        );
+      }
+    });
+  }
+}
+
 async function ensureFastingPostPrandialBloodSugarTestConfiguration(db = { all, get, run, transaction }) {
   const names = [
     "FBS & PPBS (Fasting & Postprandial Blood Sugar)",
@@ -10938,6 +10974,16 @@ async function applyOneTimeMigration(name, work) {
   await run("INSERT INTO app_migrations (name) VALUES (?)", [name]);
 }
 
+async function seedNumericBoldLimits() {
+  const rows = await all('SELECT id, normal_range FROM test_parameters WHERE bold_lower_limit IS NULL AND bold_upper_limit IS NULL');
+  await transaction(async () => {
+    for (const row of rows) {
+      const limits = parseSimpleReferenceLimits(row.normal_range);
+      if (limits) await run('UPDATE test_parameters SET bold_lower_limit = ?, bold_upper_limit = ? WHERE id = ? AND bold_lower_limit IS NULL AND bold_upper_limit IS NULL', [limits.lower, limits.upper, row.id]);
+    }
+  });
+}
+
 // SQLite treats an empty string as a real value in a UNIQUE column, unlike
 // NULL. Older catalogue edits could therefore leave one blank code that
 // blocked another uncoded test from being saved. Keep uncoded tests as NULL.
@@ -13233,6 +13279,7 @@ async function initializeDatabase() {
     await ensureRandomBloodSugarTestConfiguration();
     await ensureFastingBloodSugarTestConfiguration();
     await ensureFastingPostPrandialBloodSugarTestConfiguration();
+    await ensurePairedBiochemistryTests();
     await ensureBTypeNatriureticPeptideTestConfiguration();
     await ensureDigoxinTestConfiguration();
     await ensureCreatineKinaseTestConfiguration();
@@ -13743,6 +13790,7 @@ async function initializeDatabase() {
     await ensureRandomBloodSugarTestConfiguration();
     await ensureFastingBloodSugarTestConfiguration();
     await ensureFastingPostPrandialBloodSugarTestConfiguration();
+    await ensurePairedBiochemistryTests();
     await ensureBTypeNatriureticPeptideTestConfiguration();
     await ensureDigoxinTestConfiguration();
     await ensureCreatineKinaseTestConfiguration();
@@ -13987,6 +14035,7 @@ async function initializeDatabase() {
     await applyOneTimeMigration("bill-collection-permission-v1", grantLegacyDueCollectionPermission);
     await applyOneTimeMigration("blood-result-entry-permission-v1", grantLegacyBloodResultEntryPermission);
   }
+  await applyOneTimeMigration('numeric-result-limits-v1', seedNumericBoldLimits);
 }
 
 async function recoverCorruptDatabase() {
@@ -14040,5 +14089,6 @@ module.exports.ensure17HydroxyprogesteroneTestConfiguration = ensure17Hydroxypro
 module.exports.ensureCtScanBrainBillingService = ensureCtScanBrainBillingService;
 module.exports.ensureUltrasoundCatalogueTests = ensureUltrasoundCatalogueTests;
 module.exports.ensureFastingPostPrandialBloodSugarTestConfiguration = ensureFastingPostPrandialBloodSugarTestConfiguration;
+module.exports.ensurePairedBiochemistryTests = ensurePairedBiochemistryTests;
 module.exports.ensureAfbReportSpecimenEntryConfiguration = ensureAfbReportSpecimenEntryConfiguration;
 module.exports.grantLegacyBloodResultEntryPermission = grantLegacyBloodResultEntryPermission;

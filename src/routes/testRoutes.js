@@ -33,11 +33,25 @@ function normalizeParameterDefinition(parameter = {}) {
     ? "calculated"
     : "manual";
   const requestedPrecision = Number(parameter.calculationPrecision ?? parameter.calculation_precision ?? 2);
+  const limit = (camel, snake) => {
+    const raw = Object.prototype.hasOwnProperty.call(parameter, camel) ? parameter[camel] : parameter[snake];
+    if (raw === undefined) return undefined;
+    if (raw === null || String(raw).trim() === '') return null;
+    const number = Number(raw);
+    if (!Number.isFinite(number)) { const error = new Error('Auto-bold limits must be valid numbers'); error.statusCode = 400; throw error; }
+    return number;
+  };
+  const boldLowerLimit = limit('boldLowerLimit', 'bold_lower_limit');
+  const boldUpperLimit = limit('boldUpperLimit', 'bold_upper_limit');
+  if (boldLowerLimit != null && boldUpperLimit != null && boldLowerLimit > boldUpperLimit) {
+    const error = new Error('Auto-bold lower limit must not exceed the upper limit'); error.statusCode = 400; throw error;
+  }
 
   return {
     parameterName: String(parameter.parameterName || parameter.parameter_name || "").trim(),
     unit: String(parameter.unit || "").trim(),
     normalRange: String(parameter.normalRange || parameter.normal_range || "").trim(),
+    boldLowerLimit, boldUpperLimit,
     referenceValueCustomized: parameter.referenceValueCustomized === true
       || parameter.referenceValueCustomized === 1
       || parameter.reference_value_customized === true
@@ -151,6 +165,19 @@ function resolveTestParameters(parameters, test = {}) {
   return configuredParameters.length
     ? configuredParameters
     : getFallbackReportParameters(test);
+}
+
+async function preserveMissingBoldLimits(testId, parameters) {
+  const rows = await all('SELECT parameter_name, bold_lower_limit, bold_upper_limit FROM test_parameters WHERE test_id = ?', [testId]);
+  const existing = new Map(rows.map(row => [String(row.parameter_name).trim().toLowerCase(), row]));
+  for (const parameter of parameters) {
+    const old = existing.get(parameter.parameterName.toLowerCase());
+    if (parameter.boldLowerLimit === undefined) parameter.boldLowerLimit = old?.bold_lower_limit ?? null;
+    if (parameter.boldUpperLimit === undefined) parameter.boldUpperLimit = old?.bold_upper_limit ?? null;
+    if (parameter.boldLowerLimit != null && parameter.boldUpperLimit != null && parameter.boldLowerLimit > parameter.boldUpperLimit) {
+      const error = new Error('Auto-bold lower limit must not exceed the upper limit'); error.statusCode = 400; throw error;
+    }
+  }
 }
 
 function getBundlePreviewValue(parameter = {}) {
@@ -885,7 +912,7 @@ testRouter.get("/", async (req, res, next) => {
     for (const test of tests) {
       test.billing_only = isBillingOnlyTest(test);
       test.parameters = await all(
-        `SELECT p.id, p.parameter_name, p.unit, p.normal_range, p.reference_value_customized, p.entry_mode, p.calculation_formula, p.calculation_precision, p.display_order,
+        `SELECT p.id, p.parameter_name, p.unit, p.normal_range, p.bold_lower_limit, p.bold_upper_limit, p.reference_value_customized, p.entry_mode, p.calculation_formula, p.calculation_precision, p.display_order,
                 (SELECT d.default_value FROM test_result_defaults d WHERE d.test_id = p.test_id AND d.parameter_name = p.parameter_name COLLATE NOCASE) AS default_result
          FROM test_parameters p
          WHERE p.test_id = ?
@@ -927,8 +954,8 @@ testRouter.post("/", allowPermissions(PERMISSIONS.MANAGE_TESTS), async (req, res
     for (let index = 0; index < parameters.length; index += 1) {
       const parameter = parameters[index];
       await run(
-        `INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order, bold_lower_limit, bold_upper_limit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           created.id,
           parameter.parameterName,
@@ -939,6 +966,8 @@ testRouter.post("/", allowPermissions(PERMISSIONS.MANAGE_TESTS), async (req, res
           parameter.calculationFormula,
           parameter.calculationPrecision,
           index + 1,
+          parameter.boldLowerLimit ?? null,
+          parameter.boldUpperLimit ?? null,
         ]
       );
     }
@@ -1006,14 +1035,15 @@ testRouter.post(
         }
 
         const testId = test.id;
+        await preserveMissingBoldLimits(testId, parameters);
         await run("DELETE FROM test_parameters WHERE test_id = ?", [testId]);
 
         for (let index = 0; index < parameters.length; index += 1) {
           const parameter = parameters[index];
           await run(
-            `INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [testId, parameter.parameterName, parameter.unit, parameter.normalRange, parameter.referenceValueCustomized ? 1 : 0, parameter.entryMode, parameter.calculationFormula, parameter.calculationPrecision, index + 1]
+            `INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order, bold_lower_limit, bold_upper_limit)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [testId, parameter.parameterName, parameter.unit, parameter.normalRange, parameter.referenceValueCustomized ? 1 : 0, parameter.entryMode, parameter.calculationFormula, parameter.calculationPrecision, index + 1, parameter.boldLowerLimit ?? null, parameter.boldUpperLimit ?? null]
           );
         }
 
@@ -1063,14 +1093,15 @@ testRouter.put("/:id", allowPermissions(PERMISSIONS.MANAGE_TESTS), async (req, r
          WHERE id = ?`,
         [normalizedName, normalizedCode, normalizedCategory, normalizedSampleType, normalizedPrice, normalizedTurnaroundHours, reportBody, active ? 1 : 0, req.params.id]
       );
+      await preserveMissingBoldLimits(req.params.id, parameters);
       await run("DELETE FROM test_parameters WHERE test_id = ?", [req.params.id]);
 
       for (let index = 0; index < parameters.length; index += 1) {
         const parameter = parameters[index];
         await run(
-          `INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [req.params.id, parameter.parameterName, parameter.unit, parameter.normalRange, parameter.referenceValueCustomized ? 1 : 0, parameter.entryMode, parameter.calculationFormula, parameter.calculationPrecision, index + 1]
+          `INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order, bold_lower_limit, bold_upper_limit)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [req.params.id, parameter.parameterName, parameter.unit, parameter.normalRange, parameter.referenceValueCustomized ? 1 : 0, parameter.entryMode, parameter.calculationFormula, parameter.calculationPrecision, index + 1, parameter.boldLowerLimit ?? null, parameter.boldUpperLimit ?? null]
         );
       }
       await saveResultDefaults(req.params.id, requestedParameters);

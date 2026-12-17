@@ -61,11 +61,36 @@ function normalizeSubmittedParameter(parameter = {}) {
     unit: String(parameter.unit || "").trim(),
     normalRange: String(parameter.normal_range || "").trim(),
     includeInReport: parameter.include_in_report !== false && parameter.include_in_report !== 0,
+    valueBold: Object.prototype.hasOwnProperty.call(parameter, 'value_bold') ? (parameter.value_bold === true || parameter.value_bold === 1) : undefined,
     manualOverride: parameter.manualOverride === true
       || parameter.manual_override === true
       || parameter.manualOverride === 1
       || parameter.manual_override === 1,
   };
+}
+
+function isOutsideBoldLimits(value, lower, upper) {
+  const text = String(value ?? '').trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return false;
+  const number = Number(text);
+  if (!Number.isFinite(number)) return false;
+  return (lower != null && number < lower) || (upper != null && number > upper);
+}
+
+function parseSimpleReferenceLimits(value) {
+  const number = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
+  const text = String(value || '');
+  // The stored limits are inclusive. Strict inequalities cannot be mapped
+  // without changing the meaning of the boundary value.
+  const oneSided = new RegExp(`^\\s*(<=|>=|≤|≥)\\s*(${number})\\s*$`).exec(text);
+  if (oneSided) {
+    const limit = Number(oneSided[2]);
+    return Number.isFinite(limit) ? (/^(<=|≤)$/.test(oneSided[1]) ? { lower:null, upper:limit } : { lower:limit, upper:null }) : null;
+  }
+  const match = new RegExp(`^\\s*(${number})\\s*(?:-|–|—|to)\\s*(${number})\\s*$`, 'i').exec(text);
+  if (!match) return null;
+  const lower = Number(match[1]), upper = Number(match[2]);
+  return Number.isFinite(lower) && Number.isFinite(upper) && lower <= upper ? { lower, upper } : null;
 }
 
 function applyCalculatedParameters(catalogParameters = [], submittedParameters = []) {
@@ -85,6 +110,7 @@ function applyCalculatedParameters(catalogParameters = [], submittedParameters =
       normal_range: parameter.normalRange,
       reference_value_customized: false,
       include_in_report: parameter.includeInReport ? 1 : 0,
+      ...(parameter.valueBold === undefined ? {} : { value_bold: parameter.valueBold ? 1 : 0 }),
       entry_mode: "manual",
     }));
   }
@@ -103,6 +129,7 @@ function applyCalculatedParameters(catalogParameters = [], submittedParameters =
       normal_range: String(parameter.normal_range || submitted?.normalRange || "").trim(),
       reference_value_customized: parameter.reference_value_customized === 1 || parameter.reference_value_customized === true,
       include_in_report: submitted?.includeInReport === false ? 0 : 1,
+      ...(submitted?.valueBold === undefined ? {} : { value_bold: submitted.valueBold ? 1 : 0 }),
       entry_mode: manualOverride ? "manual" : entryMode,
       calculation_formula: entryMode === "calculated" && !manualOverride ? String(parameter.calculation_formula || "").trim() : "",
       calculation_precision: clampPrecision(parameter.calculation_precision),
@@ -132,6 +159,8 @@ function applyCalculatedParameters(catalogParameters = [], submittedParameters =
 
 module.exports = {
   applyCalculatedParameters,
+  isOutsideBoldLimits,
+  parseSimpleReferenceLimits,
   evaluateFormula,
   normalizeParameterName,
 };

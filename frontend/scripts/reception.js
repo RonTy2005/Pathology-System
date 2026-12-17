@@ -2397,6 +2397,7 @@ async function loadResultsVisit(visitId) {
   syncSelectedResultVisit(resultsSearchResults, visitId);
   showSelectedResultPatient(document.getElementById('resultsSelectedPatient'), null);
   resultsActions.hidden = true;
+  document.getElementById('resultsReportDates').hidden = true;
   resultsVisitDetails.textContent = 'Loading patient details…';
   const data = await API.request(`/api/visits/${visitId}`);
   if (request !== resultsVisitRequest) return;
@@ -2413,6 +2414,8 @@ async function loadResultsVisit(visitId) {
     resultsActions.hidden = true;
     return;
   }
+
+  renderReportDateControls(document.getElementById('resultsReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
   resultsVisitDetails.innerHTML = pathologyTests
     .map(
@@ -2499,6 +2502,7 @@ async function saveResultsForm(form) {
         normal_range: row.dataset.range,
         manualOverride: row.dataset.manualOverride === "true",
         include_in_report: row.querySelector('[data-include-in-report]')?.checked !== false,
+        value_bold: input?.dataset.valueBold === 'true',
       };
     }),
   };
@@ -2509,6 +2513,7 @@ async function saveResultsForm(form) {
   });
   markAdditionalReportDataSaved(form);
   form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
+  form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
 }
 
 async function reloadResultsVisits() {
@@ -2529,13 +2534,17 @@ resultsFinalizeBtn.addEventListener('keydown', (event) => {
 resultsFinalizeBtn.addEventListener("click", async () => {
   if (!activeResultsVisitId) return;
   const visitId = activeResultsVisitId;
+  const reportDates = getReportDisplayDateValues(document.getElementById('resultsReportDates'));
+  const dateFields = document.getElementById('resultsReportDates');
+  const dateSnapshot = { receivedAt: dateFields.querySelector('[data-report-received]').value, reportedAt: dateFields.querySelector('[data-report-reported]').value };
   const keyboard = resultsFinalizeBtn.dataset.keyboardFinalize === 'true';
   delete resultsFinalizeBtn.dataset.keyboardFinalize;
   resultsFinalizeBtn.disabled = true;
   try {
     await savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId);
-    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST" });
+    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (String(activeResultsVisitId) !== String(visitId)) return;
+    refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     resultsPrintBtn.disabled = !hasPermission("print_reports");
     resultsViewReportBtn.disabled = !hasPermission("view_reports");
     showMessage("resultsMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);

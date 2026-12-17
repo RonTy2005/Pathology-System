@@ -182,6 +182,12 @@ patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIA
           : `Saved patient ${patient.patient_code}`,
         entityId: patient.id,
         entityType: "patient",
+        meta: {
+          patient: patient.name,
+          patientCode: patient.patient_code,
+          visitId: visit?.id || null,
+          enteredRegistrationTime: registrationTime ? new Date(registrationTime).toISOString() : null,
+        },
       });
 
       return { patient, visit };

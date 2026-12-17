@@ -1685,7 +1685,8 @@ async function savePendingResultAdditionalText(container, saveForm, visitId = nu
     const holder = form.querySelector("[data-additional-text-holder]");
     const rowsChanged = holder && JSON.stringify(getAdditionalReportRowsFromForm(form)) !== (holder.dataset.savedAdditionalRows || "[]");
     const inclusionChanged = Array.from(form.querySelectorAll('[data-include-in-report]:not(:disabled)')).some(box => String(box.checked) !== box.dataset.savedChecked);
-    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged || inclusionChanged) {
+    const boldChanged = Array.from(form.querySelectorAll('[data-value-bold]:not(:disabled)')).some(field => field.dataset.valueBold !== field.dataset.savedValueBold);
+    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged || inclusionChanged || boldChanged) {
       await saveForm(form);
     }
   }
@@ -1710,9 +1711,11 @@ function renderResultParameterField(parameter, savedResults = []) {
     : normalizedParameterName.includes("tuberculin dose")
       ? "0.1 mL of 1 TU PPD"
       : "");
+  const valueBold = savedResult?.value_bold === 1 || savedResult?.value_bold === true;
+  const shownBold = valueBold || savedResult?.auto_bold === 1 || savedResult?.auto_bold === true;
   const entryMode = parameter.entry_mode === "calculated" ? "calculated" : "manual";
   const manualOverride = entryMode === "calculated" && savedResult?.entry_mode === "manual";
-  const attributes = `data-parameter-row data-parameter-name="${escapeResultFieldHtml(parameterName)}" data-unit="${escapeResultFieldHtml(parameter.unit || "")}" data-range="${escapeResultFieldHtml(parameter.normal_range || "")}" data-entry-mode="${entryMode}" data-manual-override="${manualOverride ? "true" : "false"}" data-calculation-formula="${escapeResultFieldHtml(parameter.calculation_formula || "")}" data-calculation-precision="${escapeResultFieldHtml(parameter.calculation_precision ?? 2)}"`;
+  const attributes = `data-parameter-row data-parameter-name="${escapeResultFieldHtml(parameterName)}" data-unit="${escapeResultFieldHtml(parameter.unit || "")}" data-range="${escapeResultFieldHtml(parameter.normal_range || "")}" data-bold-lower="${escapeResultFieldHtml(parameter.bold_lower_limit ?? '')}" data-bold-upper="${escapeResultFieldHtml(parameter.bold_upper_limit ?? '')}" data-entry-mode="${entryMode}" data-manual-override="${manualOverride ? "true" : "false"}" data-calculation-formula="${escapeResultFieldHtml(parameter.calculation_formula || "")}" data-calculation-precision="${escapeResultFieldHtml(parameter.calculation_precision ?? 2)}"`;
   const headerStyle = "grid-column: 1 / -1; background: #f8fafc; padding: 10px; border-radius: 4px; font-weight: bold; margin-top: 10px; border-bottom: 2px solid #ddd;";
   const isLongText = parameterName.toLowerCase().includes("peripheral smear")
     || [
@@ -1741,8 +1744,8 @@ function renderResultParameterField(parameter, savedResults = []) {
     <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} style="${isHeader ? headerStyle : ""}">
       <span>${escapeResultFieldHtml(parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
-        ? `<textarea placeholder="Enter result" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
-        : `<input placeholder="Enter value" value="${escapeResultFieldHtml(value)}" />`)}
+        ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
+        : `<input placeholder="Enter value" class="${shownBold ? 'result-value-bold' : ''}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
       <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(parameterName)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
     </div>
   `;
@@ -1784,12 +1787,31 @@ function attachParameterCalculations(container) {
   const rows = Array.from(container.querySelectorAll("[data-parameter-row]"));
   const inputs = new Map();
   const calculatedRows = rows.filter((row) => row.dataset.entryMode === "calculated");
+  const refreshBold = (row, input) => {
+    const text = input.value.trim();
+    const number = Number(text);
+    const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && Number.isFinite(number);
+    const lower = row.dataset.boldLower;
+    const upper = row.dataset.boldUpper;
+    const automatic = numeric && ((lower !== '' && number < Number(lower)) || (upper !== '' && number > Number(upper)));
+    input.classList.toggle('result-value-low', numeric && lower !== '' && number < Number(lower));
+    input.classList.toggle('result-value-high', numeric && upper !== '' && number > Number(upper));
+    input.classList.toggle('result-value-bold', input.dataset.valueBold === 'true' || automatic);
+  };
 
   rows.forEach((row) => {
     const input = row.querySelector("input:not([type=checkbox]), textarea");
     if (!input) return;
 
     inputs.set(normalizeCalculationParameterName(row.dataset.parameterName), input);
+    input.addEventListener('keydown', event => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        const bold = input.dataset.valueBold !== 'true';
+        input.dataset.valueBold = String(bold);
+        refreshBold(row, input);
+      }
+    });
     input.addEventListener("input", () => {
       if (row.dataset.entryMode === "calculated") {
         row.dataset.manualOverride = "true";
@@ -1895,6 +1917,7 @@ function attachParameterCalculations(container) {
         input.value = value.toFixed(precision);
       });
     }
+    rows.forEach(row => { const input = row.querySelector('input:not([type=checkbox]), textarea'); if (input) refreshBold(row, input); });
   }
 
   calculate();
@@ -1945,6 +1968,7 @@ function attachResultEntryKeyboardNavigation(container) {
 function resultFormSnapshot(form) {
   return JSON.stringify({
     fields: Array.from(form.querySelectorAll('[data-parameter-row] input, [data-parameter-row] textarea'), input => input.type === 'checkbox' ? input.checked : input.value),
+    bold: Array.from(form.querySelectorAll('[data-value-bold]'), input => input.dataset.valueBold),
     text: form.querySelector('[data-additional-report-text]')?.value || '',
     rows: getAdditionalReportRowsFromForm(form),
   });
@@ -1967,6 +1991,45 @@ function showSelectedResultPatient(element, visit) {
   const details = document.createElement('span');
   details.textContent = [visit.bill_no, visit.patient_code ? `Patient ID: ${visit.patient_code}` : '', visit.age != null && visit.age !== '' ? `Age: ${visit.age}` : '', visit.gender || ''].filter(Boolean).join(' · ');
   element.append(label, name, details); element.hidden = false;
+}
+
+function reportDateInputValue(value) {
+  if (!value) return '';
+  const text = String(value);
+  const parsed = new Date(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text) ? text.replace(' ', 'T') + 'Z' : text);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+function renderReportDateControls(container, report, canEdit = true, visit = {}) {
+  if (!container) return;
+  container.innerHTML = `<div class="inline-grid"><label class="field"><span>Received on</span><input type="datetime-local" data-report-received></label><label class="field"><span>Reported on</span><input type="datetime-local" data-report-reported></label></div><p class="helper">Defaults to the registration and reporting times. Changes are saved when the report is finalized.</p>`;
+  container.querySelector('[data-report-received]').value = reportDateInputValue(report?.display_received_at || visit.created_at);
+  container.querySelector('[data-report-received]').dataset.fallbackValue = reportDateInputValue(visit.created_at);
+  container.querySelector('[data-report-reported]').value = reportDateInputValue(report?.display_reported_at || report?.finalized_at || visit.report_actual_finalized_at || new Date());
+  container.querySelectorAll('input').forEach(input => { input.dataset.initialValue = input.value; });
+  container.querySelectorAll('input').forEach(input => { input.disabled = !canEdit; });
+  container.hidden = false;
+}
+function refreshFinalizedReportDates(container, report, expected) {
+  if (!container || !report) return;
+  for (const [selector, value, key] of [
+    ['[data-report-received]', report.display_received_at, 'receivedAt'],
+    ['[data-report-reported]', report.display_reported_at || report.finalized_at, 'reportedAt'],
+  ]) {
+    const input = container.querySelector(selector);
+    if (!input || input.value !== expected[key]) continue;
+    if (value) input.value = reportDateInputValue(value);
+    else if (key === 'receivedAt') input.value = input.dataset.fallbackValue || '';
+    input.dataset.initialValue = input.value;
+  }
+}
+function getReportDisplayDateValues(container) {
+  const dates = {};
+  for (const [selector, key] of [['[data-report-received]', 'receivedAt'], ['[data-report-reported]', 'reportedAt']]) {
+    const input = container?.querySelector(selector);
+    if (input && input.value !== input.dataset.initialValue) dates[key] = input.value ? new Date(input.value).toISOString() : null;
+  }
+  return dates;
 }
 
 function markResultFormKeyboardSaved(form) {

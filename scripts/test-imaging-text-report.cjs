@@ -105,7 +105,7 @@ test("imaging technicians can draft and finalize only their own department's typ
     await run("CREATE TABLE visits (id INTEGER PRIMARY KEY, patient_id INTEGER, doctor_id INTEGER, bill_no TEXT, created_at TEXT, patient_portal_token TEXT, sample_source TEXT, associate_id INTEGER, associate_label TEXT)");
     await run("CREATE TABLE tests (id INTEGER PRIMARY KEY, name TEXT, category TEXT)");
     await run("CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, scan_done INTEGER, status TEXT, finalized_at TEXT)");
-    await run("CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER UNIQUE, title TEXT, report_text TEXT, status TEXT, created_by INTEGER, updated_by INTEGER, created_at TEXT, updated_at TEXT, finalized_at TEXT, report_doctor_json TEXT)");
+    await run("CREATE TABLE imaging_text_reports (id INTEGER PRIMARY KEY, visit_test_id INTEGER UNIQUE, title TEXT, report_text TEXT, status TEXT, created_by INTEGER, updated_by INTEGER, created_at TEXT, updated_at TEXT, finalized_at TEXT, report_doctor_json TEXT, display_received_at TEXT, display_reported_at TEXT)");
     await run("CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)");
     await run(`CREATE TABLE business_settings (
       id INTEGER PRIMARY KEY, business_name TEXT, facility_type TEXT, address TEXT, phone TEXT, email TEXT,
@@ -187,9 +187,14 @@ test("imaging technicians can draft and finalize only their own department's typ
       title: "CT Brain",
       reportText: formattedText,
       status: "finalized",
+      receivedAt: '2020-01-02T03:00:00.000Z',
+      reportedAt: '2020-01-03T04:00:00.000Z',
       reportDoctorSelections: read.body.reportDoctors.map(doctor => doctor.key),
     });
     assert.equal(finalized.body.report.status, "finalized");
+    assert.equal(finalized.body.report.receivedAt, '2020-01-02T03:00:00.000Z');
+    assert.equal(finalized.body.report.reportedAt, '2020-01-03T04:00:00.000Z');
+    assert.notEqual(finalized.body.report.finalizedAt, finalized.body.report.reportedAt);
     assert.equal(finalized.body.report.reportDoctor.name, 'Dr Radiology');
     assert.deepEqual(finalized.body.report.selectedReportDoctors.map(doctor => doctor.name), ['Dr Radiology', 'Dr Second']);
     await run("UPDATE business_settings SET report_doctor_name = 'Changed Doctor' WHERE id = 1");
@@ -218,7 +223,7 @@ test("imaging technicians can draft and finalize only their own department's typ
     assert.match(printHtml, /Ref\. By: <strong>Dr\. Sample<\/strong>/);
     assert.match(printHtml, /alt="Scan to open this report"/);
     assert.match(printHtml, /alt="Bill barcode: REG-20261130-0001"/);
-    assert.match(printHtml, /<strong>Registered on:<\/strong> 30 Nov 2026, 02:00 pm/);
+    assert.match(printHtml, /<strong data-imaging-received-label>Registered on:<\/strong> <span data-imaging-received-at>30 Nov 2026, 02:00 pm<\/span>/);
     assert.match(printHtml, /data-imaging-reported-at>30 Nov 2026, 02:30 pm/);
     const letterheadHtml = buildImagingTextReportHtml({
       study: read.body.study,
@@ -230,6 +235,8 @@ test("imaging technicians can draft and finalize only their own department's typ
     assert.match(letterheadHtml, /class="imaging-letterhead-artwork" src="data:image\/png;base64,AA=="/);
     assert.match(letterheadHtml, /<table class="imaging-sheet-pagination"/);
     const printed = await exportReport("print", printer, { includeLetterhead: true });
+    assert.match(printed.body.html, /data-imaging-received-at>02 Jan 2020/);
+    assert.match(printed.body.html, /data-imaging-reported-at>03 Jan 2020/);
     assert.match(printed.body.html, /class="imaging-letterhead-artwork" src=/);
     assert.equal(printed.headers["Cache-Control"], "no-store");
     await assert.rejects(exportReport("print", printer), /Multiple report printing not allowed/);

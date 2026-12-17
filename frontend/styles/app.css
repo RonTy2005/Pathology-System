@@ -1917,6 +1917,9 @@ body:has(.app-shell) {
 .catalog-default-result { display: flex; align-items: center; gap: 10px; padding: 0 8px 8px; font-size: .83rem; color: var(--muted); }
 .catalog-default-result input { flex: 1; min-width: 0; }
 .result-template-note { display: block; color: #a04905; margin-top: 4px; font-weight: 600; }
+.result-parameter input.result-value-bold, .result-parameter textarea.result-value-bold { font-weight: 700; }
+.result-parameter input.result-value-low, .result-parameter textarea.result-value-low { color: #1976d2; }
+.result-parameter input.result-value-high, .result-parameter textarea.result-value-high { color: #d32f2f; }
 
 .catalog-parameter-row-fields input,
 .catalog-parameter-row-fields select,

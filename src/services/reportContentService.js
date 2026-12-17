@@ -10,6 +10,22 @@ const REPORT_CONTENT = [
     allowMissingSpecimen: true, exactSpecimens: true, ...definition.content,
   })),
   {
+    key: 'amylase-lipase-pair',
+    names: ['Amylase & Lipase', 'Amylase and Lipase', 'Lipase & Amylase', 'Lipase and Amylase'],
+    codes: ['AMYLASE_LIPASE'], specimens: ['serum', 'plasma'], allowMissingSpecimen: true,
+    use: 'Amylase and lipase are digestive enzymes measured to help assess pancreatic conditions, including pancreatitis.',
+    note: 'Interpret the results reported with symptoms, examination and other investigations. Enzyme changes can have causes other than pancreatic disease; a result alone does not establish a diagnosis.',
+    sources: [medline('amylase-test'), medline('lipase-tests')],
+  },
+  {
+    key: 'urea-creatinine-pair',
+    names: ['Urea & Creatinine', 'Urea and Creatinine', 'Creatinine & Urea', 'Creatinine and Urea'],
+    codes: ['UREA_CREATININE'], specimens: ['serum', 'plasma'], allowMissingSpecimen: true,
+    use: 'Blood urea and creatinine are waste products measured to help assess kidney function.',
+    note: 'Interpret the results reported with the clinical history and, where available, estimated GFR. Hydration, diet, muscle mass and medicines can affect results. Urea and blood urea nitrogen (BUN) are not numerically interchangeable.',
+    sources: [medline('creatinine-test'), medline('bun-blood-urea-nitrogen')],
+  },
+  {
     key: 'thyroid-function',
     names: ['FT3 (Free Tri-iodothyronine)', 'FT4 (Free Thyroxine)', 'FT3 & TSH', 'FT4 & TSH', 'FT3, FT4 & TSH', 'T3&TSH', 'T3,T4&TSH', 'T4&TSH'],
     codes: ['FT3001', 'FT4001', 'FT3TSH001', 'FT4TSH001', 'FT3FT4TSH001'], specimens: ['serum', 'plasma'],

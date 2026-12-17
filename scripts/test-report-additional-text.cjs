@@ -97,9 +97,9 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await run('CREATE TABLE tests (id INTEGER PRIMARY KEY, name TEXT, category TEXT, code TEXT, sample_type TEXT, turnaround_hours INTEGER, report_body TEXT, price REAL, active INTEGER DEFAULT 1)');
     await run("CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, assigned_to INTEGER, status TEXT, result_entered_at TEXT, finalized_at TEXT, custom_test_name TEXT, custom_test_price REAL, external_lab_name TEXT, is_outside INTEGER, additional_report_text TEXT NOT NULL DEFAULT '', additional_report_rows_json TEXT NOT NULL DEFAULT '[]')");
     await run("CREATE TABLE report_addition_templates (id INTEGER PRIMARY KEY, test_id INTEGER NOT NULL, content_type TEXT NOT NULL, content TEXT NOT NULL, usage_count INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT, UNIQUE(test_id, content_type, content))");
-    await run('CREATE TABLE test_parameters (id INTEGER PRIMARY KEY, test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER)');
-    await run('CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER, parameter_name TEXT, value TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, include_in_report INTEGER NOT NULL DEFAULT 1, entered_by INTEGER, entered_at TEXT)');
-    await run('CREATE TABLE reports (id INTEGER PRIMARY KEY, visit_id INTEGER, report_no TEXT, generated_by INTEGER, finalized INTEGER, finalized_at TEXT)');
+    await run('CREATE TABLE test_parameters (id INTEGER PRIMARY KEY, test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER, bold_lower_limit REAL, bold_upper_limit REAL)');
+    await run('CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER, parameter_name TEXT, value TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, include_in_report INTEGER NOT NULL DEFAULT 1, value_bold INTEGER NOT NULL DEFAULT 0, auto_bold INTEGER NOT NULL DEFAULT 0, range_direction TEXT, entered_by INTEGER, entered_at TEXT)');
+    await run('CREATE TABLE reports (id INTEGER PRIMARY KEY, visit_id INTEGER, report_no TEXT, generated_by INTEGER, finalized INTEGER, finalized_at TEXT, display_received_at TEXT, display_reported_at TEXT)');
     await run('CREATE TABLE test_bundle_items (bundle_test_id INTEGER, component_test_id INTEGER, display_order INTEGER)');
     await run('CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)');
     await run('CREATE TABLE report_user_actions (id INTEGER PRIMARY KEY, report_id INTEGER, user_id INTEGER, edit_count INTEGER, print_count INTEGER, updated_at TEXT)');
@@ -107,8 +107,9 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await run("INSERT INTO patients VALUES (1, 'SAMPLE', 'Sample Patient', 35, 'Male', '')");
     await run("INSERT INTO visits VALUES (1, 1, NULL, NULL, 'SAMPLE-BILL', 'registered', CURRENT_TIMESTAMP)");
     await run("INSERT INTO tests (id, name, category) VALUES (1, 'Total Protein', 'Biochemistry'), (2, 'Urine Acetone', 'Biochemistry')");
+    await run("INSERT INTO test_parameters (test_id,parameter_name,unit,normal_range,entry_mode,display_order,bold_lower_limit,bold_upper_limit) VALUES (1,'Total Protein, Serum','g/dL','Lab-specific printed range','manual',1,4,7)");
     await run("INSERT INTO visit_tests (id, visit_id, test_id, assigned_to, status) VALUES (1, 1, 1, 7, 'pending'), (2, 1, 2, 7, 'completed')");
-    await run("INSERT INTO reports VALUES (1, 1, 'SAMPLE-RPT', 7, 0, NULL)");
+    await run("INSERT INTO reports (id, visit_id, report_no, generated_by, finalized, finalized_at) VALUES (1, 1, 'SAMPLE-RPT', 7, 0, NULL)");
     const { visitRouter, getReportBundle } = require('../src/routes/visitRoutes');
     const user = { id: 7, role: ROLES.BLOOD_SAMPLE_TECHNICIAN, permissions: [PERMISSIONS.ENTER_BLOOD_RESULTS, PERMISSIONS.FINALIZE_REPORTS], access_controls: ['multiple_report_edit'] };
     function request(method, path, body = {}, requestUser = user, params = { id: '1' }) {
@@ -127,7 +128,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
       });
     }
     const additionalRows = [{ investigation: 'Manual smear review', result: 'No abnormal cells', referenceValue: 'Not detected', unit: '' }];
-    const payload = { visitTestId: 1, parameters: [{ parameter_name: 'Total Protein, Serum', value: '7.2', unit: 'g/dL' }], additionalReportText: 'Advice <b>literal</b>\nSecond line', additionalReportRows: additionalRows };
+    const payload = { visitTestId: 1, parameters: [{ parameter_name: 'Total Protein, Serum', value: '7.2', unit: 'g/dL', value_bold: false }], additionalReportText: 'Advice <b>literal</b>\nSecond line', additionalReportRows: additionalRows };
     assert.equal((await request('post', '/:id/results', payload)).statusCode, 200);
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, payload.additionalReportText);
     assert.equal((await get('SELECT additional_report_rows_json FROM visit_tests WHERE id = 1')).additional_report_rows_json, JSON.stringify(additionalRows));
@@ -137,9 +138,15 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     assert.deepEqual(suggestions.body.rowSuggestions, additionalRows);
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 2')).additional_report_text, '');
     const reopened = await request('get', '/:id');
+    assert.equal(reopened.body.tests.find(entry => entry.id === 1).results[0].value_bold, 0);
+    assert.equal(reopened.body.tests.find(entry => entry.id === 1).results[0].auto_bold, 1);
     assert.equal(reopened.body.tests.find(entry => entry.id === 1).additional_report_text, payload.additionalReportText);
     assert.deepEqual(JSON.parse(reopened.body.tests.find(entry => entry.id === 1).additional_report_rows_json), additionalRows);
     const bundle = await getReportBundle(1);
+    assert.equal(bundle.tests[0].parameters[0].value_bold, 0);
+    assert.equal(bundle.tests[0].parameters[0].auto_bold, 1);
+    assert.equal(bundle.tests[0].parameters[0].range_direction, 'high');
+    assert.match(buildReportHtml({ ...bundle, embeddedPreview: true }), /color:#d32f2f;font-weight:700">7\.2/);
     assert.equal(bundle.tests[0].additional_report_text, payload.additionalReportText);
     assert.match(buildReportHtml({ ...bundle, embeddedPreview: true }), /Advice &lt;b&gt;literal&lt;\/b&gt;\nSecond line/);
     assert.match(buildReportHtml({ ...bundle, embeddedPreview: true }), /Manual smear review/);
@@ -184,8 +191,23 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await request('post', '/:id/results', { ...payload, additionalReportText: '' });
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, '');
     await request('post', '/:id/results', payload);
-    assert.equal((await request('post', '/:id/finalize-report')).statusCode, 200);
+    const receivedAt = '2020-01-02T03:00:00.000Z', reportedAt = '2020-01-03T04:00:00.000Z';
+    assert.equal((await request('post', '/:id/finalize-report', { receivedAt, reportedAt })).statusCode, 200);
     assert.equal((await get('SELECT finalized FROM reports WHERE id = 1')).finalized, 1);
+    const savedDates = await get('SELECT display_received_at, display_reported_at, finalized_at FROM reports WHERE id = 1');
+    assert.equal(savedDates.display_received_at, receivedAt);
+    assert.equal(savedDates.display_reported_at, reportedAt);
+    assert.notEqual(savedDates.finalized_at, reportedAt);
+    const finalizationLog = await get("SELECT created_at, meta FROM logs WHERE action = 'report_finalized'");
+    assert.equal(JSON.parse(finalizationLog.meta).reportedAt, reportedAt);
+    assert.notEqual(finalizationLog.created_at, reportedAt);
+    const datedBundle = await getReportBundle(1);
+    const datedHtml = buildReportHtml({ ...datedBundle, embeddedPreview: true });
+    assert.match(datedHtml, /<strong>Received on:<\/strong>[^<]*2020/);
+    assert.match(datedHtml, /<strong>Reported on:<\/strong>[^<]*2020/);
+    assert.equal((await request('get', '/:id')).body.visit.report_display_received_at, receivedAt);
+    await request('post', '/:id/finalize-report');
+    assert.equal((await get('SELECT display_reported_at FROM reports WHERE id = 1')).display_reported_at, reportedAt, 'older clients retain display dates');
     assert.equal((await getReportBundle(1)).tests[0].additional_report_text, payload.additionalReportText);
   } finally {
     await connection.closeDatabase();

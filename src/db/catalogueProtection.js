@@ -7,6 +7,8 @@ function createCatalogueProtection({ get, run, transaction }) {
 
   async function restore() {
     if (!await hasSnapshot()) return false;
+    const hasBounds = Boolean(await get("SELECT 1 AS present FROM pragma_table_info('lab_catalogue_guard_parameters') WHERE name = 'bold_lower_limit'"));
+    const targetHasBounds = Boolean(await get("SELECT 1 AS present FROM pragma_table_info('test_parameters') WHERE name = 'bold_lower_limit'"));
     await transaction(async () => {
       await run(`UPDATE tests SET
         price = (SELECT price FROM lab_catalogue_guard_tests WHERE id = tests.id),
@@ -16,9 +18,9 @@ function createCatalogueProtection({ get, run, transaction }) {
         WHERE id IN (SELECT id FROM lab_catalogue_guard_tests)`);
       await run('DELETE FROM test_parameters WHERE test_id IN (SELECT id FROM lab_catalogue_guard_tests)');
       await run(`INSERT INTO test_parameters (id, test_id, parameter_name, unit, normal_range,
-        reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order)
+        reference_value_customized, entry_mode, calculation_formula, calculation_precision, display_order${targetHasBounds ? ', bold_lower_limit, bold_upper_limit' : ''})
         SELECT id, test_id, parameter_name, unit, normal_range, reference_value_customized,
-        entry_mode, calculation_formula, calculation_precision, display_order
+        entry_mode, calculation_formula, calculation_precision, display_order${targetHasBounds ? (hasBounds ? ', bold_lower_limit, bold_upper_limit' : ', NULL, NULL') : ''}
         FROM lab_catalogue_guard_parameters WHERE test_id IN (SELECT id FROM tests)`);
       await run('DROP TABLE lab_catalogue_guard_parameters');
       await run('DROP TABLE lab_catalogue_guard_tests');

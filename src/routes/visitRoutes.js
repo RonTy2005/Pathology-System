@@ -12,7 +12,7 @@ const { createPatientPortalToken, getPatientPortalReportUrl, getPatientPortalBil
 const { sanitizeStoredReport, MAX_LENGTH: MAX_IMAGING_REPORT_LENGTH } = require("../../frontend/scripts/imaging-report-content");
 const { listImagingReportDoctors, parseImagingReportDoctors, resolveImagingReportDoctors } = require('../services/imagingReportDoctor');
 const { buildQrCodeDataUrl } = require("../utils/qrCode");
-const { applyCalculatedParameters, normalizeParameterName } = require("../utils/resultCalculations");
+const { applyCalculatedParameters, normalizeParameterName, isOutsideBoldLimits } = require("../utils/resultCalculations");
 const { expandTestBundleConfigs, expandBundleReportTests } = require("../services/testBundleService");
 const { materializeRegistrationTests } = require("../services/registrationTestService");
 const { getAssignedTechnicianId, getAllowedModalities, getImagingDepartmentForStudy } = require("../services/testAssignmentService");
@@ -20,6 +20,17 @@ const { MODALITIES } = require("../../frontend/scripts/diagnostic-modalities");
 const { isPathologyTest, isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 
 const visitRouter = express.Router();
+
+function reportDisplayDate(value, label) {
+  if (value == null || value === '') return null;
+  const match = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match) throw httpError(`Enter a valid ${label} date and time`, 400);
+  const calendar = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`);
+  if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== `${match[1]}-${match[2]}-${match[3]}`) throw httpError(`Enter a valid ${label} date and time`, 400);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw httpError(`Enter a valid ${label} date and time`, 400);
+  return date.toISOString();
+}
 
 function reportPaymentComplete(visit) {
   const due = Number(visit?.amount_due);
@@ -119,6 +130,7 @@ async function getImagingStudy(visitTestId) {
             itr.id AS text_report_id, itr.title AS text_report_title,
             itr.report_text AS text_report_text, itr.status AS text_report_status,
             itr.updated_at AS text_report_updated_at, itr.finalized_at AS text_report_finalized_at,
+            itr.display_received_at AS text_report_received_at, itr.display_reported_at AS text_report_reported_at,
             itr.report_doctor_json AS text_report_doctor_json
        FROM visit_tests vt
        JOIN visits v ON v.id = vt.visit_id
@@ -476,6 +488,8 @@ visitRouter.get(
         status: study.text_report_status,
         updatedAt: study.text_report_updated_at,
         finalizedAt: study.text_report_finalized_at,
+        receivedAt: study.text_report_received_at,
+        reportedAt: study.text_report_reported_at,
         reportDoctor: parseImagingReportDoctors(study.text_report_doctor_json)[0] || null,
         selectedReportDoctors: parseImagingReportDoctors(study.text_report_doctor_json),
       } : null, editorHeader: {
@@ -516,6 +530,10 @@ visitRouter.put(
       if (rawReportText.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
       const reportText = sanitizeStoredReport(rawReportText);
       const status = req.body?.status === "finalized" ? "finalized" : "draft";
+      const hasReceivedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'receivedAt');
+      const hasReportedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportedAt');
+      const receivedAt = hasReceivedAt ? reportDisplayDate(req.body.receivedAt, 'received') : study.text_report_received_at;
+      const reportedAt = hasReportedAt ? reportDisplayDate(req.body.reportedAt, 'reported') : study.text_report_reported_at;
       if (!title) throw httpError("Enter a report title", 400);
       if (reportText.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
       if (status === "finalized" && !reportText) throw httpError("Enter the report before finalizing it", 400);
@@ -547,20 +565,23 @@ visitRouter.put(
             [study.id]
           );
         }
+        if (hasReceivedAt || hasReportedAt) {
+          await run('UPDATE imaging_text_reports SET display_received_at = ?, display_reported_at = ? WHERE visit_test_id = ?', [receivedAt, reportedAt, study.id]);
+        }
+        await logAction({
+          userId: req.user.id,
+          action: status === "finalized" ? "imaging_text_report_finalized" : "imaging_text_report_saved",
+          entityType: "visit_test",
+          entityId: study.id,
+          meta: { testName: study.test_name, category: study.category, receivedAt, reportedAt },
+        });
       });
 
       const report = await get(
-        `SELECT id, title, report_text, status, updated_at, finalized_at, report_doctor_json
+        `SELECT id, title, report_text, status, updated_at, finalized_at, report_doctor_json, display_received_at, display_reported_at
            FROM imaging_text_reports WHERE visit_test_id = ?`,
         [study.id]
       );
-      await logAction({
-        userId: req.user.id,
-        action: status === "finalized" ? "imaging_text_report_finalized" : "imaging_text_report_saved",
-        entityType: "visit_test",
-        entityId: study.id,
-        meta: { testName: study.test_name, category: study.category },
-      });
       res.json({ ok: true, report: {
         id: report.id,
         title: report.title,
@@ -568,6 +589,8 @@ visitRouter.put(
         status: report.status,
         updatedAt: report.updated_at,
         finalizedAt: report.finalized_at,
+        receivedAt: report.display_received_at,
+        reportedAt: report.display_reported_at,
         reportDoctor: parseImagingReportDoctors(report.report_doctor_json)[0] || null,
         selectedReportDoctors: parseImagingReportDoctors(report.report_doctor_json),
       } });
@@ -616,6 +639,8 @@ visitRouter.post(
           title: study.text_report_title,
           report_text: reportText,
           finalized_at: study.text_report_status === "finalized" ? study.text_report_finalized_at : null,
+          display_received_at: action === 'whatsapp' ? study.text_report_received_at : (Object.prototype.hasOwnProperty.call(req.body, 'receivedAt') ? reportDisplayDate(req.body.receivedAt, 'received') : study.text_report_received_at),
+          display_reported_at: action === 'whatsapp' ? study.text_report_reported_at : (Object.prototype.hasOwnProperty.call(req.body, 'reportedAt') ? reportDisplayDate(req.body.reportedAt, 'reported') : study.text_report_reported_at),
           report_doctor_json: reportDoctors.length ? JSON.stringify(reportDoctors) : null,
         },
         businessSettings,
@@ -831,12 +856,16 @@ async function getVisitDetails(visitId, user = null) {
       p.age,
       p.gender,
       p.phone,
+      r.display_received_at AS report_display_received_at,
+      r.display_reported_at AS report_display_reported_at,
+      r.finalized_at AS report_actual_finalized_at,
       d.name AS doctor_name,
       d.commission_percent,
       a.associate_code,
       a.name AS associate_name
     FROM visits v
     JOIN patients p ON p.id = v.patient_id
+    LEFT JOIN reports r ON r.visit_id = v.id
     LEFT JOIN doctors d ON d.id = v.doctor_id
     LEFT JOIN associates a ON a.id = v.associate_id
     WHERE v.id = ?
@@ -874,7 +903,7 @@ async function getVisitDetails(visitId, user = null) {
 
   for (const test of tests) {
     test.results = await all(
-      `SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report
+      `SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report, value_bold, auto_bold, range_direction
        FROM results
        WHERE visit_test_id = ?
        ORDER BY id ASC`,
@@ -927,7 +956,7 @@ async function getReportBundle(visitId, reader = null) {
   for (const test of tests) {
     test.parameters = await all(
       `
-      SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report
+      SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report, value_bold, auto_bold, range_direction
       FROM results
       WHERE visit_test_id = ?
       ORDER BY id ASC
@@ -1688,6 +1717,7 @@ visitRouter.post(
         newlyAddedCatalogueTests: materializedTests.createdTests.map((test) => test.name),
         sampleSource,
         associate: associateRecord?.name || "Direct at lab",
+        enteredRegistrationTime: registrationTime ? new Date(registrationTime).toISOString() : null,
       },
     });
 
@@ -1809,7 +1839,7 @@ visitRouter.post(
 
     const catalogParameters = visitTest.test_id
       ? await all(
-        `SELECT parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision
+        `SELECT parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, bold_lower_limit, bold_upper_limit
          FROM test_parameters
          WHERE test_id = ?
          ORDER BY display_order ASC, id ASC`,
@@ -1818,14 +1848,28 @@ visitRouter.post(
       : [];
     // A client that has not updated yet does not send the inclusion field.
     // Keep the saved choice when that client edits a result.
-    const priorResults = await all('SELECT parameter_name, include_in_report FROM results WHERE visit_test_id = ?', [visitTestId]);
-    const priorInclusion = new Map(priorResults.map(row => [normalizeParameterName(row.parameter_name), row.include_in_report]));
+    const priorResults = await all('SELECT parameter_name, include_in_report, value_bold FROM results WHERE visit_test_id = ?', [visitTestId]);
+    const priorInclusion = new Map(priorResults.map(row => [normalizeParameterName(row.parameter_name), row]));
     const submittedParameters = parameters.map(parameter => {
-      if (Object.prototype.hasOwnProperty.call(parameter, 'include_in_report')) return parameter;
       const saved = priorInclusion.get(normalizeParameterName(parameter.parameter_name));
-      return saved === undefined ? parameter : { ...parameter, include_in_report: saved };
+      if (!saved) return parameter;
+      return {
+        ...parameter,
+        include_in_report: Object.prototype.hasOwnProperty.call(parameter, 'include_in_report') ? parameter.include_in_report : saved.include_in_report,
+        value_bold: Object.prototype.hasOwnProperty.call(parameter, 'value_bold') ? parameter.value_bold : saved.value_bold,
+      };
     });
     const resolvedParameters = applyCalculatedParameters(catalogParameters, submittedParameters);
+    const limitByName = new Map(catalogParameters.map(p => [normalizeParameterName(p.parameter_name), p]));
+    for (const parameter of resolvedParameters) {
+      const limits = limitByName.get(normalizeParameterName(parameter.parameter_name));
+      parameter.auto_bold = limits && isOutsideBoldLimits(parameter.value, limits.bold_lower_limit, limits.bold_upper_limit) ? 1 : 0;
+      const raw = String(parameter.value ?? '').trim();
+      const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) && Number.isFinite(Number(raw));
+      parameter.range_direction = numeric
+        ? (limits?.bold_lower_limit != null && Number(raw) < limits.bold_lower_limit ? 'low' : limits?.bold_upper_limit != null && Number(raw) > limits.bold_upper_limit ? 'high' : 'normal')
+        : null;
+    }
 
     await transaction(async () => {
     await run("DELETE FROM results WHERE visit_test_id = ?", [visitTestId]);
@@ -1834,9 +1878,9 @@ visitRouter.post(
       await run(
         `
         INSERT INTO results (
-          visit_test_id, parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report, entered_by, entered_at
+          visit_test_id, parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report, value_bold, auto_bold, range_direction, entered_by, entered_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         `,
         [
           visitTestId,
@@ -1847,6 +1891,9 @@ visitRouter.post(
           parameter.reference_value_customized ? 1 : 0,
           parameter.entry_mode,
           parameter.include_in_report,
+          parameter.value_bold || 0,
+          parameter.auto_bold,
+          parameter.range_direction,
           req.user.id,
         ]
       );
@@ -1941,6 +1988,10 @@ visitRouter.post(
     }
 
     const hasReferringDoctorInput = Object.prototype.hasOwnProperty.call(req.body || {}, "referringDoctorName");
+    const hasReceivedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'receivedAt');
+    const hasReportedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportedAt');
+    const receivedAt = hasReceivedAt ? reportDisplayDate(req.body.receivedAt, 'received') : null;
+    const reportedAt = hasReportedAt ? reportDisplayDate(req.body.reportedAt, 'reported') : null;
     let resolvedReferringDoctor = null;
     let referringDoctorCreated = false;
     let linkedDoctorId = visit.doctor_id || null;
@@ -1972,6 +2023,12 @@ visitRouter.post(
         );
       }
 
+      if (hasReceivedAt || hasReportedAt) {
+        await run(`UPDATE reports SET display_received_at = CASE WHEN ? THEN ? ELSE display_received_at END,
+                   display_reported_at = CASE WHEN ? THEN ? ELSE display_reported_at END WHERE visit_id = ?`,
+          [hasReceivedAt ? 1 : 0, receivedAt, hasReportedAt ? 1 : 0, reportedAt, req.params.id]);
+      }
+
       await run(
         `UPDATE visits SET status = 'reported', doctor_id = ? WHERE id = ?`,
         [linkedDoctorId, req.params.id]
@@ -1994,6 +2051,8 @@ visitRouter.post(
         meta: {
           referringDoctorId: linkedDoctorId,
           referringDoctorCreated,
+          ...(hasReceivedAt ? { receivedAt } : {}),
+          ...(hasReportedAt ? { reportedAt } : {}),
         },
       });
     });
@@ -2008,10 +2067,12 @@ visitRouter.post(
       });
     }
 
+    const savedReport = await get('SELECT * FROM reports WHERE visit_id = ?', [req.params.id]);
     res.json({
       ok: true,
       doctor: resolvedReferringDoctor?.doctor || null,
       doctorCreated: referringDoctorCreated,
+      report: savedReport ? { display_received_at: savedReport.display_received_at, display_reported_at: savedReport.display_reported_at, finalized_at: savedReport.finalized_at } : null,
     });
   } catch (error) {
     next(error);

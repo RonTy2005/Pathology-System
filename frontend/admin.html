@@ -24,6 +24,8 @@
         <a href="#window-financial-reports">Commission Reports</a>
         <a href="#window-patient-data-download">Patient Data Download</a>
         <a href="#window-patient-management" id="adminPatientManagementLink" hidden>Patient Management</a>
+        <a href="#window-track-patient" hidden>Track Patient</a>
+        <a href="#window-track-activity" hidden>Track Activity</a>
         <a href="#window-vendor-management">Vendor Management</a>
         <a href="#window-associate-setup">Associate Setup</a>
         <a href="#window-doctor-setup">Doctor Setup</a>
@@ -1045,6 +1047,20 @@
               <p id="accountsLogMessage" class="message"></p>
               <div id="accountsLogList" class="list"></div>
             </div>
+          </section>
+
+          <section class="panel task-window" id="window-track-patient" hidden>
+            <div class="window-header"><div><div class="eyebrow">Patient history</div><h2>Track patient</h2></div><button class="ghost-btn window-close" data-close-window="#window-track-patient" type="button">Close</button></div>
+            <div class="two-column technician-layout">
+              <div class="stack"><label class="field"><span>Search patient or bill</span><input id="trackPatientSearch" autocomplete="off" placeholder="Name, patient ID, phone or bill number"></label><div id="trackPatientResults" class="list" aria-live="polite"><div class="empty-state">Enter at least two characters to search.</div></div></div>
+              <div class="stack"><div id="trackPatientDetail" class="empty-state">Select a patient to see their visits and activity.</div><div id="trackPatientEvents" class="list"></div><button id="trackPatientMore" class="secondary-btn" type="button" hidden>Load more activity</button></div>
+            </div>
+          </section>
+
+          <section class="panel task-window" id="window-track-activity" hidden>
+            <div class="window-header"><div><div class="eyebrow">Audit trail</div><h2>Track activity</h2></div><button class="ghost-btn window-close" data-close-window="#window-track-activity" type="button">Close</button></div>
+            <form id="trackActivityForm" class="stack"><div class="inline-grid"><label class="field"><span>Search action, user, patient or record ID</span><input id="trackActivityQuery" autocomplete="off"></label><label class="field"><span>From date</span><input id="trackActivityFrom" type="date"></label><label class="field"><span>To date</span><input id="trackActivityTo" type="date"></label></div><div><button class="secondary-btn" type="submit">Search activity</button></div></form>
+            <div id="trackActivityResults" class="list" aria-live="polite"></div><button id="trackActivityMore" class="secondary-btn" type="button" hidden>Load more activity</button>
           </section>
 
           <section class="panel task-window" id="window-patient-management" hidden>

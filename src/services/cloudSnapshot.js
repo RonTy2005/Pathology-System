@@ -48,7 +48,7 @@ function createCloudSnapshotBuilder({ get, all, getBillBundle, getReportBundle, 
       if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.mime_type) || !Buffer.isBuffer(file.file_data)) throw new Error('Unsupported imaging report file');
       reports.push({ id: `imaging-${file.id}`, label: `${file.test_name} report`, contentType: file.mime_type, contentBase64: file.file_data.toString('base64') });
     }
-    const typed = await all(`SELECT itr.id, itr.title, itr.report_text, itr.status, itr.finalized_at, itr.report_doctor_json,
+    const typed = await all(`SELECT itr.id, itr.title, itr.report_text, itr.status, itr.finalized_at, itr.report_doctor_json, itr.display_received_at, itr.display_reported_at,
         vt.id AS visit_test_id, t.name AS test_name, t.category,
         v.bill_no, v.created_at AS registered_at,
         p.id AS patient_id, p.patient_code, p.name AS patient_name, p.age, p.gender, d.name AS doctor_name,

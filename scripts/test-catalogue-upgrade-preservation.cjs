@@ -14,7 +14,7 @@ test('startup preserves lab prices, report formats and reference fields through 
     await run("UPDATE tests SET price = 713, report_body = ?, default_report_body = ? WHERE id = ?", ['Local format', 'Local default', test.id]);
     const parameter = await get('SELECT id FROM test_parameters WHERE test_id = ? ORDER BY id LIMIT 1', [test.id]);
     assert.ok(parameter);
-    await run("UPDATE test_parameters SET normal_range = ?, reference_value_customized = 1, unit = ? WHERE id = ?", ['Lab reference 1-9', 'local unit', parameter.id]);
+    await run("UPDATE test_parameters SET normal_range = ?, reference_value_customized = 1, unit = ?, bold_lower_limit = ?, bold_upper_limit = ? WHERE id = ?", ['Lab reference 1-9', 'local unit', 1.7, 9.4, parameter.id]);
     const before = await all('SELECT * FROM test_parameters WHERE test_id = ? ORDER BY id', [test.id]);
     await run('INSERT INTO test_result_defaults (test_id, parameter_name, default_value) VALUES (?, ?, ?)', [test.id, before[0].parameter_name, 'Lab default']);
     await initializeDatabase();

@@ -71,13 +71,14 @@ test('a manage_tests-only user can change a catalogue price without other permis
   const { run, get } = require('../src/db/helpers');
   try {
     await run('CREATE TABLE tests (id INTEGER PRIMARY KEY, name TEXT UNIQUE, code TEXT UNIQUE, category TEXT, sample_type TEXT, price REAL, turnaround_hours INTEGER, report_body TEXT, active INTEGER)');
-    await run('CREATE TABLE test_parameters (test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER)');
+    await run('CREATE TABLE test_parameters (test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER, bold_lower_limit REAL, bold_upper_limit REAL)');
     await run('CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)');
     await run("INSERT INTO tests (id,name,price,active) VALUES (1,'Sample Test',100,1)");
     await run("INSERT INTO tests (id,name,price,active) VALUES (2,'Another uncoded test',100,1)");
+    await run("INSERT INTO test_parameters (test_id,parameter_name,bold_lower_limit,bold_upper_limit) VALUES (1,'Result',0,9)");
 
     const route = routeFor('put', '/:id');
-    const request = (user) => new Promise((resolve, reject) => {
+    const request = (user, parameter = { parameterName: 'Result', unit: '', normalRange: '' }) => new Promise((resolve, reject) => {
       let index = 0;
       const response = {
         statusCode: 200,
@@ -87,7 +88,7 @@ test('a manage_tests-only user can change a catalogue price without other permis
       const req = {
         user, params: { id: '1' },
         body: { name: 'Sample Test', code: '', category: 'Lab', sampleType: 'Serum', price: 275,
-          turnaroundHours: 24, active: true, parameters: [{ parameterName: 'Result', unit: '', normalRange: '' }], reportBody: '' },
+          turnaroundHours: 24, active: true, parameters: [parameter], reportBody: '' },
       };
       function next(error) {
         if (error) return reject(error);
@@ -105,6 +106,11 @@ test('a manage_tests-only user can change a catalogue price without other permis
     const saved = await request({ id: 3, role: ROLES.NA, permissions: [PERMISSIONS.MANAGE_TESTS] });
     assert.equal(saved.statusCode, 200);
     assert.equal((await get('SELECT price FROM tests WHERE id=1')).price, 275);
+    assert.deepEqual(await get('SELECT bold_lower_limit,bold_upper_limit FROM test_parameters WHERE test_id=1'), {bold_lower_limit:0, bold_upper_limit:9});
+    await request({ id: 3, role: ROLES.NA, permissions: [PERMISSIONS.MANAGE_TESTS] }, { parameterName: 'Result', normalRange:'Printed interval', boldLowerLimit:'-1.5', boldUpperLimit:'6.25' });
+    assert.deepEqual(await get('SELECT normal_range,bold_lower_limit,bold_upper_limit FROM test_parameters WHERE test_id=1'), {normal_range:'Printed interval', bold_lower_limit:-1.5, bold_upper_limit:6.25});
+    await assert.rejects(request({ id: 3, role: ROLES.NA, permissions: [PERMISSIONS.MANAGE_TESTS] }, { parameterName:'Result', boldLowerLimit:'8', boldUpperLimit:'2' }), /lower limit/);
+    assert.deepEqual(await get('SELECT bold_lower_limit,bold_upper_limit FROM test_parameters WHERE test_id=1'), {bold_lower_limit:-1.5, bold_upper_limit:6.25});
     assert.equal((await get('SELECT code FROM tests WHERE id=1')).code, null, 'blank catalogue codes stay NULL so uncoded tests can be edited safely');
     assert.equal((await get('SELECT action FROM logs WHERE entity_id=?', ['1'])).action, 'test_update');
   } finally {

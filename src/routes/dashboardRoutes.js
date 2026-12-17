@@ -1,9 +1,92 @@
 const express = require("express");
 const { all, get } = require("../db/helpers");
 const { allowRoles } = require("../middleware/auth");
-const { ROLES } = require("../config/constants");
+const { ROLES, isAdministrativeRole } = require("../config/constants");
 
 const dashboardRouter = express.Router();
+
+function trackingPage(req) {
+  const raw = req.query.before;
+  const before = raw == null || raw === '' ? null : Number(raw);
+  if (before !== null && (!Number.isSafeInteger(before) || before < 1)) {
+    const error = new Error('Invalid page cursor'); error.statusCode = 400; throw error;
+  }
+  return before;
+}
+
+function trackingEvent(row) {
+  let meta = {};
+  try { meta = JSON.parse(row.meta || '{}') || {}; } catch (_) { /* Legacy logs may have no metadata. */ }
+  const details = {};
+  for (const key of ['patient', 'name', 'patientCode', 'billNo', 'testName', 'tests', 'category', 'amount', 'discount', 'mode', 'newDue', 'enteredRegistrationTime', 'receivedAt', 'reportedAt', 'scanDone', 'parameterCount', 'visitCount', 'testCount', 'reportCount']) {
+    const value = meta[key];
+    if (typeof value === 'string') details[key] = value.slice(0, 300);
+    else if (typeof value === 'number' || typeof value === 'boolean') details[key] = value;
+    else if (Array.isArray(value)) details[key] = value.filter(item => typeof item === 'string').slice(0, 20).map(item => item.slice(0, 150));
+  }
+  const { meta: _meta, ...event } = row;
+  return { ...event, details };
+}
+
+dashboardRouter.get('/tracking/activity', allowRoles(ROLES.ADMIN), async (req, res, next) => {
+  try {
+    const before = trackingPage(req);
+    const query = String(req.query.q || '').trim().slice(0, 100);
+    const from = String(req.query.from || ''), to = String(req.query.to || '');
+    if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to))) {
+      const error = new Error('Invalid activity date'); error.statusCode = 400; throw error;
+    }
+    const clauses = ['1=1'], params = [];
+    if (before) { clauses.push('l.id < ?'); params.push(before); }
+    if (from) { clauses.push("date(l.created_at, 'localtime') >= ?"); params.push(from); }
+    if (to) { clauses.push("date(l.created_at, 'localtime') <= ?"); params.push(to); }
+    if (query) { clauses.push("(l.action LIKE ? OR u.full_name LIKE ? OR u.username LIKE ? OR l.entity_id LIKE ? OR l.meta LIKE ?)"); params.push(...Array(5).fill(`%${query}%`)); }
+    const rows = await all(`SELECT l.id, l.created_at, l.action, l.entity_type, l.entity_id, l.meta, u.full_name, u.username
+      FROM logs l LEFT JOIN users u ON u.id = l.user_id WHERE ${clauses.join(' AND ')} ORDER BY l.id DESC LIMIT 51`, params);
+    const more = rows.length > 50;
+    const events = rows.slice(0, 50).map(trackingEvent);
+    res.json({ events, nextBefore: more ? events[events.length - 1].id : null });
+  } catch (error) { next(error); }
+});
+
+dashboardRouter.get('/tracking/patients', allowRoles(ROLES.ADMIN), async (req, res, next) => {
+  try {
+    const query = String(req.query.q || '').trim().slice(0, 100);
+    if (query.length < 2) return res.json({ patients: [] });
+    const term = `%${query}%`;
+    const patients = await all(`SELECT p.id, p.patient_code, p.name, p.age, p.gender, p.phone
+      FROM patients p WHERE p.name LIKE ? OR p.patient_code LIKE ? OR p.phone LIKE ?
+        OR EXISTS (SELECT 1 FROM visits v WHERE v.patient_id = p.id AND v.bill_no LIKE ?)
+      ORDER BY p.id DESC LIMIT 50`, [term, term, term, term]);
+    res.json({ patients });
+  } catch (error) { next(error); }
+});
+
+dashboardRouter.get('/tracking/patients/:id', allowRoles(ROLES.ADMIN), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ message: 'Invalid patient' });
+    const patient = await get('SELECT id, patient_code, name, age, gender, phone FROM patients WHERE id = ?', [id]);
+    if (!patient) return res.status(404).json({ message: 'Patient not found' });
+    const visits = await all(`SELECT v.id, v.bill_no, v.created_at, v.status, v.total, v.amount_due,
+      GROUP_CONCAT(COALESCE(vt.custom_test_name, t.name), ', ') AS tests
+      FROM visits v LEFT JOIN visit_tests vt ON vt.visit_id = v.id LEFT JOIN tests t ON t.id = vt.test_id
+      WHERE v.patient_id = ? GROUP BY v.id ORDER BY v.id DESC LIMIT 100`, [id]);
+    const before = trackingPage(req);
+    const events = await all(`SELECT l.id, l.created_at, l.action, l.entity_type, l.entity_id, l.meta, u.full_name, u.username
+      FROM logs l LEFT JOIN users u ON u.id = l.user_id
+      WHERE (? IS NULL OR l.id < ?) AND (
+        (l.entity_type = 'patient' AND l.entity_id = CAST(? AS TEXT)) OR
+        (l.entity_type = 'visit' AND l.entity_id IN (SELECT CAST(v.id AS TEXT) FROM visits v WHERE v.patient_id = ?)) OR
+        (l.entity_type = 'visit_test' AND l.entity_id IN (SELECT CAST(vt.id AS TEXT) FROM visit_tests vt JOIN visits v ON v.id = vt.visit_id WHERE v.patient_id = ?)) OR
+        (l.entity_type = 'report' AND l.entity_id IN (SELECT CAST(r.id AS TEXT) FROM reports r JOIN visits v ON v.id = r.visit_id WHERE v.patient_id = ?)) OR
+        (l.entity_type = 'imaging_text_report' AND l.entity_id IN (SELECT CAST(ir.id AS TEXT) FROM imaging_text_reports ir JOIN visit_tests vt ON vt.id = ir.visit_test_id JOIN visits v ON v.id = vt.visit_id WHERE v.patient_id = ?))
+      ) ORDER BY l.id DESC LIMIT 51`, [before, before, id, id, id, id, id]);
+    const hasMore = events.length > 50;
+    const page = events.slice(0, 50).map(trackingEvent);
+    res.json({ patient, visits, events: page, nextBefore: hasMore ? page[page.length - 1].id : null });
+  } catch (error) { next(error); }
+});
 
 function buildDateFilter({ dateFrom, dateTo }, column = "v.created_at") {
   const params = [];
@@ -287,7 +370,7 @@ async function getDetailedDoctorVisitCommissions(dateFilter, doctorId = null) {
   });
 }
 
-dashboardRouter.get("/overview", async (_req, res, next) => {
+dashboardRouter.get("/overview", async (req, res, next) => {
   try {
     const counts = {
       patientsToday: await get(
@@ -298,15 +381,15 @@ dashboardRouter.get("/overview", async (_req, res, next) => {
       activeDoctors: await get(`SELECT COUNT(*) AS count FROM doctors WHERE active = 1`),
     };
 
-    const recentLogs = await all(
+    const recentLogs = isAdministrativeRole(req.user?.role) ? await all(
       `
-      SELECT l.created_at, l.action, l.entity_type, l.entity_id, u.full_name
+      SELECT l.created_at, l.action, l.entity_type, l.entity_id, l.meta, u.full_name
       FROM logs l
       LEFT JOIN users u ON u.id = l.user_id
-      ORDER BY l.created_at DESC
+      ORDER BY l.created_at DESC, l.id DESC
       LIMIT 8
       `
-    );
+    ) : [];
 
     res.json({
       overview: {

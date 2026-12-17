@@ -180,7 +180,7 @@
     return Number.isNaN(date.getTime()) ? "-" : patientDateFormat.format(date);
   }
 
-  function buildImagingPatientHeader({ study, businessName, qrCodeDataUrl, barcodeDataUrl, reportedAt }) {
+  function buildImagingPatientHeader({ study, businessName, qrCodeDataUrl, barcodeDataUrl, receivedAt, reportedAt }) {
     const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
     }[character]));
@@ -201,7 +201,7 @@
       + '<div class="imaging-referral">Ref. By: <strong>' + escape(study.doctor_name || "Self") + '</strong></div></td>'
       + '<td style="width:26%" class="imaging-barcode"><div>'
       + (barcodeDataUrl ? '<img src="' + escape(barcodeDataUrl) + '" alt="Bill barcode: ' + escape(billNo) + '">' : escape(billNo))
-      + '</div><div class="imaging-patient-date"><strong>Registered on:</strong> ' + formatPatientHeaderDate(study.registered_at) + '</div>'
+      + '</div><div class="imaging-patient-date"><strong data-imaging-received-label>' + (receivedAt ? 'Received on:' : 'Registered on:') + '</strong> <span data-imaging-received-at>' + formatPatientHeaderDate(receivedAt || study.registered_at) + '</span></div>'
       + '<div class="imaging-patient-date"><strong>Reported on:</strong> <span data-imaging-reported-at>' + formatPatientHeaderDate(reportedAt) + '</span></div>'
       + '</td></tr></tbody></table>';
   }

@@ -38,6 +38,9 @@ function mergeComponentParameters(componentParameters, recordedParameters) {
         || parameter.reference_value_customized === 1 || parameter.reference_value_customized === true,
       entry_mode: recorded?.entry_mode || parameter.entry_mode || "manual",
       include_in_report: recorded?.include_in_report === 0 ? 0 : 1,
+      value_bold: recorded?.value_bold === 1 || recorded?.value_bold === true ? 1 : 0,
+      auto_bold: recorded?.auto_bold === 1 || recorded?.auto_bold === true ? 1 : 0,
+      range_direction: recorded?.range_direction || null,
       value: recorded?.value || "",
     };
   });

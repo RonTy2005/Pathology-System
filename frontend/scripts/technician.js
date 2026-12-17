@@ -176,6 +176,7 @@ async function loadVisit(visitId) {
   activeVisitId = Number(visitId);
   syncSelectedResultVisit(visitsContainer, activeVisitId);
   showSelectedResultPatient(document.getElementById('assignedSelectedPatient'), null);
+  document.getElementById('assignedReportDates').hidden = true;
   visitDetails.textContent = 'Loading patient details…';
   for (const button of [saveAllResultsBtn, finalizeBtn, printBtn, viewReportBtn]) button.disabled = true;
   const data = await API.request(`/api/visits/${visitId}`);
@@ -191,6 +192,8 @@ async function loadVisit(visitId) {
     visitDetails.innerHTML = `<div class="empty-state">No pathology tests found.</div>`;
     return;
   }
+
+  renderReportDateControls(document.getElementById('assignedReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
   visitDetails.innerHTML = pathologyTests
     .map(
@@ -273,6 +276,7 @@ async function loadPatientVisit(visitId) {
   activePatientVisitId = visitId;
   syncSelectedResultVisit(patientSearchResults, activePatientVisitId);
   showSelectedResultPatient(document.getElementById('searchSelectedPatient'), null);
+  document.getElementById('searchReportDates').hidden = true;
   patientVisitDetails.textContent = 'Loading patient details…';
   for (const button of [patientSaveAllResultsBtn, patientFinalizeBtn, patientPrintBtn, patientViewReportBtn]) button.disabled = true;
   const data = await API.request(`/api/visits/${visitId}`);
@@ -288,6 +292,8 @@ async function loadPatientVisit(visitId) {
     patientVisitDetails.innerHTML = `<div class="empty-state">No pathology tests found.</div>`;
     return;
   }
+
+  renderReportDateControls(document.getElementById('searchReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
   patientVisitDetails.innerHTML = pathologyTests
     .map(
@@ -387,13 +393,17 @@ for (const button of [finalizeBtn, patientFinalizeBtn]) button.addEventListener(
 finalizeBtn.addEventListener("click", async () => {
   if (!activeVisitId) return;
   const visitId = activeVisitId;
+  const reportDates = getReportDisplayDateValues(document.getElementById('assignedReportDates'));
+  const dateFields = document.getElementById('assignedReportDates');
+  const dateSnapshot = { receivedAt: dateFields.querySelector('[data-report-received]').value, reportedAt: dateFields.querySelector('[data-report-reported]').value };
   const keyboard = finalizeBtn.dataset.keyboardFinalize === 'true';
   delete finalizeBtn.dataset.keyboardFinalize;
   finalizeBtn.disabled = true;
   try {
     await savePendingResultAdditionalText(visitDetails, saveResultForm, visitId);
-    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST" });
+    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (activeVisitId !== visitId) return;
+    refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     printBtn.disabled = !hasPermission("print_reports");
     viewReportBtn.disabled = !hasPermission("view_reports");
     showMessage("techMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);
@@ -427,13 +437,17 @@ viewReportBtn.addEventListener("click", () => {
 patientFinalizeBtn.addEventListener("click", async () => {
   if (!activePatientVisitId) return;
   const visitId = activePatientVisitId;
+  const reportDates = getReportDisplayDateValues(document.getElementById('searchReportDates'));
+  const dateFields = document.getElementById('searchReportDates');
+  const dateSnapshot = { receivedAt: dateFields.querySelector('[data-report-received]').value, reportedAt: dateFields.querySelector('[data-report-reported]').value };
   const keyboard = patientFinalizeBtn.dataset.keyboardFinalize === 'true';
   delete patientFinalizeBtn.dataset.keyboardFinalize;
   patientFinalizeBtn.disabled = true;
   try {
     await savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId);
-    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST" });
+    const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (activePatientVisitId !== visitId) return;
+    refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     patientPrintBtn.disabled = !hasPermission("print_reports");
     patientViewReportBtn.disabled = !hasPermission("view_reports");
     showMessage("patientTechMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);

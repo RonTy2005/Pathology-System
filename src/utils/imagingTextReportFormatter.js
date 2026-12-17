@@ -42,7 +42,8 @@ function buildImagingTextReportHtml({ study, report, businessSettings = {}, digi
   const documentTitle = report.title || study.test_name || "Imaging Report";
   const patientHeader = buildImagingPatientHeader({
     study, businessName: businessSettings.businessName, qrCodeDataUrl, barcodeDataUrl,
-    reportedAt: report.finalized_at || report.updated_at,
+    receivedAt: report.display_received_at,
+    reportedAt: report.display_reported_at || report.finalized_at || report.updated_at,
   });
   const doctors = parseImagingReportDoctors(report.report_doctor_json);
   const signature = doctors.length ? doctors.map(doctor => `<div class="imaging-report-signature"><img src="${escapeHtml(doctor.signatureDataUrl)}" alt=""><strong>${escapeHtml(doctor.name)}</strong>${doctor.qualification ? `<span>${escapeHtml(doctor.qualification)}</span>` : ''}${doctor.registrationNo ? `<span>Reg. No: ${escapeHtml(doctor.registrationNo)}</span>` : ''}</div>`).join('') : '';

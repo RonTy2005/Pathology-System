@@ -9941,6 +9941,47 @@ test('FBS and PPBS supplies both entry fields even when an older pending visit u
   }
 });
 
+test('paired biochemistry tests are created once and preserve existing lab formats', async () => {
+  const { ensurePairedBiochemistryTests } = require('../src/db/init');
+  const db = await fixture();
+  try {
+    await db.run('ALTER TABLE tests ADD COLUMN price REAL');
+    await db.run('ALTER TABLE tests ADD COLUMN turnaround_hours INTEGER');
+    await db.run('ALTER TABLE tests ADD COLUMN created_at TEXT');
+    await db.run('INSERT INTO tests (id,name,code,category,sample_type,price) VALUES (12020,?,?,?,?,?)', ['Urea and Creatinine', 'LOCAL_UC', 'Biochemistry', 'Serum', 250]);
+    await db.run('INSERT INTO test_parameters (test_id,parameter_name,unit,normal_range,entry_mode,display_order) VALUES (12020,?,?,?,?,?)', ['Lab custom field', 'unit', 'lab range', 'manual', 1]);
+    await ensurePairedBiochemistryTests(db);
+    await ensurePairedBiochemistryTests(db);
+    const created = await db.all("SELECT id FROM tests WHERE code = 'AMYLASE_LIPASE'");
+    assert.equal(created.length, 1);
+    assert.deepEqual((await db.all('SELECT parameter_name FROM test_parameters WHERE test_id = ? ORDER BY display_order', [created[0].id])).map(row => row.parameter_name), ['Amylase', 'Lipase']);
+    assert.equal((await db.get('SELECT price FROM tests WHERE id = 12020')).price, 250);
+    assert.equal((await db.get('SELECT parameter_name FROM test_parameters WHERE test_id = 12020')).parameter_name, 'Lab custom field');
+    assert.equal((await db.get("SELECT count(*) AS count FROM tests WHERE code = 'UREA_CREATININE'")).count, 0);
+  } finally { await db.close(); }
+});
+
+test('paired biochemistry reports display both results and honour excluded parameters', () => {
+  for (const [name, code, names] of [
+    ['Amylase & Lipase', 'AMYLASE_LIPASE', ['Amylase', 'Lipase']],
+    ['Urea & Creatinine', 'UREA_CREATININE', ['Urea', 'Creatinine']],
+  ]) {
+    const fields = getFallbackReportParameters({name, code});
+    assert.deepEqual(fields.map(field => field.parameterName), names);
+    const report = sampleReport({name, code, category:'Biochemistry', sample_type:'Serum', parameters: fields.map((field, index) => ({parameter_name:field.parameterName, unit:field.unit, normal_range:field.normalRange, value:index ? '22.5' : '11.5'}))});
+    const html = buildReportHtml(report);
+    assert.match(html, /11\.5/);
+    assert.match(html, /22\.5/);
+    const description = code === 'AMYLASE_LIPASE' ? 'amylase-lipase-pair' : 'urea-creatinine-pair';
+    assert.ok(html.includes(`data-report-content="${description}"`));
+    report.tests[0].parameters[0].include_in_report = 0;
+    const filtered = buildReportHtml(report);
+    assert.doesNotMatch(filtered, /11\.5/);
+    assert.match(filtered, /22\.5/);
+    assert.ok(filtered.includes(`data-report-content="${description}"`));
+  }
+});
+
 test('standard LFT removes GGTP from its editable schema while LFT with GGT retains it', async () => {
   const db = await fixture();
   try {

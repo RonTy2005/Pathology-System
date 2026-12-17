@@ -30,6 +30,13 @@ function getFallbackReportParameters(test = {}) {
   const normalizedName = normalizeSchemaName(test.name);
   const normalizedCode = normalizeSchemaName(test.code);
 
+  if (normalizedCode === 'amylaselipase' || ['amylaseandlipase', 'lipaseandamylase', 'amylaselipase', 'lipaseamylase'].includes(normalizedName)) {
+    return [createParameter('Amylase', { unit: 'U/L' }), createParameter('Lipase', { unit: 'U/L' })];
+  }
+  if (normalizedCode === 'ureacreatinine' || ['ureaandcreatinine', 'creatinineandurea', 'ureacreatinine', 'creatinineurea'].includes(normalizedName)) {
+    return [createParameter('Urea', { unit: 'mg/dL' }), createParameter('Creatinine', { unit: 'mg/dL' })];
+  }
+
   if (["urineculture", "urineculturesensitivity", "urinecultureandsensitivity", "urineculturecs"].includes(normalizedName) || normalizedCode === "urineculture") {
     return [
       createParameter("Culture, Urine"),

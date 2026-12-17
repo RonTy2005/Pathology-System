@@ -91,6 +91,20 @@ async function main() {
       form.remove();return {age,gender,source,doctor,test,discount,paid,mode,arrowPrevented:arrow.defaultPrevented};
     })()`);
     assert.deepEqual(registrationFlow,{age:'patientGender',gender:'registrationTime',source:'doctorSearch',doctor:'testSearch',test:'discount',discount:'amountPaid',paid:'paymentMode',mode:'Generate bill',arrowPrevented:false});
+    const reportDates = await win.webContents.executeJavaScript(`(() => {
+      const holder=document.createElement('div');document.body.append(holder);
+      const registered='2020-01-02T03:00:00.000Z';renderReportDateControls(holder,null,true,{created_at:registered});
+      const received=holder.querySelector('[data-report-received]'),reported=holder.querySelector('[data-report-reported]');
+      const defaults={received:received.value,expectedReceived:reportDateInputValue(registered),reported:reported.value,expectedReported:reportDateInputValue(new Date()),unchanged:getReportDisplayDateValues(holder)};
+      reported.value='2020-02-03T08:30';const edited=getReportDisplayDateValues(holder);
+      const snapshot={receivedAt:received.value,reportedAt:reported.value};refreshFinalizedReportDates(holder,{display_received_at:null,display_reported_at:edited.reportedAt,finalized_at:'2026-01-01 10:00:00'},snapshot);
+      const result={defaults,edited,expectedEdited:new Date('2020-02-03T08:30').toISOString(),afterSave:getReportDisplayDateValues(holder)};holder.remove();return result;
+    })()`);
+    assert.equal(reportDates.defaults.received,reportDates.defaults.expectedReceived);
+    assert.equal(reportDates.defaults.reported,reportDates.defaults.expectedReported);
+    assert.deepEqual(reportDates.defaults.unchanged,{});
+    assert.deepEqual(reportDates.edited,{reportedAt:reportDates.expectedEdited});
+    assert.deepEqual(reportDates.afterSave,{});
     const keyboardFlow = await win.webContents.executeJavaScript(`(() => {
       const section=document.createElement('section');section.innerHTML='<div id="forms"><form data-result-form><label data-parameter-row><input value="A"></label><label data-parameter-row><input value="B"></label><button type="submit">Save</button></form><form data-result-form><label data-parameter-row><input value="C"></label><button type="submit">Save</button></form></div><button id="finish">Finalize</button>';document.body.append(section);
       const forms=Array.from(section.querySelectorAll('form')),finish=section.querySelector('#finish');let saves=0;

@@ -908,12 +908,14 @@
     const bodyMarkup = editorMarkup(report.reportText);
     const patientHeader = buildImagingPatientHeader({
       study, businessName: header.businessName, qrCodeDataUrl: header.qrCodeDataUrl,
-      barcodeDataUrl: header.barcodeDataUrl, reportedAt: report.status === "finalized" ? report.finalizedAt : null,
+      barcodeDataUrl: header.barcodeDataUrl, receivedAt: report.receivedAt, reportedAt: report.reportedAt || (report.status === "finalized" ? report.finalizedAt : new Date()),
     });
     editor.innerHTML = `
       <div class="imaging-editor-status"><span id="imagingEditorStatus" class="status-pill ${report.status === "finalized" ? "done" : "pending"}">${status}</span>${document.getElementById("diagnosticModalityFilter") ? `<strong>${escapeHtml(study.test_name)}</strong>` : ""}<span id="imagingTextReportMessage" role="status"></span></div>
       ${hasSavedPadSpacing ? "" : '<p class="imaging-pad-layout-warning" role="status">The server sent no saved pad spacing. Restart LabShield Server and reopen this report to apply Business Settings.</p>'}
       <fieldset class="imaging-doctor-selection"><legend>Reporting doctor signatures</legend><small>Select the signatures appropriate for this report.</small><div id="imagingReportDoctors" class="imaging-doctor-choices">${doctorChoicesMarkup()}</div></fieldset>
+      <div class="inline-grid"><label class="field"><span>Received on</span><input type="datetime-local" id="imagingReceivedAt" data-auto="${report.receivedAt ? 'false' : 'true'}" value="${escapeHtml(reportDateInputValue(report.receivedAt || study.registered_at))}"></label><label class="field"><span>Reported on</span><input type="datetime-local" id="imagingReportedAt" data-auto="${report.reportedAt ? 'false' : 'true'}" value="${escapeHtml(reportDateInputValue(report.reportedAt || (report.status === 'finalized' ? report.finalizedAt : new Date())))}"></label></div>
+      <p class="helper">Defaults to the registration and reporting times. You can edit either date.</p>
       ${renderRibbon()}
       <div class="imaging-editor-surface">
       <div class="imaging-editor-ruler" role="group" aria-label="Paragraph indents"><div class="imaging-ruler-scale">
@@ -932,6 +934,18 @@
       <div class="imaging-editor-footer"><span>A4 · <span id="imagingEditorPageCount">1 page</span></span><span id="imagingEditorWordCount"></span></div>`;
     syncSaveControls(editor);
     wireEditor(editor, letterhead);
+    const updateDates = () => {
+      const dates = imagingReportDates(editor);
+      editor.querySelector('[data-imaging-received-label]').textContent = dates.receivedAt ? 'Received on:' : 'Registered on:';
+      editor.querySelector('[data-imaging-received-at]').textContent = formatPatientHeaderDate(dates.receivedAt || study.registered_at);
+      editor.querySelector('[data-imaging-reported-at]').textContent = formatPatientHeaderDate(dates.reportedAt || (state.report?.status === 'finalized' ? state.report.finalizedAt : null));
+    };
+    for (const id of ['#imagingReceivedAt', '#imagingReportedAt']) editor.querySelector(id).addEventListener('change', event => { event.target.dataset.auto = event.target.value ? 'false' : 'true'; updateDates(); });
+  }
+
+  function imagingReportDates(editor, forSave = false) {
+    const convert = id => { const input = editor.querySelector(id); const value = input?.value; return value && !(forSave && input.dataset.auto === 'true') ? new Date(value).toISOString() : null; };
+    return { receivedAt: convert('#imagingReceivedAt'), reportedAt: convert('#imagingReportedAt') };
   }
 
   function syncSaveControls(editor) {
@@ -960,6 +974,7 @@
     const originalMarkup = reportBodyMarkup(body);
     const reportText = encodeMarkup(originalMarkup);
     const reportDoctorSelections = Array.from(editor.querySelectorAll('[data-imaging-doctor]:checked'), input => input.value);
+    const dates = imagingReportDates(editor, true);
     if (reportText.length > MAX_LENGTH) {
       message.textContent = "This report is too long to save. Shorten the text or remove some formatting.";
       return;
@@ -974,14 +989,16 @@
     editor.querySelector("#finalizeImagingTextReport").disabled = true;
     message.textContent = status === "finalized" ? "Saving final report…" : "Saving draft…";
     try {
-      const data = await API.request(`/api/visits/tests/${study.id || study.visit_test_id}/imaging-text-report`, { method: "PUT", body: JSON.stringify({ title: state.report?.title || "", reportText, status, reportDoctorSelections }) });
+      const data = await API.request(`/api/visits/tests/${study.id || study.visit_test_id}/imaging-text-report`, { method: "PUT", body: JSON.stringify({ title: state.report?.title || "", reportText, status, reportDoctorSelections, ...dates }) });
       if (state.study === study) {
         const currentSelections = Array.from(editor.querySelectorAll('[data-imaging-doctor]:checked'), input => input.value);
         const unchanged = JSON.stringify(currentSelections) === JSON.stringify(reportDoctorSelections);
         state.report = data.report;
         if (unchanged) editor.querySelector('#imagingReportDoctors').innerHTML = doctorChoicesMarkup();
         const finalized = data.report.status === "finalized";
-        editor.querySelector("[data-imaging-reported-at]").textContent = formatPatientHeaderDate(finalized ? data.report.finalizedAt : null);
+        const reportedInput = editor.querySelector('#imagingReportedAt');
+        if (finalized && reportedInput.dataset.auto === 'true') reportedInput.value = reportDateInputValue(data.report.finalizedAt);
+        editor.querySelector("[data-imaging-reported-at]").textContent = formatPatientHeaderDate(dates.reportedAt || (finalized ? data.report.finalizedAt : null));
         if (reportBodyMarkup(body) !== originalMarkup) {
           message.textContent = "Saved. Changes made during the save are still unsaved.";
         } else {
@@ -1008,6 +1025,7 @@
       finalized: state.report?.status === "finalized",
       reportText: encodeMarkup(reportBodyMarkup(body)),
       reportDoctorSelections: Array.from(document.querySelectorAll('#imagingReportDoctors [data-imaging-doctor]:checked'), input => input.value),
+      ...imagingReportDates(document.getElementById('imagingReportEditor')),
     };
   }
 
@@ -1046,7 +1064,7 @@
           }
           const output = await API.request(`/api/visits/tests/${snapshot.studyId}/imaging-text-report/output`, {
             method: "POST",
-            body: JSON.stringify({ action, includeLetterhead, reportText: snapshot.reportText, reportDoctorSelections: snapshot.reportDoctorSelections }),
+            body: JSON.stringify({ action, includeLetterhead, reportText: snapshot.reportText, reportDoctorSelections: snapshot.reportDoctorSelections, receivedAt: snapshot.receivedAt, reportedAt: snapshot.reportedAt }),
           });
           if (action === "print") {
             await printAuthorizedReport(popup, output.html);
