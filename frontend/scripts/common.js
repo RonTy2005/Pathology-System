@@ -988,6 +988,9 @@ function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null, 
           try {
             await options.preparePreviewPrint();
             if (popup.closed) return;
+            // Preview HTML is intentionally read-only for users who cannot
+            // print. The permission-checked print action enables its print CSS.
+            popup.document.body.classList.remove('report-read-only');
             popup.addEventListener('afterprint', () => {
               popup.close();
               window.focus();
@@ -995,15 +998,17 @@ function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null, 
             }, { once: true });
             popup.focus(); popup.print();
           } catch (error) {
+            if (!popup.closed) popup.document.body.classList.add('report-read-only');
             popup.alert(error?.message || 'Unable to print the report.');
           } finally { printing = false; if (!popup.closed) button.disabled = false; }
         };
         button.addEventListener('click', print);
-        popup.document.addEventListener('keydown', event => {
+        // Capture on the window before the read-only document's Ctrl+P guard.
+        popup.addEventListener('keydown', event => {
           const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'p';
           const enter = event.key === 'Enter' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.target?.closest?.('button, a, input, textarea, select, [contenteditable="true"]');
           if ((!shortcut && !enter) || event.repeat || event.isComposing) return;
-          event.preventDefault(); print();
+          event.preventDefault(); event.stopPropagation(); print();
         }, true);
       }
       if (typeof options.onEnterPrint === 'function') {
