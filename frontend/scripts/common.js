@@ -136,6 +136,52 @@ function bindNewVisitEnterNavigation(form) {
   });
 }
 
+// Tab moves to the previous entry field; Enter advances where a form has not
+// supplied its own handling. Buttons and rich-text editors keep native keys.
+function bindEntryFieldKeyboardNavigation(root = document) {
+  if (root.documentElement?.dataset.entryFieldKeyboardBound === 'true') return;
+  if (root.documentElement) root.documentElement.dataset.entryFieldKeyboardBound = 'true';
+  root.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== 'Tab' && event.key !== 'Enter') return;
+    const target = event.target;
+    if (!target?.matches?.('input:not([type="hidden"]), textarea, select, button')) return;
+    if (event.key === 'Enter' && target.matches('textarea, button, input[type="file"], input[type="checkbox"], input[type="radio"], input[type="button"], input[type="submit"], input[type="reset"]')) return;
+    const resultDetails = target.closest('#resultsVisitDetails, #visitDetails, #patientVisitDetails');
+    const scope = resultDetails?.closest('article') || resultDetails || target.closest('form') || target.closest('article, section');
+    if (!scope) return;
+    const fields = Array.from(scope.querySelectorAll('input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), textarea, select'))
+      .filter(field => !field.disabled && !field.readOnly && !field.closest('[hidden], [inert]') && field.getClientRects().length);
+    const index = fields.indexOf(target);
+    const next = event.key === 'Tab'
+      ? fields.filter(field => Boolean(field.compareDocumentPosition(target) & 4)).pop()
+      : fields[index + 1];
+    if (!next || (event.key === 'Enter' && index < 0)) return;
+    event.preventDefault();
+    next.focus();
+    if (next.matches('input[type="text"], input[type="number"], input[type="tel"], input:not([type])')) next.select?.();
+  });
+}
+
+function armNextReportEntry(container) {
+  if (!container) return;
+  if (container.dataset.nextReportEntryBound !== 'true') {
+    container.dataset.nextReportEntryBound = 'true';
+    container.addEventListener('keydown', event => {
+      if (event.target !== container || event.key !== 'Enter' || event.repeat || event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+      const field = Array.from(container.querySelectorAll('[data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea'))
+        .find(input => !input.disabled && !input.readOnly && input.getClientRects().length);
+      if (!field) return;
+      event.preventDefault();
+      field.focus();
+    });
+  }
+  container.tabIndex = -1;
+  container.focus();
+}
+
+bindEntryFieldKeyboardNavigation();
+
 const DEFAULT_BUSINESS_NAME = "Your Diagnostic Centre";
 let currentBusinessName = DEFAULT_BUSINESS_NAME;
 
@@ -928,6 +974,38 @@ function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null, 
       popup.document.open();
       popup.document.write(html);
       popup.document.close();
+      if (typeof options.preparePreviewPrint === 'function') {
+        let printing = false;
+        const style = popup.document.createElement('style');
+        style.textContent = '.lab-preview-print{position:fixed;right:20px;bottom:20px;z-index:99999;padding:11px 18px;border:0;border-radius:8px;background:#087f73;color:white;font:600 14px Arial,sans-serif;cursor:pointer;box-shadow:0 3px 14px #0003}@media print{.lab-preview-print{display:none!important}}';
+        popup.document.head.appendChild(style);
+        const button = popup.document.createElement('button');
+        button.type = 'button'; button.className = 'lab-preview-print'; button.textContent = 'Print report';
+        popup.document.body.appendChild(button);
+        const print = async () => {
+          if (printing) return;
+          printing = true; button.disabled = true;
+          try {
+            await options.preparePreviewPrint();
+            if (popup.closed) return;
+            popup.addEventListener('afterprint', () => {
+              popup.close();
+              window.focus();
+              options.afterPreviewPrint?.();
+            }, { once: true });
+            popup.focus(); popup.print();
+          } catch (error) {
+            popup.alert(error?.message || 'Unable to print the report.');
+          } finally { printing = false; if (!popup.closed) button.disabled = false; }
+        };
+        button.addEventListener('click', print);
+        popup.document.addEventListener('keydown', event => {
+          const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'p';
+          const enter = event.key === 'Enter' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.target?.closest?.('button, a, input, textarea, select, [contenteditable="true"]');
+          if ((!shortcut && !enter) || event.repeat || event.isComposing) return;
+          event.preventDefault(); print();
+        }, true);
+      }
       if (typeof options.onEnterPrint === 'function') {
         let printing = false;
         popup.document.addEventListener('keydown', async (event) => {
@@ -941,6 +1019,13 @@ function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null, 
       }
     })
     .catch(error => { printFrame?.remove(); popup?.close(); alert(error?.message || "Unable to open report"); });
+}
+
+function findNextPendingResultVisit(list, currentVisitId) {
+  const visits = Array.from(list?.querySelectorAll('[data-visit-id]') || []);
+  const current = visits.findIndex(item => String(item.dataset.visitId) === String(currentVisitId));
+  const ordered = current < 0 ? visits : visits.slice(current + 1).concat(visits.slice(0, current));
+  return ordered.find(item => item.dataset.visitStatus !== 'reported') || null;
 }
 
 function openHtmlBill(visitId, shouldPrint = false, existingPopup = null) {

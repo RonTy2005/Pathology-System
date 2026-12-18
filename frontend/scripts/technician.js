@@ -47,6 +47,9 @@ const patientSaveAllResultsBtn = document.getElementById("patientSaveAllResultsB
 const patientFinalizeBtn = document.getElementById("patientFinalizeBtn");
 const patientPrintBtn = document.getElementById("patientPrintBtn");
 const patientViewReportBtn = document.getElementById("patientViewReportBtn");
+const nextReportBtn = document.getElementById('nextReportBtn');
+const patientNextReportBtn = document.getElementById('patientNextReportBtn');
+for (const button of [nextReportBtn, patientNextReportBtn]) if (button && !hasPermission('enter_blood_results')) button.hidden = true;
 for (const button of [printBtn, patientPrintBtn]) {
   if (button && !hasPermission("print_reports")) button.style.display = "none";
 }
@@ -82,7 +85,7 @@ async function loadAssignedVisits(search = "") {
   visitsContainer.innerHTML = filteredVisits
     .map(
       (visit) => `
-        <button class="result-btn" data-visit-id="${visit.id}" type="button">
+        <button class="result-btn" data-visit-id="${visit.id}" data-visit-status="${escapeHtml(visit.status || '')}" type="button">
           <strong>${visit.bill_no} • ${visit.patient_name}</strong><br />
           <span>${visit.tests || "No pathology tests"} • ${visit.status}</span>
         </button>
@@ -122,7 +125,7 @@ async function loadPatientVisits(search = "", dateFrom = "", dateTo = "") {
   patientSearchResults.innerHTML = filteredVisits
     .map(
       (visit) => `
-        <button class="result-btn" data-visit-id="${visit.id}" type="button">
+        <button class="result-btn" data-visit-id="${visit.id}" data-visit-status="${escapeHtml(visit.status || '')}" type="button">
           <strong>${visit.bill_no} • ${visit.patient_name}</strong><br />
           <span>${visit.tests || "No pathology tests"} • ${visit.status} • ${formatDate(visit.created_at)}</span>
         </button>
@@ -178,7 +181,7 @@ async function loadVisit(visitId) {
   showSelectedResultPatient(document.getElementById('assignedSelectedPatient'), null);
   document.getElementById('assignedReportDates').hidden = true;
   visitDetails.textContent = 'Loading patient details…';
-  for (const button of [saveAllResultsBtn, finalizeBtn, printBtn, viewReportBtn]) button.disabled = true;
+  for (const button of [saveAllResultsBtn, finalizeBtn, printBtn, viewReportBtn, nextReportBtn]) button.disabled = true;
   const data = await API.request(`/api/visits/${visitId}`);
   if (request !== assignedVisitRequest) return;
   const reportData = await API.request(`/api/visits/${visitId}/report`).catch(() => null);
@@ -269,6 +272,7 @@ async function loadVisit(visitId) {
 
   printBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   viewReportBtn.disabled = !hasPermission("view_reports") || !reportData?.report;
+  nextReportBtn.disabled = !hasPermission('enter_blood_results') || !reportData?.report?.finalized;
 }
 
 async function loadPatientVisit(visitId) {
@@ -278,7 +282,7 @@ async function loadPatientVisit(visitId) {
   showSelectedResultPatient(document.getElementById('searchSelectedPatient'), null);
   document.getElementById('searchReportDates').hidden = true;
   patientVisitDetails.textContent = 'Loading patient details…';
-  for (const button of [patientSaveAllResultsBtn, patientFinalizeBtn, patientPrintBtn, patientViewReportBtn]) button.disabled = true;
+  for (const button of [patientSaveAllResultsBtn, patientFinalizeBtn, patientPrintBtn, patientViewReportBtn, patientNextReportBtn]) button.disabled = true;
   const data = await API.request(`/api/visits/${visitId}`);
   if (request !== patientVisitRequest) return;
   const reportData = await API.request(`/api/visits/${visitId}/report`).catch(() => null);
@@ -369,6 +373,7 @@ async function loadPatientVisit(visitId) {
 
   patientPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   patientViewReportBtn.disabled = !hasPermission("view_reports") || !reportData?.report;
+  patientNextReportBtn.disabled = !hasPermission('enter_blood_results') || !reportData?.report?.finalized;
 }
 
 document.getElementById("techVisitSearch").addEventListener("input", (event) => {
@@ -406,6 +411,7 @@ finalizeBtn.addEventListener("click", async () => {
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     printBtn.disabled = !hasPermission("print_reports");
     viewReportBtn.disabled = !hasPermission("view_reports");
+    nextReportBtn.disabled = !hasPermission('enter_blood_results');
     showMessage("techMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);
     if (keyboard && !viewReportBtn.disabled && viewReportBtn.offsetParent !== null) viewReportBtn.focus();
     await loadAssignedVisits();
@@ -430,7 +436,11 @@ printBtn.addEventListener("click", () => printTechnicianVisit());
 viewReportBtn.addEventListener("click", () => {
   if (activeVisitId && hasPermission("view_reports")) {
     const visitId = activeVisitId;
-    openHtmlReport(visitId, false, null, { beforeLoad: () => savePendingResultAdditionalText(visitDetails, saveResultForm, visitId), onEnterPrint: hasPermission('print_reports') ? () => printTechnicianVisit(visitId) : null });
+    openHtmlReport(visitId, false, null, {
+      beforeLoad: () => savePendingResultAdditionalText(visitDetails, saveResultForm, visitId),
+      preparePreviewPrint: hasPermission('print_reports') ? () => API.request(`/api/visits/${visitId}/print`, { method: 'POST' }) : null,
+      afterPreviewPrint: () => { if (String(activeVisitId) === String(visitId) && !nextReportBtn.disabled) nextReportBtn.focus(); },
+    });
   }
 });
 
@@ -450,6 +460,7 @@ patientFinalizeBtn.addEventListener("click", async () => {
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     patientPrintBtn.disabled = !hasPermission("print_reports");
     patientViewReportBtn.disabled = !hasPermission("view_reports");
+    patientNextReportBtn.disabled = !hasPermission('enter_blood_results');
     showMessage("patientTechMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);
     if (keyboard && !patientViewReportBtn.disabled && patientViewReportBtn.offsetParent !== null) patientViewReportBtn.focus();
     reloadPatientVisits();
@@ -474,9 +485,28 @@ patientPrintBtn.addEventListener("click", () => printPatientTechnicianVisit());
 patientViewReportBtn.addEventListener("click", () => {
   if (activePatientVisitId && hasPermission("view_reports")) {
     const visitId = activePatientVisitId;
-    openHtmlReport(visitId, false, null, { beforeLoad: () => savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId), onEnterPrint: hasPermission('print_reports') ? () => printPatientTechnicianVisit(visitId) : null });
+    openHtmlReport(visitId, false, null, {
+      beforeLoad: () => savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId),
+      preparePreviewPrint: hasPermission('print_reports') ? () => API.request(`/api/visits/${visitId}/print`, { method: 'POST' }) : null,
+      afterPreviewPrint: () => { if (String(activePatientVisitId) === String(visitId) && !patientNextReportBtn.disabled) patientNextReportBtn.focus(); },
+    });
   }
 });
+
+function attachNextTechnicianReport(button, list, getVisitId, load, details, messageId) {
+  button.addEventListener('click', async () => {
+    const next = findNextPendingResultVisit(list, getVisitId());
+    if (!next) { showMessage(messageId, 'No more pending reports in this list.'); return; }
+    button.disabled = true;
+    try {
+      await load(next.dataset.visitId);
+      armNextReportEntry(details);
+      showMessage(messageId, 'Next patient selected. Press Enter to start entering results.');
+    } catch (error) { showMessage(messageId, error.message || 'Unable to open the next report.', true); button.disabled = false; }
+  });
+}
+attachNextTechnicianReport(nextReportBtn, visitsContainer, () => activeVisitId, loadVisit, visitDetails, 'techMessage');
+attachNextTechnicianReport(patientNextReportBtn, patientSearchResults, () => activePatientVisitId, loadPatientVisit, patientVisitDetails, 'patientTechMessage');
 
 saveAllResultsBtn.addEventListener("click", async () => {
   if (!activeVisitId) return;

@@ -2330,6 +2330,8 @@ const resultsSaveAllBtn = document.getElementById("resultsSaveAllBtn");
 const resultsFinalizeBtn = document.getElementById("resultsFinalizeBtn");
 const resultsPrintBtn = document.getElementById("resultsPrintBtn");
 const resultsViewReportBtn = document.getElementById("resultsViewReportBtn");
+const resultsNextReportBtn = document.getElementById("resultsNextReportBtn");
+if (resultsNextReportBtn && !hasPermission('enter_blood_results')) resultsNextReportBtn.hidden = true;
 if (resultsPrintBtn && !hasPermission("print_reports")) {
   resultsPrintBtn.style.display = "none";
 }
@@ -2364,7 +2366,7 @@ async function loadResultsVisits(search = "", dateFrom = "", dateTo = "") {
   resultsSearchResults.innerHTML = filteredVisits
     .map(
       (visit) => `
-        <button type="button" class="list-item result-visit-option" data-visit-id="${visit.id}" style="position: relative; cursor: pointer;">
+        <button type="button" class="list-item result-visit-option" data-visit-id="${visit.id}" data-visit-status="${escapeHtml(visit.status || '')}" style="position: relative; cursor: pointer;">
           <div style="position: absolute; top: 18px; right: 18px; width: 12px; height: 12px; border-radius: 50%; background-color: ${visit.status === 'reported' ? 'var(--primary)' : 'var(--danger)'}; box-shadow: 0 0 8px 1px ${visit.status === 'reported' ? 'var(--primary)' : 'var(--danger)'};" title="${visit.status === 'reported' ? 'Report Ready' : 'Report Not Ready'}"></div>
           <div style="padding-right: 20px;">
             <strong>${escapeHtml(visit.bill_no)} • ${escapeHtml(visit.patient_name)}</strong><br />
@@ -2485,6 +2487,7 @@ async function loadResultsVisit(visitId) {
   resultsFinalizeBtn.disabled = !hasPermission("finalize_reports");
   resultsPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   resultsViewReportBtn.disabled = !canViewReports || !reportData?.report?.finalized;
+  resultsNextReportBtn.disabled = !hasPermission('enter_blood_results') || !reportData?.report?.finalized;
 }
 
 async function saveResultsForm(form) {
@@ -2547,6 +2550,7 @@ resultsFinalizeBtn.addEventListener("click", async () => {
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     resultsPrintBtn.disabled = !hasPermission("print_reports");
     resultsViewReportBtn.disabled = !hasPermission("view_reports");
+    resultsNextReportBtn.disabled = !hasPermission('enter_blood_results');
     showMessage("resultsMessage", `Report finalized${data.doctorCreated ? ` • ${data.doctor.name} was added to Doctor Setup.` : ""}`);
     if (keyboard && !resultsViewReportBtn.disabled && resultsViewReportBtn.offsetParent !== null) resultsViewReportBtn.focus();
     reloadResultsVisits();
@@ -2572,8 +2576,25 @@ resultsPrintBtn.addEventListener("click", () => printResultsVisit());
 resultsViewReportBtn.addEventListener("click", () => {
   if (activeResultsVisitId && hasPermission("view_reports")) {
     const visitId = activeResultsVisitId;
-    openHtmlReport(visitId, false, null, { beforeLoad: () => savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId), onEnterPrint: hasPermission('print_reports') ? () => printResultsVisit(visitId) : null });
+    openHtmlReport(visitId, false, null, {
+      beforeLoad: () => savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId),
+      preparePreviewPrint: hasPermission('print_reports') ? async () => {
+        await API.request(`/api/visits/${visitId}/print`, { method: 'POST' });
+      } : null,
+      afterPreviewPrint: () => { if (String(activeResultsVisitId) === String(visitId) && !resultsNextReportBtn.disabled) resultsNextReportBtn.focus(); },
+    });
   }
+});
+
+resultsNextReportBtn.addEventListener('click', async () => {
+  const next = findNextPendingResultVisit(resultsSearchResults, activeResultsVisitId);
+  if (!next) { showMessage('resultsMessage', 'No more pending reports in this list.'); return; }
+  resultsNextReportBtn.disabled = true;
+  try {
+    await loadResultsVisit(next.dataset.visitId);
+    armNextReportEntry(resultsVisitDetails);
+    showMessage('resultsMessage', 'Next patient selected. Press Enter to start entering results.');
+  } catch (error) { showMessage('resultsMessage', error.message || 'Unable to open the next report.', true); resultsNextReportBtn.disabled = false; }
 });
 
 resultsSaveAllBtn.addEventListener("click", async () => {
