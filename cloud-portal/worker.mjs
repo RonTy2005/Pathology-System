@@ -1,4 +1,9 @@
 import { snapshotDeadline } from './retention.mjs';
+import { handleManagementAuth, cleanupManagementAuth } from './management-auth.mjs';
+import { publishMonitoring, readMonitoring } from './management-monitoring.mjs';
+import { handleAccounts } from './management-accounts.mjs';
+import { handleOwnerManagement } from './management-owner.mjs';
+import { readCases } from './management-cases.mjs';
 
 // The legacy LAB_CREDENTIALS secret remains supported for the initial pilot.
 // New installations enroll independent credentials, storing only their hashes.
@@ -115,9 +120,24 @@ export async function cleanupExpired(env, now = Date.now()) {
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(cleanupExpired(env));
+    if (env.MANAGEMENT_ENABLED === '1') ctx.waitUntil(cleanupManagementAuth(env));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/management/')) {
+      if (env.MANAGEMENT_ENABLED !== '1') return reply(503, { message: 'Staff sign-in is not available yet.' });
+      if (url.pathname === '/api/management/monitoring' && request.method === 'GET') return readMonitoring(request, env);
+      if (url.pathname === '/api/management/cases' && request.method === 'GET') return readCases(request, env);
+      if (url.pathname === '/api/management/accounts') return handleAccounts(request, env);
+      if (['/api/management/labs','/api/management/licenses','/api/management/payments'].includes(url.pathname)) return handleOwnerManagement(request, env);
+      return handleManagementAuth(request, env);
+    }
+    const monitoring = url.pathname.match(/^\/internal\/monitoring\/(lab_[a-f0-9]{32})$/);
+    if (monitoring && request.method === 'POST') {
+      if (env.MANAGEMENT_ENABLED !== '1') return reply(503, { message: 'Monitoring is not available yet.' });
+      if (!await authorized(request, env, monitoring[1])) return reply(403, { message: 'Forbidden' });
+      return publishMonitoring(request, env, monitoring[1]);
+    }
     const registration = url.pathname.match(/^\/internal\/labs\/(lab_[a-f0-9]{32})$/);
     if (registration && request.method === 'PUT') {
       // Enrollment is public so an installation can bootstrap without shipping

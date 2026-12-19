@@ -797,6 +797,16 @@ function protectPage(allowedRoles) {
   // Reception and Admin already expose the catalogue in their own navigation.
   // Give other permitted roles an in-workspace launcher for the same catalogue.
   const pageName = window.location.pathname.split("/").pop();
+  if (hasPermission('manage_users') && pageName !== 'admin.html') {
+    const sidebarNav = document.querySelector('.sidebar-nav');
+    if (sidebarNav && !sidebarNav.querySelector('[data-user-management-launcher]')) {
+      const link = document.createElement('a');
+      link.href = 'admin.html#window-employee-management';
+      link.dataset.userManagementLauncher = 'true';
+      link.textContent = 'User Management';
+      sidebarNav.appendChild(link);
+    }
+  }
   if (hasPermission("manage_tests")
     && !["admin.html", "reception.html", "test-catalog.html"].includes(pageName)) {
     const sidebarNav = document.querySelector(".sidebar-nav");
@@ -876,12 +886,14 @@ function getRoleHome(role, user) {
       if (hasPermission("enter_blood_results")) return "reception.html#results-entry";
       if (hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports") || hasPermission("share_whatsapp_pdf")) return "reception.html#reports";
       if (hasPermission("manage_tests")) return "reception.html#test-catalog";
+      if (hasPermission("manage_users")) return "admin.html#window-employee-management";
       if (user?.accessControls?.edit_patient_details) return "reception.html#patient-management";
       return "profile.html";
     case "blood_sample_technician":
       if (hasPermission("enter_blood_results")) return "reception.html#results-entry";
       if (hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports") || hasPermission("share_whatsapp_pdf")) return "reception.html#reports";
       if (hasPermission("manage_patients")) return "reception.html#new-visit";
+      if (hasPermission("manage_users")) return "admin.html#window-employee-management";
       return "profile.html";
     case "ct_technician": return "ct_technician.html";
     case "mri_technician": return "mri_technician.html";

@@ -1,10 +1,11 @@
 const express = require("express");
-const { all, get, run } = require("../db/helpers");
-const { allowPermissions, allowRoles } = require("../middleware/auth");
+const { all, get, run, transaction } = require("../db/helpers");
+const { allowPermissions } = require("../middleware/auth");
 const { hashPassword, refreshUserSessions, normalizeAccessControls, normalizePermissions } = require("../services/authService");
 const { logAction } = require("../services/logService");
-const { DEFAULT_SUPERADMIN_USERNAME, PERMISSIONS, ROLES } = require("../config/constants");
+const { DEFAULT_SUPERADMIN_USERNAME, PERMISSIONS, ROLES, isAdministrativeRole } = require("../config/constants");
 const { forTechnician } = require("../../frontend/scripts/diagnostic-modalities");
+const { linkStaffCollector } = require("../services/staffCollectorLink");
 
 const userRouter = express.Router();
 
@@ -30,7 +31,20 @@ function validateDiagnosticModalities(role, submitted, current) {
   return JSON.stringify(modalities);
 }
 
-userRouter.use(allowRoles(ROLES.ADMIN));
+function assertDelegatedUserAccess(actor, role, permissions, accessControls, modalities, current = null) {
+  if (isAdministrativeRole(actor.role)) return;
+  const denied = () => { const error = new Error('You can manage only your own staff role or an unassigned role, and cannot grant access you do not have'); error.statusCode = 403; throw error; };
+  if (current && ![actor.role, ROLES.NA].includes(current.role)) denied();
+  if (![actor.role, ROLES.NA].includes(role)) denied();
+  const ownPermissions = new Set(Array.isArray(actor.permissions) ? actor.permissions : []);
+  if (permissions.some(permission => !ownPermissions.has(permission))) denied();
+  if (Object.entries(accessControls).some(([key, allowed]) => allowed === true && actor.accessControls?.[key] !== true)) denied();
+  if (role === ROLES.DIAGNOSTIC_TECHNICIAN) {
+    const own = new Set(forTechnician(actor.role, actor.diagnosticModalities));
+    if (forTechnician(role, modalities).some(modality => !own.has(modality))) denied();
+  }
+}
+
 userRouter.use(allowPermissions(PERMISSIONS.MANAGE_USERS));
 
 userRouter.get("/", async (_req, res, next) => {
@@ -77,6 +91,8 @@ userRouter.get("/:id", async (req, res, next) => {
       return res.status(404).json({ message: "User not found" });
     }
 
+    const collector = await get(`SELECT s.collector_username, s.online_status, a.id AS associate_id, a.name AS associate_name
+      FROM staff_collector_links s JOIN associates a ON a.id = s.associate_id WHERE s.staff_user_id = ?`, [user.id]);
     res.json({
       user: {
         ...user,
@@ -84,6 +100,7 @@ userRouter.get("/:id", async (req, res, next) => {
         access_controls: normalizeAccessControls(user.role, user.access_controls),
         diagnostic_modalities: forTechnician(user.role, user.diagnostic_modalities),
         is_protected_system_admin: isProtectedDefaultAdmin(user),
+        collector: collector || null,
       },
     });
   } catch (error) {
@@ -105,6 +122,11 @@ userRouter.post("/", async (req, res, next) => {
 
     const normalizedPermissions = normalizePermissions(role, permissions);
     const normalizedAccessControls = normalizeAccessControls(role, accessControls);
+    assertDelegatedUserAccess(req.user, role, normalizedPermissions, normalizedAccessControls, diagnosticModalities);
+    const create = async () => {
+    if (await get('SELECT staff_user_id FROM staff_collector_links WHERE collector_username = ? COLLATE NOCASE', [username])) {
+      const error = new Error('Username is already reserved for a collector'); error.statusCode = 400; throw error;
+    }
     const created = await run(
       `INSERT INTO users (username, password, role, full_name, employee_code, joining_date, employment_title, permissions, access_controls, diagnostic_modalities, profile_image, id_card_updated_at, active, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)`,
@@ -130,6 +152,12 @@ userRouter.post("/", async (req, res, next) => {
       [created.id]
     );
 
+    let collector = null;
+    if (req.body.collectorSetup) {
+      collector = await linkStaffCollector({ run, get, userId: created.id, setup: req.body.collectorSetup, actor: req.user });
+      await logAction({ userId: req.user.id, action: 'staff_collector_linked', entityType: 'user', entityId: created.id,
+        meta: { associateId: collector.associateId, collectorUsername: collector.username, onlineStatus: 'pending' } });
+    }
     await logAction({
       userId: req.user.id,
       action: "user_created",
@@ -138,14 +166,16 @@ userRouter.post("/", async (req, res, next) => {
       meta: { username, role, fullName },
     });
 
-    res.status(201).json({
-      user: {
+    return {
         ...user,
         permissions: normalizePermissions(user.role, user.permissions),
         access_controls: normalizeAccessControls(user.role, user.access_controls),
         diagnostic_modalities: forTechnician(user.role, user.diagnostic_modalities),
-      },
-    });
+        collector,
+    };
+    };
+    const user = req.body.collectorSetup ? await transaction(create) : await create();
+    res.status(201).json({ user });
   } catch (error) {
     if (error.message.includes("UNIQUE")) {
       res.status(400).json({ message: "Username already exists" });
@@ -174,12 +204,16 @@ userRouter.patch("/:id", async (req, res, next) => {
       req.body.permissions ?? (convertingLegacyTechnician ? normalizePermissions(current.role, current.permissions) : current.permissions));
     const accessControls = normalizeAccessControls(role,
       req.body.accessControls ?? (convertingLegacyTechnician ? normalizeAccessControls(current.role, current.access_controls) : current.access_controls));
+    assertDelegatedUserAccess(req.user, role, permissions, accessControls, diagnosticModalities, current);
     const profileImage = Object.prototype.hasOwnProperty.call(req.body, "profileImage")
       ? req.body.profileImage
       : current.profile_image;
     const nextUsername = Object.prototype.hasOwnProperty.call(req.body, "username") && canRecoverUserCredentials(req.user)
       ? req.body.username
       : current.username;
+    if (nextUsername !== current.username && await get('SELECT staff_user_id FROM staff_collector_links WHERE collector_username = ? COLLATE NOCASE', [nextUsername])) {
+      return res.status(400).json({ message: 'Username is already reserved for a collector' });
+    }
     const nextPassword = req.body.password && canRecoverUserCredentials(req.user)
       ? hashPassword(req.body.password)
       : current.password;
@@ -239,6 +273,26 @@ userRouter.patch("/:id", async (req, res, next) => {
   }
 });
 
+userRouter.post('/:id/collector', async (req, res, next) => {
+  try {
+    const userId = Number(req.params.id);
+    const collector = await transaction(async () => {
+      const current = await get('SELECT * FROM users WHERE id = ?', [userId]);
+      if (!current) { const error = new Error('Employee not found'); error.statusCode = 404; throw error; }
+      assertDelegatedUserAccess(req.user, current.role, normalizePermissions(current.role, current.permissions),
+        normalizeAccessControls(current.role, current.access_controls), current.diagnostic_modalities, current);
+      const linked = await linkStaffCollector({ run, get, userId, setup: req.body, actor: req.user });
+      await logAction({ userId: req.user.id, action: 'staff_collector_linked', entityType: 'user', entityId: userId,
+        meta: { associateId: linked.associateId, collectorUsername: linked.username, onlineStatus: 'pending' } });
+      return linked;
+    });
+    res.status(201).json({ collector });
+  } catch (error) {
+    if (error.message.includes('UNIQUE')) return res.status(400).json({ message: 'The collector username or associate is already linked' });
+    next(error);
+  }
+});
+
 userRouter.delete("/:id", async (req, res, next) => {
   try {
     const userId = parseInt(req.params.id);
@@ -254,13 +308,22 @@ userRouter.delete("/:id", async (req, res, next) => {
     if (userToDelete.id === req.user.id) {
       return res.status(400).json({ message: "Cannot delete your own account" });
     }
+    assertDelegatedUserAccess(req.user, userToDelete.role,
+      normalizePermissions(userToDelete.role, userToDelete.permissions),
+      normalizeAccessControls(userToDelete.role, userToDelete.access_controls), userToDelete.diagnostic_modalities, userToDelete);
 
     // Perform permanent deletion. 
     // We disable foreign keys temporarily so that we can delete users who have created records (bills, logs, etc.).
     // The system uses LEFT JOINs for user lookups, so historical records will simply show 'N/A' or 'Deleted User' instead of crashing.
     await run("PRAGMA foreign_keys = OFF");
-    await run("DELETE FROM users WHERE id = ?", [userId]);
-    await run("PRAGMA foreign_keys = ON");
+    try {
+      await transaction(async () => {
+        await run("DELETE FROM staff_collector_links WHERE staff_user_id = ? AND online_status = 'pending'", [userId]);
+        await run("DELETE FROM users WHERE id = ?", [userId]);
+      });
+    } finally {
+      await run("PRAGMA foreign_keys = ON");
+    }
 
     await logAction({
       userId: req.user.id,

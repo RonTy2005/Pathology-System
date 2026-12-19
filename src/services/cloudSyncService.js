@@ -5,8 +5,9 @@ const { createCloudSnapshotBuilder } = require('./cloudSnapshot');
 const { createCloudSyncPump } = require('./cloudSyncPump');
 const { createCloudSyncTransport } = require('./cloudSyncTransport');
 const { createCloudSamplePreviewPublisher } = require('./cloudSamplePreview');
+const { createCloudMonitoringSync } = require('./cloudMonitoringSync');
 
-async function startCloudSyncService({ run, get, all, transaction, portalUrl, dependencies, buildSnapshot, readQueue, fetchImpl, intervalMs = 15000, onError = () => {} }) {
+async function startCloudSyncService({ run, get, all, transaction, portalUrl, dependencies, buildSnapshot, readQueue, fetchImpl, intervalMs = 15000, enableManagementMonitoring = false, onError = () => {} }) {
   const base = new URL(portalUrl);
   if (base.protocol !== 'https:' || base.username || base.password || base.pathname !== '/' || base.search || base.hash) throw new Error('Invalid cloud portal URL');
   const { labId, credential, startAfterVisitId } = await getOrCreateCloudInstallationIdentity({ run, get });
@@ -34,6 +35,23 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
   let running = false;
   let lastError = '';
   let lastSyncedAt = null;
+  let monitoring = null;
+  let monitoringStarted = false;
+  let monitoringLastSyncedAt = null;
+  let monitoringError = '';
+  async function flushMonitoring() {
+    if (!monitoring || !registered) return;
+    try {
+      const result = await monitoring.flush();
+      if (result.sent) { monitoringLastSyncedAt = new Date().toISOString(); monitoringError = ''; }
+    } catch (error) {
+      monitoringError = /HTTP 409/.test(String(error?.message))
+        ? 'Monitoring data conflicts with a newer cloud version. Check for a restored backup.'
+        : /HTTP 403/.test(String(error?.message))
+          ? 'This lab is not enabled for cloud monitoring.'
+          : 'Monitoring could not sync; it will retry.';
+    }
+  }
   const recordError = (error) => {
     lastError = Number.isSafeInteger(error?.remoteRevision)
       ? 'A cloud record is newer than this database. Check any restored backup before resolving the conflict.'
@@ -48,6 +66,7 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     let revocationFailed = false;
     try {
       if (!registered) { await enrollment.enroll(); registered = true; }
+      if (monitoring && !monitoringStarted) { monitoringStarted = true; flushMonitoring(); }
       for (const item of await queue.pendingRevocations()) {
         try { await revoke.revoke(item.token); await queue.acknowledgeRevocation(item.token); revoked += 1; }
         catch (error) { revocationFailed = true; await queue.retryRevocation(item.token, item.attempts); recordError(error); }
@@ -63,13 +82,23 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
       throw error;
     } finally { running = false; }
   }
+  let monitoringTimer;
+  if (enableManagementMonitoring) {
+    const transport = createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/monitoring/${labId}` });
+    monitoring = createCloudMonitoringSync({ run, get, sendSnapshot: transport.sendSnapshot });
+    await monitoring.initialize();
+    // Keep monitoring retries separate from the patient-report queue.
+    monitoringTimer = setInterval(() => { flushMonitoring(); }, 5 * 60 * 1000);
+    monitoringTimer.unref?.();
+  }
   const timer = setInterval(() => { flush().catch(onError); }, intervalMs);
   timer.unref?.();
   const visits = await all('SELECT patient_portal_token FROM visits WHERE id > ? AND patient_portal_token IS NOT NULL', [startAfterVisitId]);
   async function status() {
     const uploads = await get('SELECT COUNT(*) AS count FROM cloud_sync_queue WHERE visit_id > ? AND dirty = 1', [startAfterVisitId]);
     const removals = await get('SELECT COUNT(*) AS count FROM cloud_sync_revocations');
-    return { enabled: true, connected: registered, pendingUploads: uploads.count, pendingRemovals: removals.count, lastSyncedAt, message: lastError };
+    return { enabled: true, labId, connected: registered, pendingUploads: uploads.count, pendingRemovals: removals.count, lastSyncedAt, message: lastError,
+      ...(monitoring ? { monitoring: { lastSyncedAt: monitoringLastSyncedAt, message: monitoringError } } : {}) };
   }
   async function retryNow() {
     await run('UPDATE cloud_sync_queue SET next_attempt_at = 0 WHERE visit_id > ? AND dirty = 1', [startAfterVisitId]);
@@ -79,7 +108,7 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
   const publishSamplePreview = createCloudSamplePreviewPublisher({ baseUrl: base.origin, credential,
     enroll: () => enrollment.enroll(), sendSnapshot: sync.sendSnapshot });
   return { flush, retryNow, status, publishSamplePreview, startSamplePreview: publishSamplePreview.start,
-    samplePreviewStatus: publishSamplePreview.status, stop: () => clearInterval(timer), labId, startAfterVisitId, tokens: visits.map((visit) => visit.patient_portal_token) };
+    samplePreviewStatus: publishSamplePreview.status, stop: () => { clearInterval(timer); if (monitoringTimer) clearInterval(monitoringTimer); }, labId, startAfterVisitId, tokens: visits.map((visit) => visit.patient_portal_token) };
 }
 
 module.exports = { startCloudSyncService };

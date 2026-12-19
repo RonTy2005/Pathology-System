@@ -203,6 +203,25 @@ async function createTables() {
 
   await ensureColumn("associates", "commission_percent", "REAL DEFAULT 0");
 
+  // A collector login is reserved for a staff member and explicitly linked
+  // to one associate. Online activation is a separate, pending operation.
+  await run(`CREATE TABLE IF NOT EXISTS staff_collector_links (
+    staff_user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    associate_id INTEGER NOT NULL UNIQUE REFERENCES associates(id),
+    collector_username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    online_status TEXT NOT NULL DEFAULT 'pending' CHECK (online_status IN ('pending')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await run(`CREATE TRIGGER IF NOT EXISTS users_collector_username_insert BEFORE INSERT ON users
+    WHEN EXISTS (SELECT 1 FROM staff_collector_links WHERE collector_username = NEW.username COLLATE NOCASE)
+    BEGIN SELECT RAISE(ABORT, 'UNIQUE collector username reserved'); END`);
+  await run(`CREATE TRIGGER IF NOT EXISTS users_collector_username_update BEFORE UPDATE OF username ON users
+    WHEN EXISTS (SELECT 1 FROM staff_collector_links WHERE collector_username = NEW.username COLLATE NOCASE)
+    BEGIN SELECT RAISE(ABORT, 'UNIQUE collector username reserved'); END`);
+  await run(`CREATE TRIGGER IF NOT EXISTS collector_username_staff_insert BEFORE INSERT ON staff_collector_links
+    WHEN EXISTS (SELECT 1 FROM users WHERE username = NEW.collector_username COLLATE NOCASE)
+    BEGIN SELECT RAISE(ABORT, 'UNIQUE staff username reserved'); END`);
+
   await run(`
     CREATE TABLE IF NOT EXISTS tests (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

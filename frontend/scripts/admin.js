@@ -4,7 +4,7 @@ if (!currentAdminUser) {
 }
 const isEmbeddedCatalogueMode = new URLSearchParams(window.location.search).get("catalogOnly") === "1";
 if (isEmbeddedCatalogueMode) document.body.classList.add("catalogue-embedded");
-if (!["superadmin", "admin", "manager"].includes(currentAdminUser.role) && !hasPermission("manage_tests")) {
+if (!["superadmin", "admin", "manager"].includes(currentAdminUser.role) && !hasPermission("manage_tests") && !hasPermission("manage_users")) {
   window.location.replace(getRoleHome(currentAdminUser.role, currentAdminUser));
   throw new Error("Test Catalogue permission is required to access this workspace.");
 }
@@ -379,6 +379,7 @@ function getFacilityTypes() {
 
 function canOpenWindow(hash) {
   if (hash === "#window-test-catalog") return canManageTests();
+  if (hash === "#window-employee-management") return hasPermission('manage_users');
   if (isCatalogueWorkspaceUser()) return false;
   if (hash === "#window-patient-management") {
     return hasAccessControl("edit_patient_details")
@@ -392,7 +393,8 @@ function canOpenWindow(hash) {
 function configureSectionAccess() {
   if (isCatalogueWorkspaceUser()) {
     document.querySelectorAll(".sidebar-nav a").forEach((link) => {
-      link.hidden = link.getAttribute("href") !== "#window-test-catalog";
+      const hash = link.getAttribute("href");
+      link.hidden = !((hash === '#window-test-catalog' && canManageTests()) || (hash === '#window-employee-management' && hasPermission('manage_users')) || link.dataset.returnToWorkspace === 'true');
     });
     const testCatalogLink = document.getElementById("adminTestCatalogLink");
     if (testCatalogLink) testCatalogLink.hidden = !canManageTests();
@@ -408,6 +410,8 @@ function configureSectionAccess() {
   if (patientManagementLink) patientManagementLink.hidden = !canOpenWindow("#window-patient-management");
   const testCatalogLink = document.getElementById("adminTestCatalogLink");
   if (testCatalogLink) testCatalogLink.hidden = !canManageTests();
+  const userLink = document.querySelector('.sidebar-nav a[href="#window-employee-management"]');
+  if (userLink) userLink.hidden = !hasPermission('manage_users');
   syncAdminNavigationGroups();
 }
 
@@ -422,11 +426,13 @@ async function refreshCloudSyncStatus() {
   if (!element || !isSuperadminRole()) return;
   try {
     const status = await API.request('/api/settings/business/cloud-sync');
+    const labId = document.getElementById('cloudLabId');
+    if (labId) { labId.hidden = !status.labId; labId.textContent = status.labId ? `Cloud lab ID: ${status.labId}` : ''; }
     if (!status.enabled) {
       element.textContent = 'Cloud sync is not running on this server.';
     } else {
       const connection = status.connected ? 'Connected' : 'Connecting';
-      element.textContent = `${connection} · ${status.pendingUploads} upload(s) and ${status.pendingRemovals} removal(s) waiting.${status.message ? ` ${status.message}` : ''}`;
+      element.textContent = `${connection} · ${status.pendingUploads} upload(s) and ${status.pendingRemovals} removal(s) waiting.${status.message ? ` ${status.message}` : ''}${status.monitoring?.message ? ` Monitoring: ${status.monitoring.message}` : ''}`;
     }
   } catch (_error) {
     element.textContent = 'Cloud sync status is unavailable.';
@@ -1414,15 +1420,47 @@ function getSelectedPermissions() {
 function renderUserModalityOptions(selected = []) {
   document.getElementById("userDiagnosticModalityOptions").innerHTML = DiagnosticModalities.MODALITIES.map(({ key, label }) => `
     <label class="permission-item">
-      <input type="checkbox" value="${key}" ${selected.includes(key) ? "checked" : ""} />
+      <input type="checkbox" value="${key}" ${selected.includes(key) ? "checked" : ""} ${!isAdminRole() && !DiagnosticModalities.forTechnician(currentAdminUser.role, currentAdminUser.diagnosticModalities).includes(key) ? 'disabled' : ''} />
       <span>${label}</span>
     </label>
   `).join("");
 }
 
+let editingLinkedCollector = null;
+
+function refreshCollectorFields() {
+  const checkbox = document.getElementById('alsoCollector');
+  const help = document.getElementById('collectorSetupHelp');
+  const canManage = hasPermission('manage_associates');
+  checkbox.disabled = Boolean(editingLinkedCollector) || !canManage;
+  checkbox.checked = Boolean(editingLinkedCollector) || (canManage && checkbox.checked);
+  document.getElementById('collectorSetupFields').hidden = !checkbox.checked || Boolean(editingLinkedCollector);
+  document.getElementById('collectorExistingField').hidden = document.getElementById('collectorAssociateMode').value !== 'existing';
+  document.getElementById('collectorNewFields').hidden = document.getElementById('collectorAssociateMode').value !== 'new';
+  document.querySelector('#collectorAssociateMode option[value="new"]').disabled = !hasAccessControl('add_associate');
+  if (editingLinkedCollector) help.textContent = `Linked to ${editingLinkedCollector.associate_name}; collector username ${editingLinkedCollector.collector_username}. Website activation is pending.`;
+  else if (!canManage) help.textContent = 'Associate management permission is required to link a collector.';
+  else help.textContent = 'The username is reserved locally. Website activation is not available yet.';
+}
+
+async function loadCollectorAssociates() {
+  const select = document.getElementById('collectorAssociateId');
+  const previous = select.value;
+  const data = await API.request('/api/associates');
+  select.textContent = '';
+  const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Select a collector'; select.append(placeholder);
+  (data.associates || []).filter(associate => associate.active && associate.associate_type === 'collector').forEach(associate => {
+    const option = document.createElement('option'); option.value = associate.id;
+    option.textContent = `${associate.name} (${associate.associate_code})${Number(associate.commission_percent || 0) ? ' — review existing commission' : ''}`; select.append(option);
+  });
+  select.value = previous;
+}
+
 function resetUserForm() {
   document.getElementById("userForm").reset();
   document.getElementById("editingUserId").value = "";
+  editingLinkedCollector = null;
+  refreshCollectorFields();
   usernameInput.disabled = false;
   usernameInput.required = true;
   passwordInput.required = true;
@@ -1459,7 +1497,7 @@ function renderPermissionGrid(role = document.getElementById("role")?.value || "
   const selectedPermissions = Array.isArray(permissions) ? permissions : [];
   permissionGrid.innerHTML = PERMISSION_LABELS.map(([key, label]) => `
     <label class="permission-item">
-      <input type="checkbox" data-permission="${key}" ${selectedPermissions.includes(key) ? 'checked' : ''} />
+      <input type="checkbox" data-permission="${key}" ${selectedPermissions.includes(key) && (isAdminRole() || hasPermission(key)) ? 'checked' : ''} ${!isAdminRole() && !hasPermission(key) ? 'disabled' : ''} />
       <span>${label}</span>
     </label>
   `).join('');
@@ -1480,7 +1518,7 @@ function getSelectedPermissions() {
 function renderAccessControlGrid(accessControls = {}) {
   accessControlGrid.innerHTML = ACCESS_CONTROL_LABELS.map(([key, label]) => `
     <label class="permission-item">
-      <input type="checkbox" data-access-control="${key}" ${accessControls[key] ? 'checked' : ''} />
+      <input type="checkbox" data-access-control="${key}" ${accessControls[key] && (isAdminRole() || hasAccessControl(key)) ? 'checked' : ''} ${!isAdminRole() && !hasAccessControl(key) ? 'disabled' : ''} />
       <span>${label}</span>
     </label>
   `).join('');
@@ -1547,7 +1585,7 @@ function updateWorkspaceEmptyState() {
 }
 
 function openTaskWindow(hash) {
-  const fallbackHash = isCatalogueWorkspaceUser() ? "#window-test-catalog" : "#window-overview";
+  const fallbackHash = isCatalogueWorkspaceUser() ? (canManageTests() ? "#window-test-catalog" : "#window-employee-management") : "#window-overview";
   if (!canOpenWindow(hash)) {
     if (hash !== fallbackHash) openTaskWindow(fallbackHash);
     return;
@@ -1727,7 +1765,7 @@ function initializeSectionNavigation() {
 
   configureSectionAccess();
 
-  const defaultHash = isCatalogueWorkspaceUser() ? "#window-test-catalog" : "#window-overview";
+  const defaultHash = isCatalogueWorkspaceUser() ? (canManageTests() ? "#window-test-catalog" : "#window-employee-management") : "#window-overview";
   const requestedHash = window.location.hash || defaultHash;
   const initialHash = canOpenWindow(requestedHash) ? requestedHash : defaultHash;
   openTaskWindow(initialHash);
@@ -2303,6 +2341,9 @@ function renderUsers() {
       setPermissionSelection(getPermissionsForEdit(user));
       renderAccessControlGrid(user.access_controls || {});
       configureCredentialFieldsForEdit(user);
+      editingLinkedCollector = user.collector || null;
+      document.getElementById('alsoCollector').checked = Boolean(editingLinkedCollector);
+      refreshCollectorFields();
       showMessage("userMessage", `Editing ${user.full_name || user.username}`);
       openTaskWindow("#window-employee-management");
     });
@@ -2753,6 +2794,18 @@ document.getElementById("role").addEventListener("change", (event) => {
   applyRoleDefaults(event.target.value);
 });
 
+document.getElementById('alsoCollector').addEventListener('change', async () => {
+  refreshCollectorFields();
+  if (document.getElementById('alsoCollector').checked && !editingLinkedCollector) {
+    try { await loadCollectorAssociates(); }
+    catch (error) { showMessage('userMessage', `Unable to load associates: ${error.message}`, true); }
+  }
+});
+document.getElementById('collectorAssociateMode').addEventListener('change', () => {
+  if (!document.getElementById('collectorAssociateName').value.trim()) document.getElementById('collectorAssociateName').value = document.getElementById('fullName').value.trim();
+  refreshCollectorFields();
+});
+
 document.getElementById("employmentTitle").addEventListener("change", (event) => {
   if (event.target.value === "Others (type custom title)") {
     event.target.value = "";
@@ -2838,6 +2891,24 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
     accessControls: getSelectedAccessControls(),
     profileImage: selectedProfileImage || null,
   };
+  let collectorSetup = null;
+  if (document.getElementById('alsoCollector').checked && !editingLinkedCollector) {
+    const mode = document.getElementById('collectorAssociateMode').value;
+    collectorSetup = { username: document.getElementById('collectorUsername').value.trim(), mode };
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(collectorSetup.username)) {
+      showMessage('userMessage', 'Enter a collector username using 3 to 64 letters, numbers, dots, underscores or hyphens.', true); return;
+    }
+    if (mode === 'existing') {
+      collectorSetup.associateId = Number(document.getElementById('collectorAssociateId').value);
+      if (!collectorSetup.associateId) { showMessage('userMessage', 'Select an existing collector.', true); return; }
+    } else {
+      collectorSetup.name = document.getElementById('collectorAssociateName').value.trim();
+      collectorSetup.phone = document.getElementById('collectorAssociatePhone').value.trim();
+      if (!collectorSetup.name) {
+        showMessage('userMessage', 'Enter a collector name.', true); return;
+      }
+    }
+  }
 
   if (payload.role === DiagnosticModalities.TECHNICIAN_ROLE) {
     payload.diagnosticModalities = Array.from(document.querySelectorAll("#userDiagnosticModalityOptions input:checked"), (box) => box.value);
@@ -2864,13 +2935,18 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
         method: "PATCH",
         body: JSON.stringify(payload),
       });
+      if (collectorSetup) {
+        try { await API.request(`/api/users/${editingUserId}/collector`, { method: 'POST', body: JSON.stringify(collectorSetup) }); }
+        catch (error) { showMessage('userMessage', `User updated, but collector setup was not saved: ${error.message}`, true); return; }
+      }
       alert("User updated successfully");
     } else {
+      if (collectorSetup) payload.collectorSetup = collectorSetup;
       await API.request("/api/users", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      alert("User created successfully");
+      alert(collectorSetup ? 'User created and collector linked. Website activation is pending.' : 'User created successfully');
     }
 
     resetUserForm();
@@ -3771,6 +3847,18 @@ document.addEventListener("hashchange", function() {
 
 (async function init() {
   try {
+    if (!isAdminRole()) document.querySelectorAll('#role option').forEach(option => { option.disabled = !['na', currentAdminUser.role].includes(option.value); });
+    if (isCatalogueWorkspaceUser()) {
+      const home = getRoleHome(currentAdminUser.role, currentAdminUser);
+      if (home && !home.startsWith('admin.html')) {
+        const link = document.createElement('a');
+        link.href = home;
+        link.dataset.returnToWorkspace = 'true';
+        link.textContent = 'Return to workspace';
+        document.querySelector('.sidebar-nav')?.appendChild(link);
+      }
+    }
+    refreshCollectorFields();
     renderUserModalityOptions();
     applyRoleDefaults(document.getElementById("role").value);
     setCardUser(null);

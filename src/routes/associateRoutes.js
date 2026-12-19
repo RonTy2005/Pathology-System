@@ -125,6 +125,9 @@ associateRouter.delete("/:id", allowRoles(ROLES.ADMIN, ROLES.MANAGER), allowPerm
   try {
     const associateId = parseInt(req.params.id);
     const assoc = await get("SELECT * FROM associates WHERE id = ?", [associateId]);
+    if (await get('SELECT staff_user_id FROM staff_collector_links WHERE associate_id = ?', [associateId])) {
+      return res.status(409).json({ message: 'This associate is linked to an employee and cannot be deleted' });
+    }
     if (!assoc) {
       return res.status(404).json({ message: "Associate not found" });
     }

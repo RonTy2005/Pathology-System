@@ -159,6 +159,7 @@
                 <div class="metric-card" style="padding: 14px; margin: 12px 0;">
                   <strong>LabShield cloud sync</strong>
                   <p id="cloudSyncStatus" class="helper" aria-live="polite">Checking cloud connection…</p>
+                  <p id="cloudLabId" class="helper" hidden></p>
                   <button id="cloudSyncRetry" type="button" class="btn btn-secondary">Retry and refresh</button>
                 </div>
                 <div class="form-grid">
@@ -450,6 +451,20 @@
                     <span>Default behavior is single print or single finalized edit</span>
                   </div>
                   <div id="accessControlGrid" class="permission-grid"></div>
+                  <div class="selection-card">
+                    <label><input id="alsoCollector" type="checkbox" /> Also works as a collector</label>
+                    <p id="collectorSetupHelp" class="helper">Link a collector record and reserve a separate collector username. Website activation is not available yet.</p>
+                    <div id="collectorSetupFields" class="stack" hidden>
+                      <label class="field"><span>Collector username</span><input id="collectorUsername" autocomplete="off" maxlength="64" /></label>
+                      <label class="field"><span>Collector record</span><select id="collectorAssociateMode"><option value="existing">Link an existing collector</option><option value="new">Create a collector</option></select></label>
+                      <label class="field" id="collectorExistingField"><span>Existing collector</span><select id="collectorAssociateId"><option value="">Select a collector</option></select></label>
+                      <div id="collectorNewFields" hidden>
+                        <label class="field"><span>Collector name</span><input id="collectorAssociateName" maxlength="150" /></label>
+                        <label class="field"><span>Phone</span><input id="collectorAssociatePhone" maxlength="40" /></label>
+                        <p class="helper">Collection fees are separate from associate commissions. Fee billing is not yet available.</p>
+                      </div>
+                    </div>
+                  </div>
                   <div class="actions-row">
                     <button class="primary-btn" id="saveUserBtn" type="submit">Create user</button>
                     <button class="secondary-btn" id="resetUserBtn" type="button">Clear form</button>

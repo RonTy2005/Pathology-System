@@ -2,6 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker.mjs';
 
+test('staff API stays disabled until explicitly enabled', async () => {
+  const result = await worker.fetch(new Request('https://example.test/api/management/availability'), {});
+  assert.equal(result.status, 503);
+});
+
 test('installation enrollment is idempotent and cannot replace another credential', async () => {
   const labs = new Map();
   const env = { ENROLL_RATE_LIMITER: { limit: async () => ({ success: true }) }, DB: { prepare: (sql) => ({ bind: (id, hash) => ({

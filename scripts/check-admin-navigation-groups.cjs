@@ -27,6 +27,7 @@ async function main() {
       window.mode = 'admin';
       window.isCatalogueWorkspaceUser = () => mode === 'catalog';
       window.canManageTests = () => true;
+      window.hasPermission = permission => permission === 'manage_users' && mode === 'admin';
       window.isAdminRole = () => mode === 'admin';
       window.isSuperadminRole = () => false;
       window.canOpenWindow = hash => mode !== 'catalog' || hash === '#window-test-catalog';

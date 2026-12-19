@@ -67,6 +67,7 @@ async function bootstrap() {
       const { getDatabasePath } = require('./src/db/connection');
       const portalUrl = process.env.LABSHIELD_CLOUD_SYNC_URL || 'https://labsheild.nexorawebstudios.xyz';
       cloudPilot = await startCloudSyncService({ run, get, all, transaction, portalUrl,
+        enableManagementMonitoring: process.env.LABSHIELD_MANAGEMENT_SYNC === '1',
         dependencies: { getBillBundle, getReportBundle, getBusinessSettings, buildBillHtml, buildReportHtml, buildImagingTextReportHtml, ...portal },
         readQueue: (work) => withCloudSnapshotRead(getDatabasePath(), work),
         buildSnapshot: (id, revision, url) => withCloudSnapshotRead(getDatabasePath(), (reader) => createCloudSnapshotBuilder({
