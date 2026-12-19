@@ -6,12 +6,13 @@ const vm = require("node:vm");
 const { buildBillHtml } = require("../src/utils/billFormatter");
 const { sampleBill } = require("./bill-layout-fixture.cjs");
 
-test("one- and two-service bills remain in the upper half of A4 with compact readable typography", () => {
+test("short bills use a full A4 page with readable typography", () => {
   const html = buildBillHtml(sampleBill(2));
   assert.match(html, /<h1>LabShield Diagnostic Centre<\/h1>/);
   assert.doesNotMatch(html, /Diagnostic Laboratory/, "business category is not printed below the name");
   assert.match(html, /@page \{ size: A4 portrait; margin: 0 !important; \}/);
-  assert.match(html, /\.bill-slip \{ width: 210mm; height: 148\.5mm; padding: 5mm 8mm 4mm;/);
+  assert.match(html, /\.bill-slip \{ width: 210mm; min-height: 297mm; padding: 5mm 8mm 8mm;/);
+  assert.match(html, /class="bill-slip bill-slip-full bill-slip-last"/);
   assert.match(html, /body \{[^}]*font-size: 14px; line-height: 1\.35;/);
   assert.match(html, /\.items-table th \{[^}]*font-size: 12px;/);
   assert.match(html, /\.items-table td \{[^}]*min-height: 8mm;[^}]*font-size: 13px;/);
@@ -30,7 +31,7 @@ test("longer bills use the full A4 page instead of shrinking print text", () => 
   const html = buildBillHtml(sampleBill(6));
   assert.equal((html.match(/class="bill-slip/g) || []).length, 1);
   assert.match(html, /class="bill-slip bill-slip-full bill-slip-last"/);
-  assert.match(html, /\.bill-slip-full \{ height: 297mm;/);
+  assert.match(html, /\.bill-slip-full \{ min-height: 297mm;/);
   assert.equal((html.match(/Please collect the report only from the lab/g) || []).length, 1);
 });
 

@@ -33,19 +33,129 @@ dashboardRouter.get('/tracking/activity', allowRoles(ROLES.ADMIN), async (req, r
     const before = trackingPage(req);
     const query = String(req.query.q || '').trim().slice(0, 100);
     const from = String(req.query.from || ''), to = String(req.query.to || '');
+    const rawUserId = req.query.userId;
+    const userId = rawUserId == null || rawUserId === '' ? null : Number(rawUserId);
+    if (userId !== null && (!Number.isSafeInteger(userId) || userId < 1)) { const error = new Error('Invalid user'); error.statusCode = 400; throw error; }
+    const filter = String(req.query.filter || 'all');
+    const allowedFilters = ['all', 'changes', 'backdated', 'backdated_reports', 'repeat_results', 'repeat_prints', 'repeat_visits', 'repeat_patients', 'payments', 'deletions'];
+    if (!allowedFilters.includes(filter)) { const error = new Error('Invalid activity filter'); error.statusCode = 400; throw error; }
     if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to))) {
       const error = new Error('Invalid activity date'); error.statusCode = 400; throw error;
     }
+    if (from && to && from > to) { const error = new Error('From date must not be after to date'); error.statusCode = 400; throw error; }
     const clauses = ['1=1'], params = [];
     if (before) { clauses.push('l.id < ?'); params.push(before); }
+    if (userId !== null) { clauses.push('l.user_id = ?'); params.push(userId); }
     if (from) { clauses.push("date(l.created_at, 'localtime') >= ?"); params.push(from); }
     if (to) { clauses.push("date(l.created_at, 'localtime') <= ?"); params.push(to); }
-    if (query) { clauses.push("(l.action LIKE ? OR u.full_name LIKE ? OR u.username LIKE ? OR l.entity_id LIKE ? OR l.meta LIKE ?)"); params.push(...Array(5).fill(`%${query}%`)); }
-    const rows = await all(`SELECT l.id, l.created_at, l.action, l.entity_type, l.entity_id, l.meta, u.full_name, u.username
-      FROM logs l LEFT JOIN users u ON u.id = l.user_id WHERE ${clauses.join(' AND ')} ORDER BY l.id DESC LIMIT 51`, params);
+    if (query) { clauses.push("(l.action LIKE ? OR u.full_name LIKE ? OR u.username LIKE ? OR l.entity_id LIKE ? OR l.meta LIKE ? OR p.name LIKE ? OR p.patient_code LIKE ? OR v.bill_no LIKE ?)"); params.push(...Array(8).fill(`%${query}%`)); }
+    const prior = `SELECT COUNT(*) FROM logs prev WHERE prev.action = l.action AND prev.entity_type = l.entity_type AND prev.entity_id = l.entity_id AND prev.id <= l.id`;
+    if (filter === 'changes') clauses.push(`(l.action LIKE '%\\_update' ESCAPE '\\' OR l.action LIKE '%\\_updated' ESCAPE '\\' OR l.action IN ('result_entered','report_finalized','imaging_text_report_saved','imaging_text_report_finalized','visit_test_removed'))`);
+    if (filter === 'backdated') clauses.push(`l.action IN ('visit_create','patient_register','patient_register_tests') AND CASE WHEN json_valid(l.meta) THEN date(json_extract(l.meta, '$.enteredRegistrationTime'), 'localtime') < date(l.created_at, 'localtime') ELSE 0 END`);
+    if (filter === 'backdated_reports') clauses.push(`l.action IN ('report_finalized','imaging_text_report_finalized') AND CASE WHEN json_valid(l.meta) THEN date(json_extract(l.meta, '$.reportedAt'), 'localtime') < date(l.created_at, 'localtime') ELSE 0 END`);
+    if (filter === 'repeat_results') clauses.push(`l.action = 'result_entered' AND l.entity_type = 'visit_test' AND l.entity_id IS NOT NULL AND (${prior}) > 1`);
+    if (filter === 'repeat_prints') clauses.push(`l.action IN ('report_printed','bill_printed','imaging_report_print_requested') AND l.entity_id IS NOT NULL AND (${prior}) > 1`);
+    if (filter === 'repeat_visits') clauses.push(`l.action IN ('visit_create','patient_register','patient_register_tests') AND EXISTS (SELECT 1 FROM visits old WHERE old.patient_id = v.patient_id AND old.id < v.id)`);
+    if (filter === 'repeat_patients') clauses.push(`l.action IN ('patient_create','patient_register','patient_register_tests') AND l.entity_type = 'patient' AND TRIM(COALESCE(p.phone, '')) <> '' AND EXISTS (SELECT 1 FROM patients old WHERE old.id < p.id AND old.name = p.name COLLATE NOCASE AND old.phone = p.phone)`);
+    if (filter === 'payments') clauses.push(`l.action IN ('payment_collected','due_discount_applied','account_submitted','expense_create','expense_delete')`);
+    if (filter === 'deletions') clauses.push(`(l.action LIKE '%\\_delete' ESCAPE '\\' OR l.action LIKE '%\\_deleted' ESCAPE '\\' OR l.action = 'visit_test_removed')`);
+    const count = ['repeat_results', 'repeat_prints'].includes(filter) ? `, (${prior}) AS occurrence` : '';
+    const rows = await all(`SELECT l.id, l.user_id, l.created_at, l.action, l.entity_type, l.entity_id, l.meta, u.full_name, u.username, p.name AS patient_name, p.patient_code, v.bill_no ${count}
+      FROM logs l LEFT JOIN users u ON u.id = l.user_id
+      LEFT JOIN visit_tests vt ON l.entity_type = 'visit_test' AND vt.id = CAST(l.entity_id AS INTEGER)
+      LEFT JOIN reports r ON l.entity_type = 'report' AND r.id = CAST(l.entity_id AS INTEGER)
+      LEFT JOIN imaging_text_reports ir ON l.entity_type = 'imaging_text_report' AND ir.id = CAST(l.entity_id AS INTEGER)
+      LEFT JOIN visit_tests ivt ON ivt.id = ir.visit_test_id
+      LEFT JOIN visits v ON v.id = CASE WHEN l.entity_type = 'visit' THEN CAST(l.entity_id AS INTEGER) WHEN l.entity_type = 'visit_test' THEN vt.visit_id WHEN l.entity_type = 'report' THEN r.visit_id WHEN l.entity_type = 'imaging_text_report' THEN ivt.visit_id WHEN l.action IN ('patient_register','patient_register_tests') AND json_valid(l.meta) THEN CAST(json_extract(l.meta, '$.visitId') AS INTEGER) END
+      LEFT JOIN patients p ON p.id = CASE WHEN l.entity_type = 'patient' THEN CAST(l.entity_id AS INTEGER) ELSE v.patient_id END
+      WHERE ${clauses.join(' AND ')} ORDER BY l.id DESC LIMIT 51`, params);
     const more = rows.length > 50;
     const events = rows.slice(0, 50).map(trackingEvent);
-    res.json({ events, nextBefore: more ? events[events.length - 1].id : null });
+    res.json({ events, nextBefore: more ? events[events.length - 1].id : null, appliedFilter: filter, appliedUserId: userId });
+  } catch (error) { next(error); }
+});
+
+dashboardRouter.get('/tracking/users', allowRoles(ROLES.ADMIN), async (_req, res, next) => {
+  try {
+    const users = await all(`SELECT id, username, full_name, 0 AS deleted FROM users
+      UNION ALL
+      SELECT DISTINCT l.user_id AS id, NULL AS username, NULL AS full_name, 1 AS deleted
+      FROM logs l LEFT JOIN users u ON u.id = l.user_id
+      WHERE l.user_id IS NOT NULL AND l.user_id > 0 AND u.id IS NULL
+      ORDER BY deleted, full_name COLLATE NOCASE, username COLLATE NOCASE, id`);
+    res.json({ users });
+  } catch (error) { next(error); }
+});
+
+dashboardRouter.get('/tracking/daily-patients', allowRoles(ROLES.ADMIN), async (req, res, next) => {
+  try {
+    const day = String(req.query.date || '');
+    const parsed = new Date(`${day}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== day) {
+      const error = new Error('Select a valid review date'); error.statusCode = 400; throw error;
+    }
+    const before = trackingPage(req);
+    const filter = String(req.query.filter || 'all');
+    if (!['all', 'attention', 'repeat_prints', 'report_after_registration', 'backdated_registration', 'deleted_patients'].includes(filter)) {
+      const error = new Error('Invalid patient review filter'); error.statusCode = 400; throw error;
+    }
+    const query = String(req.query.q || '').trim().slice(0, 100);
+    const terms = ['(? IS NULL OR review.last_id < ?)'];
+    const params = [day, day, day, day, day, day, day, before, before];
+    if (query) { terms.push('(review.patient_name LIKE ? OR review.patient_code LIKE ? OR review.bill_no LIKE ?)'); params.push(...Array(3).fill(`%${query}%`)); }
+    if (filter === 'repeat_prints') terms.push('(review.report_prints >= 2 OR review.imaging_prints >= 2)');
+    if (filter === 'report_after_registration') terms.push('review.report_after_registration = 1');
+    if (filter === 'backdated_registration') terms.push('review.backdated_registration = 1');
+    if (filter === 'deleted_patients') terms.push('review.patient_deleted = 1');
+    if (filter === 'attention') terms.push('(review.report_prints >= 2 OR review.imaging_prints >= 2 OR review.report_after_registration = 1 OR review.backdated_registration = 1 OR review.patient_deleted = 1)');
+    const rows = await all(`WITH event_visits AS (
+      SELECT l.id, l.created_at, l.action,
+        CASE WHEN l.entity_type = 'visit' THEN CAST(l.entity_id AS INTEGER)
+             WHEN l.entity_type = 'visit_test' THEN vt.visit_id
+             WHEN l.entity_type = 'report' THEN r.visit_id
+             WHEN l.entity_type = 'imaging_text_report' THEN ivt.visit_id
+             WHEN l.action IN ('patient_register','patient_register_tests') AND json_valid(l.meta) THEN CAST(json_extract(l.meta, '$.visitId') AS INTEGER) END AS visit_id,
+        CASE WHEN l.entity_type = 'patient' THEN CAST(l.entity_id AS INTEGER) END AS patient_id,
+        CASE WHEN l.action IN ('visit_create','patient_register','patient_register_tests') AND json_valid(l.meta)
+             THEN CASE WHEN date(json_extract(l.meta, '$.enteredRegistrationTime'), 'localtime') < date(l.created_at, 'localtime') THEN 1 ELSE 0 END ELSE 0 END AS backdated
+      FROM logs l
+      LEFT JOIN visit_tests vt ON l.entity_type = 'visit_test' AND vt.id = CAST(l.entity_id AS INTEGER)
+      LEFT JOIN reports r ON l.entity_type = 'report' AND r.id = CAST(l.entity_id AS INTEGER)
+      LEFT JOIN imaging_text_reports ir ON l.entity_type = 'imaging_text_report' AND ir.id = CAST(l.entity_id AS INTEGER)
+      LEFT JOIN visit_tests ivt ON ivt.id = ir.visit_test_id
+      WHERE l.created_at >= datetime(?, '-1 day') AND l.created_at < datetime(?, '+2 days') AND date(l.created_at, 'localtime') = ?
+        AND l.action IN ('patient_create','patient_register','patient_register_tests','patient_delete','visit_create','result_entered','report_finalized','report_printed','bill_printed','imaging_report_uploaded','imaging_text_report_saved','imaging_text_report_finalized','imaging_report_print_requested')
+    ), grouped AS (
+      SELECT MAX(id) AS last_id, MAX(visit_id) AS visit_id, MAX(patient_id) AS patient_id,
+        MAX(backdated) AS backdated_registration,
+        MAX(CASE WHEN action = 'patient_delete' THEN 1 ELSE 0 END) AS patient_deleted,
+        MAX(CASE WHEN action IN ('result_entered','imaging_report_uploaded','imaging_text_report_saved','imaging_text_report_finalized') THEN 1 ELSE 0 END) AS report_work,
+        MAX(CASE WHEN action IN ('result_entered','imaging_report_uploaded','imaging_text_report_saved','imaging_text_report_finalized') THEN id END) AS last_report_work_id,
+        MAX(CASE WHEN action IN ('visit_create','patient_register','patient_register_tests') THEN id END) AS registration_event_id
+      FROM event_visits WHERE visit_id IS NOT NULL OR patient_id IS NOT NULL
+      GROUP BY CASE WHEN visit_id IS NOT NULL THEN 'visit:' || visit_id ELSE 'patient:' || patient_id END
+    ), review AS (
+      SELECT grouped.*, COALESCE(p.id, grouped.patient_id) AS resolved_patient_id,
+        COALESCE(p.name, CASE WHEN json_valid(last_event.meta) THEN json_extract(last_event.meta, '$.name') END, 'Deleted patient') AS patient_name,
+        COALESCE(p.patient_code, CASE WHEN json_valid(last_event.meta) THEN json_extract(last_event.meta, '$.patientCode') END) AS patient_code, v.bill_no, v.created_at AS registration_date, v.status,
+        last_event.created_at AS last_activity, COALESCE(u.full_name, u.username, 'System') AS last_user,
+        work_event.created_at AS report_work_at, COALESCE(work_user.full_name, work_user.username) AS report_work_user,
+        registration_event.created_at AS registration_recorded_at, COALESCE(registration_user.full_name, registration_user.username) AS registration_user,
+        CASE WHEN grouped.report_work = 1 AND date(v.created_at, 'localtime') < ? THEN 1 ELSE 0 END AS report_after_registration,
+        (SELECT COUNT(*) FROM logs pl WHERE pl.action = 'report_printed' AND pl.entity_type = 'visit' AND pl.entity_id = CAST(v.id AS TEXT) AND date(pl.created_at, 'localtime') <= ?) AS report_prints,
+        COALESCE((SELECT MAX(counts.cnt) FROM (SELECT COUNT(*) AS cnt FROM logs il JOIN visit_tests it ON it.id = CAST(il.entity_id AS INTEGER) WHERE il.action = 'imaging_report_print_requested' AND il.entity_type = 'visit_test' AND it.visit_id = v.id AND date(il.created_at, 'localtime') <= ? GROUP BY il.entity_id) counts), 0) AS imaging_prints,
+        (SELECT GROUP_CONCAT(repeats.test_name || ' (' || repeats.cnt || ')', ', ') FROM (SELECT COALESCE(it.custom_test_name, t.name, 'Imaging report') AS test_name, COUNT(*) AS cnt FROM logs il JOIN visit_tests it ON it.id = CAST(il.entity_id AS INTEGER) LEFT JOIN tests t ON t.id = it.test_id WHERE il.action = 'imaging_report_print_requested' AND il.entity_type = 'visit_test' AND it.visit_id = v.id AND date(il.created_at, 'localtime') <= ? GROUP BY it.id HAVING COUNT(*) >= 2) repeats) AS repeated_imaging_reports,
+        (SELECT GROUP_CONCAT(COALESCE(it.custom_test_name, t.name), ', ') FROM visit_tests it LEFT JOIN tests t ON t.id = it.test_id WHERE it.visit_id = v.id) AS tests
+      FROM grouped LEFT JOIN visits v ON v.id = grouped.visit_id
+      LEFT JOIN patients p ON p.id = COALESCE(v.patient_id, grouped.patient_id)
+      JOIN logs last_event ON last_event.id = grouped.last_id LEFT JOIN users u ON u.id = last_event.user_id
+      LEFT JOIN logs work_event ON work_event.id = grouped.last_report_work_id LEFT JOIN users work_user ON work_user.id = work_event.user_id
+      LEFT JOIN logs registration_event ON registration_event.id = grouped.registration_event_id LEFT JOIN users registration_user ON registration_user.id = registration_event.user_id
+      WHERE p.id IS NOT NULL OR grouped.patient_deleted = 1
+    ) SELECT * FROM review WHERE ${terms.join(' AND ')} ORDER BY review.last_id DESC LIMIT 51`, params);
+    const more = rows.length > 50;
+    const visits = rows.slice(0, 50);
+    res.json({ visits, nextBefore: more ? visits[visits.length - 1].last_id : null, date: day, filter });
   } catch (error) { next(error); }
 });
 

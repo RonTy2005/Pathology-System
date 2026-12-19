@@ -1721,6 +1721,7 @@ function initializeNavigation() {
     navLinks.forEach((link) => {
       if (link) link.classList.toggle("active", link.getAttribute("href") === targetHref);
     });
+    syncSidebarNavigationGroups();
 
     Object.entries(sections).forEach(([sectionHref, section]) => {
       if (section) section.hidden = sectionHref !== targetHref;
@@ -1826,6 +1827,7 @@ function initializeNavigation() {
     navTestCatalog.href = "#test-catalog";
     navTestCatalog.hidden = false;
   }
+  syncSidebarNavigationGroups();
 
 }
 

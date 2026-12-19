@@ -11,7 +11,7 @@ async function main() {
     const pathname = new URL(req.url, 'http://localhost').pathname;
     if (pathname === '/') {
       res.setHeader('Content-Type', 'text/html');
-      res.end('<link rel="stylesheet" href="/styles/app.css"><section id="test" class="two-column technician-layout"><article>Left</article><article>Right</article></section><script src="/scripts/common.js"></script>');
+      res.end('<link rel="stylesheet" href="/styles/app.css"><section id="test" class="two-column technician-layout"><article>Left</article><article>Right</article></section><section id="new-visit" class="workflow-grid" data-resizable-split hidden><article>Patient details</article><article>Recent visits</article></section><script src="/scripts/common.js"></script>');
       return;
     }
     const file = path.resolve(root, `.${pathname}`);
@@ -39,6 +39,18 @@ async function main() {
     assert.ok(Math.abs(restored - dragged) < 3, 'The chosen width should be restored');
     const keyboard = await win.webContents.executeJavaScript(`(() => { const d=document.querySelector('.split-divider');d.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));return document.querySelector('#test article').getBoundingClientRect().width; })()`);
     assert.ok(keyboard < restored - 10, 'Arrow keys should resize the divider');
+    const registrationSplit = await win.webContents.executeJavaScript(`new Promise(resolve => {
+      const section = document.querySelector('#new-visit'); section.hidden = false;
+      setTimeout(() => {
+        const divider = section.querySelector('.split-divider');
+        const before = section.querySelector('article').getBoundingClientRect().width;
+        const visible = !divider.hidden;
+        divider.dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }));
+        resolve({ visible, before, after: section.querySelector('article').getBoundingClientRect().width });
+      }, 100);
+    })`);
+    assert.equal(registrationSplit.visible, true, 'New Patient divider should appear when the section opens');
+    assert.ok(registrationSplit.after > registrationSplit.before + 10, `New Patient sections should resize: ${JSON.stringify(registrationSplit)}`);
     const defaults = await win.webContents.executeJavaScript(`(() => {
       const holder=document.createElement('div'); document.body.append(holder);
       const parameters=[{parameter_name:'Hb',default_result:'14.5'}, {parameter_name:'WBC',default_result:'7000'}, {parameter_name:'Calc',entry_mode:'calculated',default_result:'8'}];

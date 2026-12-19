@@ -286,6 +286,8 @@ const ADMIN_ONLY_WINDOWS = new Set([
   "#window-due-reports-audit",
   "#window-track-patient",
   "#window-track-activity",
+  "#window-track-user",
+  "#window-daily-patient-review",
 ]);
 const SUPERADMIN_ONLY_WINDOWS = new Set(["#window-business-settings"]);
 
@@ -394,6 +396,7 @@ function configureSectionAccess() {
     });
     const testCatalogLink = document.getElementById("adminTestCatalogLink");
     if (testCatalogLink) testCatalogLink.hidden = !canManageTests();
+    syncAdminNavigationGroups();
     return;
   }
   document.querySelectorAll(".sidebar-nav a").forEach((link) => {
@@ -405,6 +408,13 @@ function configureSectionAccess() {
   if (patientManagementLink) patientManagementLink.hidden = !canOpenWindow("#window-patient-management");
   const testCatalogLink = document.getElementById("adminTestCatalogLink");
   if (testCatalogLink) testCatalogLink.hidden = !canManageTests();
+  syncAdminNavigationGroups();
+}
+
+function syncAdminNavigationGroups() {
+  document.querySelectorAll('.admin-nav-group').forEach(group => {
+    group.hidden = !Array.from(group.querySelectorAll('a')).some(link => !link.hidden);
+  });
 }
 
 async function refreshCloudSyncStatus() {
@@ -1519,7 +1529,12 @@ function resetTestForm() {
 function setActiveNavLink(hash) {
   const links = document.querySelectorAll(".sidebar-nav a");
   links.forEach((link) => {
-    link.classList.toggle("active", link.getAttribute("href") === hash);
+    const active = link.getAttribute("href") === hash;
+    link.classList.toggle("active", active);
+    if (active && !link.hidden) {
+      const group = link.closest('.admin-nav-group');
+      if (group) group.open = true;
+    }
   });
 }
 
@@ -1571,6 +1586,8 @@ function openTaskWindow(hash) {
   if (hash === '#window-test-catalog') loadTests().catch(console.error);
   if (hash === '#window-daily-accounts-log') loadDailyAccountsLog().catch(console.error);
   if (hash === '#window-track-activity') loadTrackingActivity().catch(console.error);
+  if (hash === '#window-track-user') loadTrackUsers().catch(console.error);
+  if (hash === '#window-daily-patient-review') loadDailyPatientReview().catch(console.error);
   if (hash === '#window-expense-reports') populateExpenseCategoryOptions().catch(console.error);
   if (hash === '#window-due-reports-audit') {
     setDefaultAuditDueReportDates();
@@ -1684,6 +1701,15 @@ function initializeSectionNavigation() {
   if (!links.length || sectionNavigationInitialized) return;
   sectionNavigationInitialized = true;
 
+  document.querySelectorAll('.admin-nav-group > summary').forEach(summary => {
+    summary.addEventListener('click', event => {
+      if (!document.body.classList.contains('sidebar-collapsed')) return;
+      event.preventDefault();
+      setSidebarCollapsed(false);
+      summary.parentElement.open = true;
+    });
+  });
+
   links.forEach((link) => {
     link.addEventListener("click", (event) => {
       const hash = link.getAttribute("href");
@@ -1717,11 +1743,82 @@ function formatActivityTimestamp(value) {
 
 let activityCursor = null;
 let activityRequest = 0;
+let activitySearchTimer = null;
+let trackUserCursor = null;
+let trackUserRequest = 0;
+let trackUserListRequest = 0;
+let trackUserSearchTimer = null;
+let dailyPatientReviewCursor = null;
+let dailyPatientReviewRequest = 0;
+let dailyPatientReviewTimer = null;
 let patientTrackingCursor = null;
 let trackingPatientId = null;
 let patientTrackingRequest = 0;
 let patientSearchRequest = 0;
 let patientSearchTimer = null;
+
+function dailyPatientReviewMarkup(visit) {
+  const flags = [];
+  if (Number(visit.report_prints) >= 2) flags.push(`Report print requests: ${Number(visit.report_prints)}`);
+  if (Number(visit.imaging_prints) >= 2) flags.push(visit.repeated_imaging_reports ? `Repeated imaging print requests: ${visit.repeated_imaging_reports}` : `One imaging report requested ${Number(visit.imaging_prints)} times`);
+  if (visit.report_after_registration) flags.push('Report work after registration day');
+  if (visit.backdated_registration) flags.push('Registration date entered earlier');
+  if (visit.patient_deleted) flags.push('Patient record deleted');
+  const badges = flags.map(flag => `<span class="daily-review-flag">${escapeHtml(flag)}</span>`).join('');
+  return `<div class="list-item daily-review-row${flags.length ? ' has-review-flags' : ''}">
+    <div class="daily-review-heading"><strong>${escapeHtml(visit.patient_name || 'Patient')}</strong><span>${escapeHtml(visit.patient_code || '')}${visit.bill_no ? ` | ${escapeHtml(visit.bill_no)}` : ' | No visit linked'}</span></div>
+    <div class="daily-review-flags">${badges || '<span class="daily-review-clear">No review flags</span>'}</div>
+    ${visit.tests ? `<div><small>Tests: ${escapeHtml(visit.tests)}</small></div>` : ''}
+    <div><small>Registration date: ${escapeHtml(formatActivityTimestamp(visit.registration_date))} | Status: ${escapeHtml(visit.status || '-')}</small></div>
+    ${visit.registration_recorded_at ? `<div><small>Registration recorded: ${escapeHtml(formatActivityTimestamp(visit.registration_recorded_at))} | ${escapeHtml(visit.registration_user || 'System')}</small></div>` : ''}
+    ${visit.report_work_at ? `<div><small>Report entry: ${escapeHtml(formatActivityTimestamp(visit.report_work_at))} | ${escapeHtml(visit.report_work_user || 'System')}</small></div>` : ''}
+    <div><small>Latest activity: ${escapeHtml(formatActivityTimestamp(visit.last_activity))} | ${escapeHtml(visit.last_user || 'System')}</small></div>
+    ${visit.patient_deleted ? '<small>Patient history was deleted; review the deletion in Track Activity.</small>' : `<button type="button" class="secondary-btn" data-daily-review-patient="${Number(visit.resolved_patient_id)}">View patient history</button>`}
+  </div>`;
+}
+
+async function loadDailyPatientReview(append = false) {
+  const date = document.getElementById('dailyPatientReviewDate');
+  const list = document.getElementById('dailyPatientReviewResults');
+  const more = document.getElementById('dailyPatientReviewMore');
+  if (!date || !list || !more) return;
+  if (!date.value) {
+    const now = new Date();
+    date.value = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  }
+  const request = ++dailyPatientReviewRequest;
+  if (!append) { dailyPatientReviewCursor = null; list.textContent = 'Loading patient records...'; }
+  const params = new URLSearchParams({date:date.value, filter:document.getElementById('dailyPatientReviewFilter').value});
+  const query = document.getElementById('dailyPatientReviewQuery').value.trim();
+  if (query) params.set('q', query);
+  if (append && dailyPatientReviewCursor) params.set('before', dailyPatientReviewCursor);
+  more.disabled = true;
+  try {
+    const data = await API.request(`/api/dashboard/tracking/daily-patients?${params}`);
+    if (request !== dailyPatientReviewRequest) return;
+    const markup = data.visits.map(dailyPatientReviewMarkup).join('');
+    if (append) list.insertAdjacentHTML('beforeend', markup); else list.innerHTML = markup || '<div class="empty-state">No logged patient activity for this date and filter.</div>';
+    dailyPatientReviewCursor = data.nextBefore; more.hidden = !dailyPatientReviewCursor;
+  } catch (error) {
+    if (request === dailyPatientReviewRequest) { list.textContent = error.message || 'Unable to load patient records.'; more.hidden = true; }
+  } finally { if (request === dailyPatientReviewRequest) more.disabled = false; }
+}
+
+document.getElementById('dailyPatientReviewForm')?.addEventListener('submit', event => { event.preventDefault(); clearTimeout(dailyPatientReviewTimer); loadDailyPatientReview(); });
+document.getElementById('dailyPatientReviewMore')?.addEventListener('click', () => loadDailyPatientReview(true));
+for (const id of ['dailyPatientReviewDate', 'dailyPatientReviewFilter']) document.getElementById(id)?.addEventListener('change', () => { clearTimeout(dailyPatientReviewTimer); loadDailyPatientReview(); });
+document.getElementById('dailyPatientReviewQuery')?.addEventListener('input', () => {
+  ++dailyPatientReviewRequest; dailyPatientReviewCursor = null;
+  const more = document.getElementById('dailyPatientReviewMore'); more.hidden = true; more.disabled = false;
+  document.getElementById('dailyPatientReviewResults').textContent = 'Updating patient records...';
+  clearTimeout(dailyPatientReviewTimer); dailyPatientReviewTimer = setTimeout(() => loadDailyPatientReview(), 250);
+});
+document.getElementById('dailyPatientReviewResults')?.addEventListener('click', event => {
+  const button = event.target.closest('[data-daily-review-patient]');
+  if (!button) return;
+  openTaskWindow('#window-track-patient');
+  loadTrackedPatient(button.dataset.dailyReviewPatient);
+});
 
 function trackingEventMarkup(event) {
   const labels = { patient:'Patient', name:'Name', patientCode:'Patient ID', billNo:'Bill', testName:'Test', tests:'Tests', category:'Category', amount:'Amount', discount:'Discount', mode:'Payment mode', newDue:'Due', enteredRegistrationTime:'Registration date', receivedAt:'Received on', reportedAt:'Reported on', scanDone:'Scan completed', parameterCount:'Parameters', visitCount:'Visits', testCount:'Tests', reportCount:'Reports' };
@@ -1730,8 +1827,64 @@ function trackingEventMarkup(event) {
     return `${escapeHtml(labels[key])}: ${escapeHtml(display)}`;
   }).join(' · ');
   const action = String(event.action || '').replace(/_/g, ' ');
-  return `<div class="list-item"><strong>${escapeHtml(action)}</strong><br><span>${escapeHtml(formatActivityTimestamp(event.created_at))} · ${escapeHtml(event.full_name || event.username || 'System')}</span>${event.entity_type ? `<br><small>${escapeHtml(event.entity_type)}${event.entity_id ? ` #${escapeHtml(event.entity_id)}` : ''}</small>` : ''}${details ? `<br><small>${details}</small>` : ''}</div>`;
+  const subject = [event.patient_name, event.patient_code ? `Patient ID: ${event.patient_code}` : '', event.bill_no ? `Bill: ${event.bill_no}` : ''].filter(Boolean).map(escapeHtml).join(' | ');
+  return `<div class="list-item"><strong>${escapeHtml(action)}</strong>${event.occurrence ? ` <small>Occurrence ${Number(event.occurrence)}</small>` : ''}<br><span>${escapeHtml(formatActivityTimestamp(event.created_at))} · ${escapeHtml(event.full_name || event.username || (event.user_id ? `Deleted user #${event.user_id}` : 'System'))}</span>${subject ? `<br><small>${subject}</small>` : ''}${event.entity_type ? `<br><small>${escapeHtml(event.entity_type)}${event.entity_id ? ` #${escapeHtml(event.entity_id)}` : ''}</small>` : ''}${details ? `<br><small>${details}</small>` : ''}</div>`;
 }
+
+async function loadTrackUsers() {
+  const select = document.getElementById('trackUserSelect');
+  if (!select) return;
+  const request = ++trackUserListRequest;
+  const previous = select.value;
+  try {
+    const data = await API.request('/api/dashboard/tracking/users');
+    if (request !== trackUserListRequest) return;
+    select.innerHTML = '<option value="">Select a user</option>' + data.users.map(user => {
+      const label = user.deleted ? `Deleted user #${user.id}` : `${user.full_name || user.username || 'User'}${user.username && user.full_name ? ` (${user.username})` : ''}`;
+      return `<option value="${Number(user.id)}">${escapeHtml(label)}</option>`;
+    }).join('');
+    if (Array.from(select.options).some(option => option.value === previous)) select.value = previous;
+    if (select.value) await loadTrackUserActivity();
+  } catch (error) {
+    if (request === trackUserListRequest) document.getElementById('trackUserResults').textContent = error.message || 'Unable to load users.';
+  }
+}
+
+async function loadTrackUserActivity(append = false) {
+  const list = document.getElementById('trackUserResults');
+  const more = document.getElementById('trackUserMore');
+  const userId = document.getElementById('trackUserSelect')?.value;
+  if (!list || !more) return;
+  const request = ++trackUserRequest;
+  if (!append) { trackUserCursor = null; list.textContent = userId ? 'Loading user activity...' : 'Select a user to see their recorded activity.'; }
+  if (!userId) { more.hidden = true; more.disabled = false; return; }
+  const params = new URLSearchParams({userId, filter:document.getElementById('trackUserFilter').value});
+  for (const [key, id] of [['q','trackUserQuery'], ['from','trackUserFrom'], ['to','trackUserTo']]) {
+    const value = document.getElementById(id)?.value.trim(); if (value) params.set(key, value);
+  }
+  if (append && trackUserCursor) params.set('before', trackUserCursor);
+  more.disabled = true;
+  try {
+    const data = await API.request(`/api/dashboard/tracking/activity?${params}`);
+    if (request !== trackUserRequest) return;
+    if (Number(data.appliedUserId) !== Number(userId) || data.appliedFilter !== params.get('filter')) throw new Error('The server did not apply the user filter. Restart the LabShield server and reload this page.');
+    const markup = data.events.map(trackingEventMarkup).join('');
+    if (append) list.insertAdjacentHTML('beforeend', markup); else list.innerHTML = markup || '<div class="empty-state">No recorded activity for this user and filter.</div>';
+    trackUserCursor = data.nextBefore; more.hidden = !trackUserCursor;
+  } catch (error) {
+    if (request === trackUserRequest) { list.textContent = error.message || 'Unable to load user activity.'; more.hidden = true; }
+  } finally { if (request === trackUserRequest) more.disabled = false; }
+}
+
+document.getElementById('trackUserForm')?.addEventListener('submit', event => { event.preventDefault(); clearTimeout(trackUserSearchTimer); loadTrackUserActivity(); });
+document.getElementById('trackUserMore')?.addEventListener('click', () => loadTrackUserActivity(true));
+for (const id of ['trackUserSelect','trackUserFilter','trackUserFrom','trackUserTo']) document.getElementById(id)?.addEventListener('change', () => { clearTimeout(trackUserSearchTimer); loadTrackUserActivity(); });
+document.getElementById('trackUserQuery')?.addEventListener('input', () => {
+  ++trackUserRequest; trackUserCursor = null;
+  const more = document.getElementById('trackUserMore'); more.hidden = true; more.disabled = false;
+  document.getElementById('trackUserResults').textContent = 'Updating user activity...';
+  clearTimeout(trackUserSearchTimer); trackUserSearchTimer = setTimeout(() => loadTrackUserActivity(), 250);
+});
 
 async function loadTrackingActivity(append = false) {
   const request = ++activityRequest;
@@ -1739,14 +1892,18 @@ async function loadTrackingActivity(append = false) {
   const more = document.getElementById('trackActivityMore');
   if (!append) { activityCursor = null; list.innerHTML = '<div class="empty-state">Loading activity…</div>'; }
   const params = new URLSearchParams();
-  for (const [key, id] of [['q', 'trackActivityQuery'], ['from', 'trackActivityFrom'], ['to', 'trackActivityTo']]) {
-    const value = document.getElementById(id).value.trim(); if (value) params.set(key, value);
+  for (const [key, id] of [['q', 'trackActivityQuery'], ['filter', 'trackActivityFilter'], ['from', 'trackActivityFrom'], ['to', 'trackActivityTo']]) {
+    const value = document.getElementById(id)?.value.trim(); if (value) params.set(key, value);
   }
   if (append && activityCursor) params.set('before', activityCursor);
   more.disabled = true;
   try {
     const data = await API.request(`/api/dashboard/tracking/activity?${params}`);
     if (request !== activityRequest) return;
+    const selectedFilter = params.get('filter') || 'all';
+    if (selectedFilter !== 'all' && data.appliedFilter !== selectedFilter) {
+      throw new Error('The server did not apply this filter. Restart the LabShield server and reload this page.');
+    }
     const markup = data.events.map(trackingEventMarkup).join('');
     if (append) list.insertAdjacentHTML('beforeend', markup); else list.innerHTML = markup || '<div class="empty-state">No activity found.</div>';
     activityCursor = data.nextBefore; more.hidden = !activityCursor;
@@ -1792,9 +1949,18 @@ async function loadTrackedPatient(id, append = false) {
   finally { if (request === patientTrackingRequest) more.disabled = false; }
 }
 
-document.getElementById('trackActivityForm')?.addEventListener('submit', event => { event.preventDefault(); loadTrackingActivity(); });
+document.getElementById('trackActivityForm')?.addEventListener('submit', event => { event.preventDefault(); clearTimeout(activitySearchTimer); loadTrackingActivity(); });
 document.getElementById('trackActivityMore')?.addEventListener('click', () => loadTrackingActivity(true));
-for (const id of ['trackActivityQuery', 'trackActivityFrom', 'trackActivityTo']) document.getElementById(id)?.addEventListener('input', () => { ++activityRequest; activityCursor = null; const more = document.getElementById('trackActivityMore'); more.hidden = true; more.disabled = false; });
+document.getElementById('trackActivityQuery')?.addEventListener('input', () => {
+  ++activityRequest; activityCursor = null;
+  const more = document.getElementById('trackActivityMore'); more.hidden = true; more.disabled = false;
+  document.getElementById('trackActivityResults').textContent = 'Updating activity...';
+  clearTimeout(activitySearchTimer);
+  activitySearchTimer = setTimeout(() => loadTrackingActivity(), 250);
+});
+for (const id of ['trackActivityFilter', 'trackActivityFrom', 'trackActivityTo']) {
+  document.getElementById(id)?.addEventListener('change', () => { clearTimeout(activitySearchTimer); loadTrackingActivity(); });
+}
 document.getElementById('trackPatientSearch')?.addEventListener('input', () => { clearTimeout(patientSearchTimer); ++patientSearchRequest; patientSearchTimer = setTimeout(searchTrackingPatients, 250); });
 document.getElementById('trackPatientResults')?.addEventListener('click', event => { const button = event.target.closest('[data-track-patient]'); if (button) loadTrackedPatient(button.dataset.trackPatient); });
 document.getElementById('trackPatientMore')?.addEventListener('click', () => loadTrackedPatient(trackingPatientId, true));

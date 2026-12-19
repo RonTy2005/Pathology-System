@@ -185,6 +185,7 @@ async function createTables() {
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  await run('CREATE INDEX IF NOT EXISTS idx_patients_name_phone ON patients(name COLLATE NOCASE, phone, id)');
 
   await run(`
     CREATE TABLE IF NOT EXISTS associates (
@@ -294,6 +295,7 @@ async function createTables() {
   await ensureColumn("visits", "sample_source", "TEXT DEFAULT 'lab'");
   await ensureColumn("visits", "patient_portal_token", "TEXT");
   await run("CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_patient_portal_token ON visits(patient_portal_token)");
+  await run("CREATE INDEX IF NOT EXISTS idx_visits_patient_id ON visits(patient_id, id)");
 
   const visitsWithoutPortalToken = await all(
     "SELECT id FROM visits WHERE COALESCE(patient_portal_token, '') = ''"
@@ -526,6 +528,9 @@ async function createTables() {
     )
   `);
   await run('CREATE INDEX IF NOT EXISTS idx_logs_entity_id ON logs(entity_type, entity_id, id DESC)');
+  await run('CREATE INDEX IF NOT EXISTS idx_logs_action_entity_id ON logs(action, entity_type, entity_id, id)');
+  await run('CREATE INDEX IF NOT EXISTS idx_logs_created_at_id ON logs(created_at, id)');
+  await run('CREATE INDEX IF NOT EXISTS idx_logs_user_id ON logs(user_id, id DESC)');
 
   await run(`
     CREATE TABLE IF NOT EXISTS salary_payments (

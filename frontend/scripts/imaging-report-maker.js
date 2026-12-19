@@ -52,6 +52,7 @@
     document.querySelectorAll("[data-imaging-view]").forEach((link) => {
       link.classList.toggle("active", link.dataset.imagingView === (isOverview || isMaker ? view : "queue"));
     });
+    syncSidebarNavigationGroups();
     if (syncHash && window.location.hash !== `#${view}`) window.history.replaceState(null, "", `#${view}`);
     document.dispatchEvent(new CustomEvent("labshield:imaging-view-changed", { detail: { view } }));
     if (isMaker) loadPendingReports();

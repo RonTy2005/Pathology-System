@@ -80,18 +80,9 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
   const paymentComplete = billData.paymentComplete === true;
   const tests = billData.tests || [];
 
-  // Keep ordinary receipts in the upper half of A4.  When there are more
-  // services, use the complete sheet rather than reducing the QR code or
-  // print size to force the content into a half-page receipt.
-  // Two services fit comfortably in a half-page receipt at a genuinely
-  // readable type size. Three or more services receive a full A4 page.
-  const testsPerHalfPage = 2;
+  // Every receipt uses an A4 page, including short bills.
   const testsPerFullPage = 8;
-  // A bill opened from a secure web/WhatsApp link is a digital document, so
-  // it should use a complete A4 canvas. Printed counter receipts remain in
-  // the upper half of A4 unless their service list needs more room.
-  const useFullPage = sharedLinkView || tests.length > testsPerHalfPage;
-  const testsPerPage = useFullPage ? testsPerFullPage : testsPerHalfPage;
+  const testsPerPage = testsPerFullPage;
   const totalPages = Math.max(1, Math.ceil(tests.length / testsPerPage));
   const doctorName = billData.doctor ? escapeHtml(billData.doctor.name) : "Not specified";
   const associateName = escapeHtml(billData.visit.associate_label || "Direct at facility");
@@ -120,7 +111,7 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
     `).join("");
 
     return `
-      <main class="bill-slip${useFullPage ? " bill-slip-full" : ""}${lastPage ? " bill-slip-last" : ""}">
+      <main class="bill-slip bill-slip-full${lastPage ? " bill-slip-last" : ""}">
         <div class="accent-rule"></div>
         <header class="slip-header">
           <div class="brand-block">
@@ -227,24 +218,25 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
         @page { size: A4 portrait; margin: 0 !important; }
         html, body { margin: 0; padding: 0; background: #edf3f1; }
         body { color: var(--ink); font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.35; }
-        .bill-slip { width: 210mm; height: 148.5mm; padding: 5mm 8mm 4mm; background: #fff; position: relative; overflow: hidden; page-break-after: always; break-after: page; }
-        .bill-slip-full { height: 297mm; padding-bottom: 8mm; }
+        .bill-slip { width: 210mm; min-height: 297mm; padding: 5mm 8mm 8mm; background: #fff; position: relative; page-break-after: always; break-after: page; }
+        .bill-slip-full { min-height: 297mm; }
         .bill-slip-last { page-break-after: auto; break-after: auto; }
         .accent-rule { position: absolute; top: 0; left: 0; right: 0; height: 4mm; background: var(--accent); }
         .slip-header { min-height: 31mm; display: flex; align-items: center; justify-content: space-between; gap: 7mm; padding: 1.5mm 0 3mm; border-bottom: 1px solid var(--ink); }
-        .brand-block { min-width: 0; display: flex; align-items: center; gap: 3mm; }
+        .brand-block { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; gap: 3mm; overflow-wrap: anywhere; }
         .brand-mark { width: 20mm; height: 20mm; overflow: hidden; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-size: 25px; font-weight: 800; }
         .brand-mark img { width: 100%; height: 100%; object-fit: contain; }
+        .brand-mark { flex: 0 0 20mm; }
         .brand-block h1 { margin: 0; color: var(--accent); font-size: 21px; line-height: 1.05; letter-spacing: -.01em; }
         .brand-block p { margin: 1px 0 0; color: var(--muted); font-size: 11px; }
         .brand-block .business-address { color: var(--ink); font-size: 12px; font-weight: 700; line-height: 1.2; }
-        .slip-title { min-width: 62mm; display: flex; flex-direction: column; align-items: flex-end; text-align: right; gap: 1px; }
+        .slip-title { flex: 0 1 62mm; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; align-items: flex-end; text-align: right; gap: 1px; }
         .slip-title span { color: var(--accent); font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
         .slip-title strong { font-size: 16px; line-height: 1.15; text-decoration: underline; }
         .slip-title small { color: var(--muted); font-size: 10px; }
-        .booking-details { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; padding: 2.5mm 0; border-bottom: 1px solid var(--line); }
+        .booking-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8mm; padding: 2.5mm 0; border-bottom: 1px solid var(--line); }
         .details-column { min-width: 0; }
-        .details-column p { display: grid; grid-template-columns: 30mm 1fr; gap: 1.5mm; margin: 0 0 1px; font-size: 12.5px; }
+        .details-column p { display: grid; grid-template-columns: 30mm minmax(0, 1fr); gap: 1.5mm; margin: 0 0 1px; font-size: 12.5px; }
         .details-column b { font-weight: 700; }
         .details-column b::after { content: ":"; float: right; }
         .details-column span { overflow-wrap: anywhere; }
@@ -254,7 +246,7 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
         .items-table th.serial, .items-table td.serial { width: 10mm; text-align: center; }
         .items-table th.test-code, .items-table td.test-code { width: 25mm; }
         .items-table th.amount, .items-table td.amount { width: 29mm; text-align: right; white-space: nowrap; }
-        .items-table td { min-height: 8mm; padding: 1.6mm 1.8mm; border: 1px solid var(--line); vertical-align: middle; font-size: 13px; }
+        .items-table td { min-height: 8mm; padding: 1.6mm 1.8mm; border: 1px solid var(--line); vertical-align: middle; font-size: 13px; overflow-wrap: anywhere; word-break: break-word; }
         .items-table td.service strong { font-size: 13px; }
         .items-table td.test-code { color: var(--muted); font-size: 11.5px; }
         .settlement { display: grid; grid-template-columns: 1fr 57mm; gap: 5mm; align-items: start; margin-top: 2.5mm; }

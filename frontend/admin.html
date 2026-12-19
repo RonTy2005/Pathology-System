@@ -15,24 +15,36 @@
       </div>
       <nav class="sidebar-nav">
         <a href="#window-overview" class="active">Overview</a>
-        <a href="#window-business-settings" data-superadmin-only hidden>Business Settings</a>
-        <a href="#window-report-doctor-signature">Report Doctor Signature</a>
-        <a href="#window-employee-management">User Management</a>
-        <a href="#window-id-card-studio">ID Card Studio</a>
-        <a href="#window-salary-management">Salary Management</a>
-        <a href="#window-full-financial-report">Full Financial Report</a>
-        <a href="#window-financial-reports">Commission Reports</a>
-        <a href="#window-patient-data-download">Patient Data Download</a>
-        <a href="#window-patient-management" id="adminPatientManagementLink" hidden>Patient Management</a>
-        <a href="#window-track-patient" hidden>Track Patient</a>
-        <a href="#window-track-activity" hidden>Track Activity</a>
-        <a href="#window-vendor-management">Vendor Management</a>
-        <a href="#window-associate-setup">Associate Setup</a>
-        <a href="#window-doctor-setup">Doctor Setup</a>
-        <a href="#window-test-catalog" id="adminTestCatalogLink" hidden>Test Catalogue</a>
-        <a href="#window-expense-reports">Expense Reports</a>
-        <a href="#window-daily-accounts-log">Daily Accounts Log</a>
-        <a href="#window-due-reports-audit">Check Due Reports</a>
+        <details class="admin-nav-group"><summary data-short="P" title="Patients">Patients</summary><div class="admin-nav-group-links">
+          <a href="#window-patient-management" id="adminPatientManagementLink" hidden>Patient Management</a>
+          <a href="#window-daily-patient-review" hidden>Daily Patient Review</a>
+          <a href="#window-track-patient" hidden>Track Patient</a>
+          <a href="#window-patient-data-download">Patient Data Download</a>
+        </div></details>
+        <details class="admin-nav-group"><summary data-short="T" title="Team">Team</summary><div class="admin-nav-group-links">
+          <a href="#window-employee-management">User Management</a>
+          <a href="#window-track-user" hidden>Track User</a>
+          <a href="#window-id-card-studio">ID Card Studio</a>
+          <a href="#window-salary-management">Salary Management</a>
+        </div></details>
+        <details class="admin-nav-group"><summary data-short="F" title="Finance">Finance</summary><div class="admin-nav-group-links">
+          <a href="#window-full-financial-report">Full Financial Report</a>
+          <a href="#window-financial-reports">Commission Reports</a>
+          <a href="#window-expense-reports">Expense Reports</a>
+          <a href="#window-daily-accounts-log">Daily Accounts Log</a>
+          <a href="#window-due-reports-audit">Check Due Reports</a>
+        </div></details>
+        <details class="admin-nav-group"><summary data-short="S" title="Setup">Setup</summary><div class="admin-nav-group-links">
+          <a href="#window-business-settings" data-superadmin-only hidden>Business Settings</a>
+          <a href="#window-report-doctor-signature">Report Doctor Signature</a>
+          <a href="#window-vendor-management">Vendor Management</a>
+          <a href="#window-associate-setup">Associate Setup</a>
+          <a href="#window-doctor-setup">Doctor Setup</a>
+          <a href="#window-test-catalog" id="adminTestCatalogLink" hidden>Test Catalogue</a>
+        </div></details>
+        <details class="admin-nav-group"><summary data-short="A" title="Activity">Activity</summary><div class="admin-nav-group-links">
+          <a href="#window-track-activity" hidden>Track Activity</a>
+        </div></details>
         <a href="#window-system-actions">System Actions</a>
       </nav>
       <button class="secondary-btn" id="logoutBtn">Logout</button>
@@ -1049,6 +1061,30 @@
             </div>
           </section>
 
+          <section class="panel task-window" id="window-track-user" hidden>
+            <div class="window-header"><div><div class="eyebrow">User audit trail</div><h2>Track user</h2></div><button class="ghost-btn window-close" data-close-window="#window-track-user" type="button">Close</button></div>
+            <form id="trackUserForm" class="stack"><div class="inline-grid">
+              <label class="field"><span>User</span><select id="trackUserSelect"><option value="">Select a user</option></select></label>
+              <label class="field"><span>Activity</span><select id="trackUserFilter"><option value="all">All recorded actions</option><option value="changes">Changes and report work</option><option value="backdated">Backdated registrations</option><option value="backdated_reports">Backdated reported dates</option><option value="repeat_results">Repeated result saves</option><option value="repeat_prints">Repeated print requests</option><option value="payments">Payments, discounts and expenses</option><option value="deletions">Deletions and removed tests</option></select></label>
+              <label class="field"><span>From date</span><input id="trackUserFrom" type="date"></label>
+              <label class="field"><span>To date</span><input id="trackUserTo" type="date"></label>
+              <label class="field"><span>Search action, patient or bill</span><input id="trackUserQuery" autocomplete="off"></label>
+            </div><div><button class="secondary-btn" type="submit">Refresh activity</button></div></form>
+            <p class="helper">Shows actions recorded under the selected account. Older logs may not include the values before or after a change; print requests can include cancelled dialogs. Deleted users are identified by their former user ID where logs remain.</p>
+            <div id="trackUserResults" class="list" aria-live="polite"><div class="empty-state">Select a user to see their recorded activity.</div></div><button id="trackUserMore" class="secondary-btn" type="button" hidden>Load more activity</button>
+          </section>
+
+          <section class="panel task-window" id="window-daily-patient-review" hidden>
+            <div class="window-header"><div><div class="eyebrow">Daily review</div><h2>Patient records</h2></div><button class="ghost-btn window-close" data-close-window="#window-daily-patient-review" type="button">Close</button></div>
+            <form id="dailyPatientReviewForm" class="stack"><div class="inline-grid">
+              <label class="field"><span>Activity date</span><input id="dailyPatientReviewDate" type="date" required></label>
+              <label class="field"><span>Show</span><select id="dailyPatientReviewFilter"><option value="all">All patients with activity</option><option value="attention">Highlighted records</option><option value="repeat_prints">Repeated report print requests</option><option value="report_after_registration">Report work after registration day</option><option value="backdated_registration">Backdated registrations</option><option value="deleted_patients">Deleted patient records</option></select></label>
+              <label class="field"><span>Search patient, ID or bill</span><input id="dailyPatientReviewQuery" autocomplete="off"></label>
+            </div><div><button class="secondary-btn" type="submit">Refresh list</button></div></form>
+            <p class="helper">This list uses recorded patient and report activity on the selected day. Print counts are requests up to that day, can include cancelled dialogs, and do not prove wrongdoing. Older records without audit logs may be missing.</p>
+            <div id="dailyPatientReviewResults" class="list" aria-live="polite"></div><button id="dailyPatientReviewMore" class="secondary-btn" type="button" hidden>Load more patients</button>
+          </section>
+
           <section class="panel task-window" id="window-track-patient" hidden>
             <div class="window-header"><div><div class="eyebrow">Patient history</div><h2>Track patient</h2></div><button class="ghost-btn window-close" data-close-window="#window-track-patient" type="button">Close</button></div>
             <div class="two-column technician-layout">
@@ -1059,7 +1095,8 @@
 
           <section class="panel task-window" id="window-track-activity" hidden>
             <div class="window-header"><div><div class="eyebrow">Audit trail</div><h2>Track activity</h2></div><button class="ghost-btn window-close" data-close-window="#window-track-activity" type="button">Close</button></div>
-            <form id="trackActivityForm" class="stack"><div class="inline-grid"><label class="field"><span>Search action, user, patient or record ID</span><input id="trackActivityQuery" autocomplete="off"></label><label class="field"><span>From date</span><input id="trackActivityFrom" type="date"></label><label class="field"><span>To date</span><input id="trackActivityTo" type="date"></label></div><div><button class="secondary-btn" type="submit">Search activity</button></div></form>
+            <form id="trackActivityForm" class="stack"><div class="inline-grid"><label class="field"><span>Search action, user, patient, bill or record ID</span><input id="trackActivityQuery" autocomplete="off"></label><label class="field"><span>Review filter</span><select id="trackActivityFilter"><option value="all">All activity</option><option value="backdated">Backdated registrations</option><option value="backdated_reports">Backdated reported dates</option><option value="repeat_results">Repeated result saves</option><option value="repeat_prints">Repeated report or bill print requests</option><option value="repeat_visits">Patients with earlier visits</option><option value="repeat_patients">Possible duplicate patients (same name and phone)</option><option value="payments">Payments, discounts and expenses</option><option value="deletions">Deletions and removed tests</option></select></label><label class="field"><span>Activity from date</span><input id="trackActivityFrom" type="date"></label><label class="field"><span>Activity to date</span><input id="trackActivityTo" type="date"></label></div><div><button class="secondary-btn" type="submit">Search activity</button></div></form>
+            <p class="helper">Dates filter when the action was recorded. Duplicate-patient matches require the same name and non-empty phone. Repeated actions are review indicators, not proof of wrongdoing; print requests can include cancelled print dialogs. Older records can only be reviewed where audit logs exist.</p>
             <div id="trackActivityResults" class="list" aria-live="polite"></div><button id="trackActivityMore" class="secondary-btn" type="button" hidden>Load more activity</button>
           </section>
 

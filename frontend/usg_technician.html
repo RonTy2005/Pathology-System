@@ -98,16 +98,24 @@
         <div class="sidebar-subtitle">USG Department</div>
       </div>
       <nav class="sidebar-nav">
-          <a href="#overview">Overview</a>
-        <a href="#usg-queue" class="active" data-imaging-view="queue">USG Scan Queue</a>
-        <a href="#report-maker" data-imaging-view="report-maker">Prepare Reports</a>
-        <a href="reception.html#new-visit" data-requires-permissions="manage_patients" hidden>New Patient</a>
-        <a href="reception.html#patient-management" data-requires-any-permission="manage_patients,manage_billing" hidden>Patient Management</a>
-        <a href="reception.html#billing" data-requires-permissions="manage_billing" hidden>Billing</a>
-        <a href="reception.html#results-entry" data-requires-permissions="enter_blood_results" hidden>Enter Results</a>
-        <a href="reception.html#reports" data-requires-any-permission="view_reports,print_reports,download_reports,share_whatsapp_pdf" hidden>Reports</a>
-        <a href="reception.html#due-collection" data-requires-permissions="collect_due_payments" hidden>Due Collection</a>
-        <a href="reception.html#price-inquiry" data-requires-permissions="manage_billing" hidden>Price Inquiry</a>
+        <a href="#overview">Overview</a>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="S" title="Studies">Studies</summary><div class="admin-nav-group-links">
+          <a href="#usg-queue" class="active" data-imaging-view="queue">USG Scan Queue</a>
+          <a href="#report-maker" data-imaging-view="report-maker">Prepare Reports</a>
+        </div></details>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="P" title="Patients">Patients</summary><div class="admin-nav-group-links">
+          <a href="reception.html#new-visit" data-requires-permissions="manage_patients" hidden>New Patient</a>
+          <a href="reception.html#patient-management" data-requires-any-permission="manage_patients,manage_billing" hidden>Patient Management</a>
+        </div></details>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="R" title="Reports">Reports</summary><div class="admin-nav-group-links">
+          <a href="reception.html#results-entry" data-requires-permissions="enter_blood_results" hidden>Enter Results</a>
+          <a href="reception.html#reports" data-requires-any-permission="view_reports,print_reports,download_reports,share_whatsapp_pdf" hidden>Reports</a>
+        </div></details>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="B" title="Billing">Billing</summary><div class="admin-nav-group-links">
+          <a href="reception.html#billing" data-requires-permissions="manage_billing" hidden>Billing</a>
+          <a href="reception.html#due-collection" data-requires-permissions="collect_due_payments" hidden>Due Collection</a>
+          <a href="reception.html#price-inquiry" data-requires-permissions="manage_billing" hidden>Price Inquiry</a>
+        </div></details>
       </nav>
       <button class="secondary-btn" id="logoutBtn">Logout</button>
     </aside>

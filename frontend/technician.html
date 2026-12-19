@@ -14,8 +14,10 @@
         <div class="sidebar-subtitle">Technician Workbench</div>
       </div>
       <nav class="sidebar-nav">
-        <a href="technician.html" class="active">Assignments</a>
-        <a href="reception.html" id="receptionLink" hidden>Reception</a>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="W" title="Workspaces">Workspaces</summary><div class="admin-nav-group-links">
+          <a href="technician.html" class="active">Assignments</a>
+          <a href="reception.html" id="receptionLink" hidden>Reception</a>
+        </div></details>
       </nav>
       <button class="secondary-btn" id="logoutBtn">Logout</button>
     </aside>

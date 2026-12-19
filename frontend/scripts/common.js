@@ -265,6 +265,27 @@ function setSidebarCollapsed(collapsed) {
   try { localStorage.setItem(SIDEBAR_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch (_error) { /* Storage can be unavailable in private mode. */ }
 }
 
+// Keep groups in sync with the links the current user is allowed to see.
+function syncSidebarNavigationGroups() {
+  document.querySelectorAll('[data-sidebar-group]').forEach((group) => {
+    const visibleLinks = Array.from(group.querySelectorAll('a')).filter((link) =>
+      !link.hidden && link.style.display !== 'none');
+    group.hidden = visibleLinks.length === 0;
+    if (visibleLinks.some((link) => link.classList.contains('active'))) group.open = true;
+    const summary = group.querySelector('summary');
+    if (summary && !summary.dataset.sidebarGroupBound) {
+      summary.dataset.sidebarGroupBound = 'true';
+      summary.addEventListener('click', (event) => {
+        if (document.body.classList.contains('sidebar-collapsed')) {
+          event.preventDefault();
+          setSidebarCollapsed(false);
+          group.open = true;
+        }
+      });
+    }
+  });
+}
+
 function initialiseSidebarToggle() {
   if (document.documentElement.classList.contains("patient-management-embed")) return;
   const shell = document.querySelector(".app-shell");
@@ -304,7 +325,7 @@ if (document.readyState === "loading") {
 
 // Keep split workspaces adjustable without changing their content or grid areas.
 function initialiseResizableSplits() {
-  document.querySelectorAll('.two-column, .imaging-report-maker-layout').forEach((layout, index) => {
+  document.querySelectorAll('.two-column, .imaging-report-maker-layout, [data-resizable-split]').forEach((layout, index) => {
     const panes = Array.from(layout.children);
     if (panes.length !== 2 || layout.dataset.splitReady) return;
     layout.dataset.splitReady = 'true';
@@ -379,6 +400,14 @@ function initialiseResizableSplits() {
       updateHandle();
     });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(updateHandle).observe(layout);
+    // Hidden workspaces have no geometry until opened. MutationObserver also
+    // covers older Windows browsers that do not provide ResizeObserver.
+    if (typeof MutationObserver !== 'undefined') {
+      const visibilityObserver = new MutationObserver(updateHandle);
+      for (let ancestor = layout; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
+        visibilityObserver.observe(ancestor, { attributes: true, attributeFilter: ['hidden'] });
+      }
+    }
     window.addEventListener('resize', updateHandle);
     updateHandle();
   });
@@ -487,6 +516,7 @@ function showPermissionNavigation() {
   document.querySelectorAll("[data-requires-any-permission]").forEach((element) => {
     element.hidden = !hasAnyPermission(element.dataset.requiresAnyPermission);
   });
+  syncSidebarNavigationGroups();
 }
 
 // Diagnostic technicians can use reception functions when those permissions
@@ -527,9 +557,10 @@ function ensureDiagnosticWorkspaceNavigation(user = getUser()) {
     overviewLink.dataset.diagnosticWorkspaceLink = "overview";
     overviewLink.textContent = workspace.overview;
   }
-  navigation.prepend(reportLink);
-  navigation.prepend(queueLink);
-  if (overviewLink) navigation.prepend(overviewLink);
+  const diagnosticNavigation = navigation.querySelector('[data-diagnostic-group] .admin-nav-group-links') || navigation;
+  diagnosticNavigation.prepend(reportLink);
+  diagnosticNavigation.prepend(queueLink);
+  if (overviewLink) diagnosticNavigation.prepend(overviewLink);
 }
 
 // html2pdf temporarily places full-screen capture nodes in the application
@@ -797,6 +828,7 @@ function protectPage(allowedRoles) {
         const href = link.getAttribute("href") || "";
         link.classList.toggle("active", href === `#${targetId}`);
       });
+      syncSidebarNavigationGroups();
     };
 
     navLinks.forEach(link => {

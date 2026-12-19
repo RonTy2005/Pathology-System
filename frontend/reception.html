@@ -15,15 +15,26 @@
       </div>
       <nav class="sidebar-nav">
         <a href="#reception-summary" class="active">Overview</a>
-        <a href="#new-visit" id="navNewVisit">New Patient</a>
-        <a href="#patient-management">Patient Management</a>
-        <a href="#billing" id="navBilling">Billing</a>
-        <a href="#test-catalog" id="navTestCatalog" hidden>Test Catalogue</a>
-        <a href="#results-entry" id="navResultsEntry">Enter Results</a>
-        <a href="#reports">Reports</a>
-        <a href="#due-collection">Due Collection</a>
-        <a href="#price-inquiry" id="navPriceInquiry">Price Inquiry</a>
-        <a href="#daily-accounts" id="navDailyAccounts">Daily Accounts</a>
+        <details class="admin-nav-group" data-sidebar-group data-diagnostic-group hidden><summary data-short="D" title="Diagnostic studies">Diagnostic studies</summary><div class="admin-nav-group-links"></div></details>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="P" title="Patients">Patients</summary><div class="admin-nav-group-links">
+          <a href="#new-visit" id="navNewVisit">New Patient</a>
+          <a href="#patient-management">Patient Management</a>
+        </div></details>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="R" title="Reports">Reports</summary><div class="admin-nav-group-links">
+          <a href="#results-entry" id="navResultsEntry">Enter Results</a>
+          <a href="#reports">Reports</a>
+        </div></details>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="B" title="Billing">Billing</summary><div class="admin-nav-group-links">
+          <a href="#billing" id="navBilling">Billing</a>
+          <a href="#due-collection">Due Collection</a>
+          <a href="#price-inquiry" id="navPriceInquiry">Price Inquiry</a>
+        </div></details>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="F" title="Finance">Finance</summary><div class="admin-nav-group-links">
+          <a href="#daily-accounts" id="navDailyAccounts">Daily Accounts</a>
+        </div></details>
+        <details class="admin-nav-group" data-sidebar-group><summary data-short="S" title="Setup">Setup</summary><div class="admin-nav-group-links">
+          <a href="#test-catalog" id="navTestCatalog" hidden>Test Catalogue</a>
+        </div></details>
       </nav>
       <button class="secondary-btn" id="logoutBtn">Logout</button>
     </aside>
@@ -118,7 +129,7 @@
         ></iframe>
       </section>
 
-      <section id="new-visit" class="workflow-grid" hidden>
+      <section id="new-visit" class="workflow-grid" data-resizable-split hidden>
         <article class="panel">
           <div class="section-title">
             <h2>1. Patient details</h2>

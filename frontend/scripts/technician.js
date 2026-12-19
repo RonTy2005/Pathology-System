@@ -25,6 +25,7 @@ if (!hasPermission("enter_blood_results")) {
   const assignmentsTab = document.querySelector('[data-tab="assignments"]');
   if (assignmentsTab) assignmentsTab.style.display = 'none';
 }
+syncSidebarNavigationGroups();
 
 let activeVisitId = null;
 let activePatientVisitId = null;
