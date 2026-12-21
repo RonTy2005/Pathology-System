@@ -3114,6 +3114,10 @@ function getFallbackReportParameters(test = {}) {
       createParameter("Other Microscopic Findings"),
       createParameter("Laboratory Interpretation"),
       createParameter("Comments / Limitations"),
+      createParameter("Sediment"),
+      createParameter("Phosphate"),
+      createParameter("Acetone"),
+      createParameter("Micro Organism"),
     ];
   }
 

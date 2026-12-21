@@ -4805,57 +4805,64 @@ test('Urine Reducing Substance schema repair keeps both catalogue entries and pr
   } finally { await db.close(); }
 });
 
-test('Urine RE provides physical, chemical and microscopic sections with manual results and explanatory notes', () => {
+test('Urine RE uses the compact sectioned report body and preserves entered values', () => {
   for (const name of ['Urine RE (Routine Examination)', 'Urine RE', 'Urine Routine Examination', 'Routine Urine Examination', 'Urinalysis']) {
     const input = { name, parameters: [
       { parameter_name: 'Colour', value: 'Pale yellow' },
-      { parameter_name: 'Specific Gravity', value: '1.020', normal_range: 'Local interval' },
-      { parameter_name: 'pH', value: '6.0' },
+      { parameter_name: 'Specific Gravity', value: '1.020' },
       { parameter_name: 'Blood / Haemoglobin', value: 'Trace' },
-      { parameter_name: 'WBC / Pus Cells', value: '18', unit: 'cells/µL', normal_range: 'Analyzer-specific interval' },
+      { parameter_name: 'WBC / Pus Cells', value: '18', unit: 'cells/uL' },
       { parameter_name: 'RBC', value: '0', unit: '/HPF' },
       { parameter_name: 'Casts', value: 'Hyaline casts\nReview <finding>' },
       { parameter_name: 'Comments / Limitations', value: 'Correlate clinically' },
     ], additional_report_text: 'Doctor advice' };
     const original = JSON.stringify(input);
     const html = buildReportHtml(sampleReport(input));
-    assert.match(html, /<div class="test-title">URINE ROUTINE EXAMINATION \(RE\)<\/div>/);
+    assert.match(html, /<div class="test-title">REPORT ON EXAMINATION OF URINE<\/div>/);
     assert.match(html, /data-report-content="urine-routine-examination"/);
-    for (const section of ['PHYSICAL EXAMINATION', 'CHEMICAL EXAMINATION', 'MICROSCOPIC EXAMINATION']) assert.match(html, new RegExp(section));
-    assert.match(html, />1.020<\/td><td>Local interval<\/td>/);
-    assert.match(html, />18<\/td><td>Analyzer-specific interval<\/td><td>cells\/µL/);
-    assert.match(html, /<strong>RBC<\/strong><\/td><td>0<\/td>/);
+    for (const section of ['PHYSICAL EXAMINATION', 'CHEMICAL EXAMINATION', 'MICROSCOPICAL EXAMINATION']) assert.match(html, new RegExp(section));
+    assert.match(html, /<td>Sp. Gravity<\/td><td>1.020<\/td>/);
+    assert.match(html, /<td>Pus cells<\/td><td>18<\/td><td>cells\/uL/);
+    assert.match(html, /<td>R.B.C.<\/td><td>0<\/td>/);
     assert.match(html, /Hyaline casts<br \/>Review &lt;finding&gt;/);
-    assert.match(html, /Counts per high-power field and automated counts per microlitre are not interchangeable/);
-    assert.ok(html.indexOf('Doctor advice') > html.indexOf('Correlate clinically'));
-    assert.ok(html.indexOf('Doctor advice') < html.indexOf('<div class="single-analyte-notes report-template-notes urine-routine-notes">'));
+    assert.match(html, /Doctor advice/);
     assert.equal(JSON.stringify(input), original);
     const schema = getFallbackReportParameters({ name });
-    assert.equal(schema.length, 30);
+    assert.equal(schema.length, 34);
     assert.ok(schema.every(p => p.entryMode === 'manual'));
   }
 });
 
-test('Urine RE preserves legacy narratives and custom results without inventing negative findings', () => {
+test('Urine RE preserves legacy values and custom bodies while respecting excluded results', () => {
   const blank = buildReportHtml(sampleReport({ name: 'Urine RE', parameters: [] }));
-  assert.match(blank, /<strong>Glucose<\/strong><\/td><td>-<\/td>/);
-  assert.match(blank, /<strong>RBC<\/strong><\/td><td>-<\/td>/);
-  assert.doesNotMatch(blank, /<strong>Bile Salts, if performed<\/strong>|<strong>Parasites \/ Trichomonas, if examined<\/strong>/);
+  assert.match(blank, /<td>Sugar<\/td><td><\/td>/);
+  assert.doesNotMatch(blank, /<td>Nil<\/td>|<td>Not done<\/td>/);
   const legacy = buildReportHtml(sampleReport({ name: 'Urine RE', parameters: [
     { parameter_name: 'Findings', value: 'Historical <findings>\nRetained' },
     { parameter_name: 'Impression', value: 'Prior impression' },
-    { parameter_name: 'Custom Analyte', value: '12', unit: 'local unit', normal_range: 'Local range' },
+    { parameter_name: 'Custom Analyte', value: '12', unit: 'local unit' },
     { parameter_name: 'Bile Salts', value: 'Not detected' },
+    { parameter_name: 'Colour', value: 'Hidden result', include_in_report: false },
   ] }));
   assert.match(legacy, /Historical &lt;findings&gt;<br \/>Retained/);
-  assert.match(legacy, /<strong>Laboratory Interpretation<\/strong><\/td><td colspan="3">Prior impression/);
-  assert.match(legacy, /<strong>Custom Analyte<\/strong><\/td><td>12<\/td><td>Local range<\/td><td>local unit/);
-  assert.match(legacy, /<strong>Bile Salts, if performed<\/strong><\/td><td>Not detected/);
-  assert.match(legacy, /<strong>Colour<\/strong><\/td><td>-<\/td>/);
+  assert.match(legacy, /<td>Laboratory Interpretation<\/td><td>Prior impression/);
+  assert.match(legacy, /<td>Custom Analyte<\/td><td>12<\/td><td>local unit/);
+  assert.match(legacy, /<td>Bile Salts<\/td><td>Not detected/);
+  assert.doesNotMatch(legacy, /Hidden result|<td>Colour<\/td>/);
+  assert.match(legacy, /PHYSICAL EXAMINATION/);
   const manual = buildReportHtml(sampleReport({ name: 'Urine RE', report_body: 'Existing manual body <retained>', parameters: [] }));
   assert.match(manual, /Existing manual body &lt;retained&gt;/);
   assert.doesNotMatch(manual, /data-report-content="urine-routine-examination"/);
   for (const name of ['Urine Protein / Albumin', 'Urine Reducing Substance', 'Urine Culture', 'Stool RE', 'Urine Protein 24 Hours']) assert.doesNotMatch(buildReportHtml(sampleReport({ name, parameters: [] })), /data-report-content="urine-routine-examination"/);
+});
+
+test('Urine RE retains result emphasis and a lab-customized reference', () => {
+  const html = buildReportHtml(sampleReport({ name: 'Urine RE', parameters: [
+    { parameter_name: 'Protein / Albumin', value: 'Present (+)', value_bold: 1 },
+    { parameter_name: 'WBC / Pus Cells', value: '8-10', unit: '/HPF', reference_value_customized: 1, normal_range: 'Local range' },
+  ] }));
+  assert.match(html, /<td>Albumin<\/td><td><strong>Present \(\+\)<\/strong><\/td>/);
+  assert.match(html, /<td>Pus cells<\/td><td>8-10<\/td><td>\/HPF<div class="urine-routine-reference">Local range<\/div>/);
 });
 
 test('Urine RE/CS combines routine examination with culture and sensitivity reporting', () => {
@@ -4899,6 +4906,27 @@ test('Urine RE schema repair expands only unused placeholders and retains test a
     await db.run("UPDATE test_parameters SET normal_range='Local override' WHERE test_id=9970 AND parameter_name='pH'");
     await ensureUrineRoutineTestConfiguration(db);
     assert.equal((await db.get("SELECT normal_range FROM test_parameters WHERE test_id=9970 AND parameter_name='pH'")).normal_range, 'Local override');
+  } finally { await db.close(); }
+});
+
+test('Urine RE adds new optional fields to the old standard catalogue without overwriting local settings', async () => {
+  const db = await fixture();
+  try {
+    const oldFields = getFallbackReportParameters({ name: 'Urine RE' }).slice(0, -4);
+    for (const id of [9950, 9951]) {
+      await db.run('INSERT INTO tests (id,name,category,sample_type,report_body) VALUES (?,?,?,?,?)', [id, 'Urine RE', 'Biochemistry', 'Urine', '']);
+      for (const [index, field] of oldFields.entries()) {
+        await db.run('INSERT INTO test_parameters (test_id,parameter_name,unit,normal_range,entry_mode,display_order) VALUES (?,?,?,?,?,?)', [id, field.parameterName, field.unit, index === 5 ? 'Lab-specific range' : field.normalRange, 'manual', index + 1]);
+      }
+    }
+    await db.run("DELETE FROM test_parameters WHERE test_id = 9951 AND parameter_name = 'Colour'");
+    await ensureUrineRoutineTestConfiguration(db);
+    await ensureUrineRoutineTestConfiguration(db);
+    const standard = await db.all('SELECT * FROM test_parameters WHERE test_id = 9950 ORDER BY display_order');
+    assert.equal(standard.length, 34);
+    assert.equal(standard[5].normal_range, 'Lab-specific range');
+    assert.deepEqual(standard.slice(-4).map(p => p.parameter_name), ['Sediment', 'Phosphate', 'Acetone', 'Micro Organism']);
+    assert.equal((await db.get('SELECT COUNT(*) AS n FROM test_parameters WHERE test_id = 9951')).n, 29, 'a customized field list is left alone');
   } finally { await db.close(); }
 });
 
@@ -8795,11 +8823,11 @@ test('local catalogue: existing report bodies stay unchanged inside the paginati
         continue;
       }
       if (isUrineRoutine) {
-        assert.match(newHtml, /URINE ROUTINE EXAMINATION \(RE\)/);
+        assert.match(newHtml, /REPORT ON EXAMINATION OF URINE/);
         assert.match(newHtml, /data-report-content="urine-routine-examination"/);
         assert.match(newHtml, /PHYSICAL EXAMINATION/);
         assert.match(newHtml, /CHEMICAL EXAMINATION/);
-        assert.match(newHtml, /MICROSCOPIC EXAMINATION/);
+        assert.match(newHtml, /MICROSCOPICAL EXAMINATION/);
         continue;
       }
       if (is24HourUrineProtein) {

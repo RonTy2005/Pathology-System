@@ -11,6 +11,7 @@ function svgDataUrl(svg) {
 async function main() {
   await app.whenReady();
   const anemiaPreview = process.argv.includes("--anemia-preview");
+  const urinePreview = process.argv.includes("--urine-preview");
   const plainPrint = process.argv.includes("--plain");
   const pad = svgDataUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="794" height="1123" viewBox="0 0 794 1123">
     <rect width="794" height="1123" fill="white"/>
@@ -50,7 +51,18 @@ async function main() {
     ["Screening Findings", "Normal", "", ""],
     ["Comments", "Normal", "", ""],
   ].map(([parameter_name, value, unit, normal_range]) => ({ parameter_name, value, unit, normal_range }));
-  const tests = anemiaPreview
+  const tests = urinePreview
+    ? [{ name: 'Urine RE', sample_type: 'Urine', parameters: [
+      ['Volume Received', '38', 'mL'], ['Colour', 'Light straw', ''], ['Appearance / Clarity', 'Clear', ''],
+      ['Sediment', 'Nil', ''], ['Specific Gravity', '1.015', ''], ['pH', 'Acidic', ''],
+      ['Glucose', 'Nil', ''], ['Protein / Albumin', 'Present (+)', ''], ['Phosphate', 'Nil', ''],
+      ['Blood / Haemoglobin', 'Nil', ''], ['Bile Salts, if performed', 'Nil', ''],
+      ['Bilirubin / Bile Pigments', 'Nil', ''], ['Urobilinogen', 'Not done', ''],
+      ['Ketones', 'Not done', ''], ['Acetone', 'Not done', ''], ['RBC', 'Nil', ''],
+      ['WBC / Pus Cells', '8-10', '/HPF'], ['Epithelial Cells', 'Few', ''],
+      ['Casts', 'Nil', ''], ['Crystals', 'Nil', ''],
+    ].map(([parameter_name, value, unit]) => ({ parameter_name, value, unit })) }]
+    : anemiaPreview
     ? [{
         name: "AnemiaScreeningProfile",
         category: "Imported legacy catalogue",
@@ -105,7 +117,7 @@ async function main() {
   });
 
   const outputDirectory = path.resolve(__dirname, "../tmp/pdfs");
-  const outputStem = plainPrint ? "report-without-letterhead-qa" : anemiaPreview ? "anemia-screening-pagination-qa" : "report-whatsapp-letterhead-qa";
+  const outputStem = urinePreview ? "urine-routine-qa" : plainPrint ? "report-without-letterhead-qa" : anemiaPreview ? "anemia-screening-pagination-qa" : "report-whatsapp-letterhead-qa";
   const htmlPath = path.join(outputDirectory, `${outputStem}.html`);
   const pdfPath = path.join(outputDirectory, `${outputStem}.pdf`);
   await fs.mkdir(outputDirectory, { recursive: true });

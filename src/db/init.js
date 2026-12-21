@@ -5175,13 +5175,28 @@ async function ensureUrineReducingSubstancesTestConfiguration(db = { all, get, r
 }
 
 async function ensureUrineRoutineTestConfiguration(db = { all, get, run, transaction }) {
-  return ensureBlankReportFormatConfiguration(db, {
+  await ensureBlankReportFormatConfiguration(db, {
     names: ["urine re (routine examination)", "urine re", "urinere", "urine routine examination", "routine urine examination", "urinalysis"],
     schemaName: "Urine RE (Routine Examination)",
     sampleType: "Urine",
     sampleTypePattern: /^(urine|random urine|spot urine|midstream urine|clean[ -]catch urine)/i,
     placeholderNames: ["result", "findings", "impression", "comments", "comment", "remarks"],
   });
+  // Add the four new optional fields only to the unchanged legacy field list.
+  // In particular, never replace a lab's own field list or reference ranges.
+  const fields = getFallbackReportParameters({ name: "Urine RE (Routine Examination)" });
+  const oldFields = fields.slice(0, -4);
+  const tests = await db.all("SELECT id, sample_type, report_body FROM tests WHERE LOWER(name) IN ('urine re (routine examination)', 'urine re', 'urinere', 'urine routine examination', 'routine urine examination', 'urinalysis')");
+  for (const test of tests) {
+    if (String(test.report_body || '').trim() || (String(test.sample_type || '').trim() && !/^(urine|random urine|spot urine|midstream urine|clean[ -]catch urine)/i.test(test.sample_type))) continue;
+    const existing = await db.all('SELECT parameter_name FROM test_parameters WHERE test_id = ? ORDER BY display_order ASC, id ASC', [test.id]);
+    if (existing.length !== oldFields.length || existing.some((p, i) => p.parameter_name !== oldFields[i].parameterName)) continue;
+    await db.transaction(async () => {
+      for (const [i, field] of fields.slice(-4).entries()) {
+        await db.run("INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, entry_mode, display_order) VALUES (?, ?, ?, ?, 'manual', ?)", [test.id, field.parameterName, field.unit, field.normalRange, oldFields.length + i + 1]);
+      }
+    });
+  }
 }
 
 async function ensure24HourUrineProteinTestConfiguration(db = { all, get, run, transaction }) {
