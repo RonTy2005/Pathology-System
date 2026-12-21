@@ -886,7 +886,9 @@
               <section class="catalog-parameter-editor" aria-label="Test parameter editor">
                 <div class="catalog-parameter-editor-header">
                   <button id="addTestParameterBtn" class="secondary-btn" type="button">Add parameter</button>
+                  <button id="configureLipidCalculations" class="secondary-btn" type="button" hidden>Set up lipid calculations</button>
                 </div>
+                <small id="lipidCalculationHelp" class="helper" hidden>Uses the Friedewald estimate in mg/dL. Use only after your lab validates this method; LDL and VLDL are not calculated when triglycerides are 400 mg/dL or higher.</small>
                 <div class="catalog-parameter-grid" role="table" aria-label="Report parameters">
                   <div class="catalog-parameter-grid-head" role="row">
                     <span role="columnheader">Investigation</span>

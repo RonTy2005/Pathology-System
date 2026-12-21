@@ -66,3 +66,23 @@ test('urine culture upgrade adds missing entry fields without replacing lab sett
     assert.deepEqual(await all('SELECT parameter_name, normal_range FROM test_parameters WHERE test_id = ? ORDER BY display_order', [test.id]), fields);
   } finally { await connection.closeDatabase(); }
 });
+
+test('urine routine optional fields survive catalogue restoration on an existing installation', async () => {
+  await connection.switchDatabasePath(':memory:');
+  try {
+    const { initializeDatabase } = require('../src/db/init');
+    const { getFallbackReportParameters } = require('../src/services/reportSchemaService');
+    await initializeDatabase();
+    const urine = await run("INSERT INTO tests (name, code, category, sample_type, report_body, price, active) VALUES ('Urine RE (Routine Examination)', 'URINE-RE-TEST', 'Biochemistry', 'Urine', '', 333, 1)");
+    const oldFields = getFallbackReportParameters({name:'Urine RE'}).slice(0,-4);
+    for (const [index, field] of oldFields.entries()) {
+      await run('INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, entry_mode, display_order) VALUES (?,?,?,?,?,?)',
+        [urine.id, field.parameterName, field.unit, index === 5 ? 'Lab reference' : field.normalRange, 'manual', index + 1]);
+    }
+    await initializeDatabase();
+    const fields = await all('SELECT parameter_name, normal_range FROM test_parameters WHERE test_id = ? ORDER BY display_order', [urine.id]);
+    assert.equal(fields.length, 34);
+    assert.equal(fields[5].normal_range, 'Lab reference');
+    assert.deepEqual(fields.slice(-4).map(field => field.parameter_name), ['Sediment', 'Phosphate', 'Acetone', 'Micro Organism']);
+  } finally { await connection.closeDatabase(); }
+});

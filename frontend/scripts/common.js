@@ -1829,8 +1829,9 @@ async function savePendingResultAdditionalText(container, saveForm, visitId = nu
     const inclusionChanged = Array.from(form.querySelectorAll('[data-include-in-report]:not(:disabled)')).some(box => String(box.checked) !== box.dataset.savedChecked);
     const boldChanged = Array.from(form.querySelectorAll('[data-value-bold]:not(:disabled)')).some(field => field.dataset.valueBold !== field.dataset.savedValueBold);
     const snapshot = resultFormSnapshot(form);
+    const pendingCalculation = includeResults && Boolean(form.querySelector('[data-calculation-pending="true"]'));
     const resultsChanged = includeResults && form.dataset.keyboardSavedSnapshot != null && snapshot !== form.dataset.keyboardSavedSnapshot;
-    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged || inclusionChanged || boldChanged || resultsChanged) {
+    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged || inclusionChanged || boldChanged || resultsChanged || pendingCalculation) {
       if (form.querySelector('button[type="submit"]')?.disabled) {
         throw new Error('A result is still saving or cannot be edited. Please check it before continuing.');
       }
@@ -1895,8 +1896,8 @@ function renderResultParameterField(parameter, savedResults = []) {
     <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} style="${isHeader ? headerStyle : ""}">
       <span>${escapeResultFieldHtml(parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
-        ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
-        : `<input placeholder="Enter value" class="${shownBold ? 'result-value-bold' : ''}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
+        ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
+        : `<input placeholder="Enter value" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
       <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(parameterName)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
     </div>
   `;
@@ -1997,7 +1998,15 @@ function attachParameterCalculations(container) {
     }
   });
 
-  function calculateFormula(formula) {
+  function calculateFormula(formula, outputRow) {
+    if (typeof LipidCalculations !== 'undefined') {
+      const fields = new Map(rows.map(row => [normalizeCalculationParameterName(row.dataset.parameterName), {
+        value: row.querySelector('input:not([type=checkbox]), textarea')?.value,
+        unit: row.dataset.unit,
+      }]));
+      const lipidValue = LipidCalculations.evaluate(formula, fields, outputRow.dataset.unit);
+      if (lipidValue !== undefined) return lipidValue;
+    }
     const conditionalMatch = String(formula || "").trim().match(
       /^IF\s*\(\s*\{([^{}]+)\}\s*(>=|<=|>|<|==|=|!=)\s*(-?\d+(?:\.\d+)?)\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"\s*\)$/i
     );
@@ -2050,10 +2059,22 @@ function attachParameterCalculations(container) {
         if (!input) return;
         if (row.dataset.manualOverride === "true") return;
 
-        const value = calculateFormula(row.dataset.calculationFormula);
+        const value = calculateFormula(row.dataset.calculationFormula, row);
         if (value === null) {
           input.value = "";
+          if (/^LIPID_/.test(row.dataset.calculationFormula || '')) input.dataset.calculationPending = String(input.value !== input.dataset.savedResultValue);
+          if (/^LIPID_/.test(row.dataset.calculationFormula || '')) {
+            const note = row.querySelector('.auto-calculated-note');
+            if (note) note.textContent = row.dataset.calculationFormula === 'LIPID_NON_HDL'
+              ? 'Unavailable: check total cholesterol and HDL in mg/dL.'
+              : 'Unavailable: check mg/dL inputs; Friedewald requires triglycerides below 400 mg/dL.';
+          }
           return;
+        }
+
+        if (/^LIPID_/.test(row.dataset.calculationFormula || '')) {
+          const note = row.querySelector('.auto-calculated-note');
+          if (note) note.textContent = 'Auto-calculated - editable';
         }
 
         if (typeof value === "string") {
@@ -2066,6 +2087,7 @@ function attachParameterCalculations(container) {
           ? Math.min(6, Math.max(0, requestedPrecision))
           : 2;
         input.value = value.toFixed(precision);
+        if (/^LIPID_/.test(row.dataset.calculationFormula || '')) input.dataset.calculationPending = String(input.value !== input.dataset.savedResultValue);
       });
     }
     rows.forEach(row => { const input = row.querySelector('input:not([type=checkbox]), textarea'); if (input) refreshBold(row, input); });

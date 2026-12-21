@@ -1094,7 +1094,34 @@ function setTestParameterRows(parameters = []) {
   if (!rows) return;
   rows.innerHTML = "";
   (parameters.length ? parameters : [{}]).forEach((parameter) => addTestParameterRow(parameter));
+  updateLipidCalculationSetup();
 }
+
+function updateLipidCalculationSetup() {
+  const name = document.getElementById('testName')?.value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const show = name === 'lipidprofile';
+  document.getElementById('configureLipidCalculations').hidden = !show;
+  document.getElementById('lipidCalculationHelp').hidden = !show;
+}
+
+document.getElementById('testName')?.addEventListener('input', updateLipidCalculationSetup);
+document.getElementById('configureLipidCalculations')?.addEventListener('click', () => {
+  const rows = Array.from(document.querySelectorAll('#testParameterRows .catalog-parameter-row'));
+  const byName = new Map(rows.map(row => [row.querySelector('[data-catalog-parameter-name]').value.toLowerCase().replace(/[^a-z0-9]/g, ''), row]));
+  const required = ['totalcholesterol', 'triglycerides', 'hdlcholesterol', 'ldlcholesterol', 'vldlcholesterol', 'nonhdlcholesterol'];
+  if (required.some(name => !byName.has(name) || byName.get(name).querySelector('[data-catalog-unit]').value.trim().toLowerCase().replace(/\s/g, '') !== 'mg/dl')) {
+    showMessage('testMessage', 'These calculations require total cholesterol, triglycerides, HDL, LDL, VLDL and non-HDL parameters, all in mg/dL.', true);
+    return;
+  }
+  if (!confirm('Use the Friedewald calculation only if your laboratory has validated it for its reporting process. Apply it to this test?')) return;
+  for (const [name, formula] of [['ldlcholesterol', 'LIPID_FRIEDEWALD_LDL'], ['vldlcholesterol', 'LIPID_FRIEDEWALD_VLDL'], ['nonhdlcholesterol', 'LIPID_NON_HDL']]) {
+    const row = byName.get(name);
+    row.querySelector('[data-catalog-entry-mode]').value = 'calculated';
+    row.querySelector('[data-catalog-calculation-formula]').value = formula;
+    syncCalculationParameterRow(row);
+  }
+  showMessage('testMessage', 'Lipid calculations are configured. Select Update test to save them.');
+});
 
 function getTestParametersFromEditor() {
   return Array.from(document.querySelectorAll("#testParameterRows .catalog-parameter-row"))

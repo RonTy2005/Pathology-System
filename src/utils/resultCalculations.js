@@ -1,3 +1,5 @@
+const lipidCalculations = require('../../frontend/scripts/lipid-calculations');
+
 function normalizeParameterName(value = "") {
   return String(value).toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -137,13 +139,15 @@ function applyCalculatedParameters(catalogParameters = [], submittedParameters =
   });
 
   const values = new Map(rows.map((row) => [normalizeParameterName(row.parameter_name), row.value]));
+  const fieldMap = new Map(rows.map(row => [normalizeParameterName(row.parameter_name), row]));
   const calculatedRows = rows.filter((row) => row.entry_mode === "calculated");
 
   // A formula may depend on another calculated value, so calculate repeatedly
   // until the dependency chain has settled.
   for (let pass = 0; pass < calculatedRows.length; pass += 1) {
     calculatedRows.forEach((row) => {
-      const calculated = evaluateFormula(row.calculation_formula, values);
+      const lipidValue = lipidCalculations.evaluate(row.calculation_formula, fieldMap, row.unit);
+      const calculated = lipidValue === undefined ? evaluateFormula(row.calculation_formula, values) : lipidValue;
       const value = calculated === null
         ? ""
         : typeof calculated === "string"

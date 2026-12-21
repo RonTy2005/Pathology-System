@@ -6282,7 +6282,7 @@ function buildLipidProfileReportBody(test) {
   const parameters = [
     { name: "Cholesterol Total", aliases: ["Total Cholesterol", "Cholesterol Total"], type: "total", method: "Spectrophotometry", range: "< 200.00", unit: "mg/dL" },
     { name: "Triglycerides", aliases: ["Triglycerides"], type: "triglycerides", method: "Spectrophotometry", range: "< 150.00", unit: "mg/dL" },
-    { name: "HDL Cholesterol", aliases: ["HDL Cholesterol"], type: "hdl", method: "Calculated", range: "> 40.00", unit: "mg/dL" },
+    { name: "HDL Cholesterol", aliases: ["HDL Cholesterol"], type: "hdl", method: "Entered", range: "> 40.00", unit: "mg/dL" },
     { name: "LDL Cholesterol", aliases: ["LDL Cholesterol"], type: "ldl", method: "Calculated", range: "< 100.00", unit: "mg/dL" },
     { name: "VLDL Cholesterol", aliases: ["VLDL Cholesterol"], type: "vldl", method: "Calculated", range: "< 30.00", unit: "mg/dL" },
     { name: "Non-HDL Cholesterol", aliases: ["Non-HDL Cholesterol", "Non HDL Cholesterol"], type: "nonHdl", method: "Calculated", range: "< 130.00", unit: "mg/dL" },
@@ -6294,9 +6294,12 @@ function buildLipidProfileReportBody(test) {
     const range = result.normal_range || definition.range;
     const unit = result.unit || definition.unit;
     const status = getLipidStatus(definition.type, value);
+    const method = ["ldl", "vldl", "nonHdl"].includes(definition.type)
+      ? (result.entry_mode === "calculated" ? "Calculated" : "Entered")
+      : definition.method;
     return `
       <tr>
-        <td><strong>${escapeHtml(definition.name)}</strong><div class="lipid-method">${escapeHtml(definition.method)}</div></td>
+        <td><strong>${escapeHtml(definition.name)}</strong><div class="lipid-method">${escapeHtml(method)}</div></td>
         <td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="lipid-status ${status.className}">${status.label}</span>` : ""}</td>
         <td>${escapeHtml(range)}</td>
         <td>${escapeHtml(unit)}</td>

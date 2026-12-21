@@ -5182,6 +5182,10 @@ async function ensureUrineRoutineTestConfiguration(db = { all, get, run, transac
     sampleTypePattern: /^(urine|random urine|spot urine|midstream urine|clean[ -]catch urine)/i,
     placeholderNames: ["result", "findings", "impression", "comments", "comment", "remarks"],
   });
+  await addUrineRoutineOptionalFields(db);
+}
+
+async function addUrineRoutineOptionalFields(db = { all, get, run, transaction }) {
   // Add the four new optional fields only to the unchanged legacy field list.
   // In particular, never replace a lab's own field list or reference ranges.
   const fields = getFallbackReportParameters({ name: "Urine RE (Routine Examination)" });
@@ -13616,6 +13620,7 @@ async function initializeDatabase() {
     await applyOneTimeMigration("blood-result-entry-permission-v1", grantLegacyBloodResultEntryPermission);
     await catalogueProtection.restore();
     await applyOneTimeMigration('urine-culture-entry-fields-v1', addUrineCultureEntryFields);
+    await addUrineRoutineOptionalFields();
   } catch (error) {
     // Restore before surfacing a startup failure. If restoration itself cannot
     // run, retain the durable snapshot for recovery on the next startup.

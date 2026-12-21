@@ -2519,6 +2519,10 @@ async function saveResultsForm(form) {
   markAdditionalReportDataSaved(form);
   form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
   form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
+  form.querySelectorAll('[data-parameter-row]').forEach((row, index) => {
+    const input = row.querySelector('input:not([type=checkbox]), textarea');
+    if (input) { input.dataset.savedResultValue = payload.parameters[index]?.value || ''; if (input.value === input.dataset.savedResultValue) input.dataset.calculationPending = 'false'; }
+  });
   if (resultFormSnapshot(form) === snapshot) markResultFormKeyboardSaved(form);
 }
 
