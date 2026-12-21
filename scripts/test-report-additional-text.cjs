@@ -6,6 +6,32 @@ const { buildReportHtml } = require('../src/utils/reportFormatter');
 const { sampleReport } = require('./audit-report-content.cjs');
 const { ROLES, PERMISSIONS } = require('../src/config/constants');
 
+test('finalizing saves changed values, leaves unchanged forms alone, and stops on a save failure', async () => {
+  const source = fs.readFileSync(require.resolve('../frontend/scripts/common.js'), 'utf8');
+  const helper = source.slice(source.indexOf('async function savePendingResultAdditionalText('), source.indexOf('\nfunction renderResultParameterField('));
+  const context = {
+    resultFormSnapshot: form => JSON.stringify(form.value),
+    getAdditionalReportRowsFromForm: () => [],
+    markResultFormKeyboardSaved: form => { form.dataset.keyboardSavedSnapshot = JSON.stringify(form.value); },
+  };
+  vm.runInNewContext(helper, context);
+  function form(value, saved, visitId = '1') {
+    return { value, dataset: { visitId, keyboardSavedSnapshot: JSON.stringify(saved) },
+      querySelector: selector => selector.includes('button[type=') ? { disabled: false } : null,
+      querySelectorAll: () => [] };
+  }
+  const changed = form('entered', ''), unchanged = form('', ''), otherVisit = form('other', '', '2');
+  const container = { querySelectorAll: () => [changed, unchanged, otherVisit] };
+  const saved = [];
+  await context.savePendingResultAdditionalText(container, async item => saved.push(item.value), 1, true);
+  assert.deepEqual(saved, ['entered']);
+  assert.equal(changed.dataset.keyboardSavedSnapshot, JSON.stringify('entered'));
+  changed.value = 'new value';
+  await assert.rejects(context.savePendingResultAdditionalText(container, async () => { throw new Error('save failed'); }, 1, true), /save failed/);
+  assert.equal(changed.dataset.keyboardSavedSnapshot, JSON.stringify('entered'));
+  await assert.rejects(context.savePendingResultAdditionalText(container, async item => { item.value = 'changed during save'; }, 1, true), /changed while saving/);
+});
+
 test('bold additional text is rendered safely and old plain text stays unchanged', () => {
   const encoded = 'LABSHIELD-RICH-1:' + JSON.stringify([['Normal ', false], ['bold <script>', true], [' end', false]]);
   const html = buildReportHtml(sampleReport({ name:'Total Protein', parameters:[], additional_report_text:encoded }));
@@ -195,8 +221,11 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await request('post', '/:id/results', { ...payload, additionalReportText: '' });
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, '');
     await request('post', '/:id/results', payload);
+    await run("UPDATE visit_tests SET status = 'pending' WHERE id = 2");
     const receivedAt = '2020-01-02T03:00:00.000Z', reportedAt = '2020-01-03T04:00:00.000Z';
     assert.equal((await request('post', '/:id/finalize-report', { receivedAt, reportedAt }, receptionist)).statusCode, 200, 'a receptionist with both permissions can finalize');
+    assert.equal((await get('SELECT status FROM visit_tests WHERE id = 2')).status, 'pending', 'an untouched test is not falsely marked as completed');
+    assert.equal((await get('SELECT value FROM results WHERE visit_test_id = 1')).value, '7.2');
     assert.equal((await get('SELECT finalized FROM reports WHERE id = 1')).finalized, 1);
     const savedDates = await get('SELECT display_received_at, display_reported_at, finalized_at FROM reports WHERE id = 1');
     assert.equal(savedDates.display_received_at, receivedAt);

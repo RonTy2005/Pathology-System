@@ -1820,7 +1820,7 @@ function attachResultAdditionalText(form) {
   }
 }
 
-async function savePendingResultAdditionalText(container, saveForm, visitId = null) {
+async function savePendingResultAdditionalText(container, saveForm, visitId = null, includeResults = false) {
   for (const form of container.querySelectorAll("[data-result-form]")) {
     if (visitId != null && String(form.dataset.visitId) !== String(visitId)) continue;
     const input = form.querySelector("[data-additional-report-text]");
@@ -1828,8 +1828,17 @@ async function savePendingResultAdditionalText(container, saveForm, visitId = nu
     const rowsChanged = holder && JSON.stringify(getAdditionalReportRowsFromForm(form)) !== (holder.dataset.savedAdditionalRows || "[]");
     const inclusionChanged = Array.from(form.querySelectorAll('[data-include-in-report]:not(:disabled)')).some(box => String(box.checked) !== box.dataset.savedChecked);
     const boldChanged = Array.from(form.querySelectorAll('[data-value-bold]:not(:disabled)')).some(field => field.dataset.valueBold !== field.dataset.savedValueBold);
-    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged || inclusionChanged || boldChanged) {
+    const snapshot = resultFormSnapshot(form);
+    const resultsChanged = includeResults && form.dataset.keyboardSavedSnapshot != null && snapshot !== form.dataset.keyboardSavedSnapshot;
+    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged || inclusionChanged || boldChanged || resultsChanged) {
+      if (form.querySelector('button[type="submit"]')?.disabled) {
+        throw new Error('A result is still saving or cannot be edited. Please check it before continuing.');
+      }
       await saveForm(form);
+      if (resultFormSnapshot(form) !== snapshot) {
+        throw new Error('Results changed while saving. Please finalize again to save the latest changes.');
+      }
+      markResultFormKeyboardSaved(form);
     }
   }
 }

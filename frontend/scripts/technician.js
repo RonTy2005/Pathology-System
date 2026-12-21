@@ -150,6 +150,7 @@ async function loadPatientVisits(search = "", dateFrom = "", dateTo = "") {
 
 async function saveResultForm(form) {
   const visitId = form.dataset.visitId || activeVisitId;
+  const snapshot = resultFormSnapshot(form);
   const payload = {
     visitTestId: Number(form.dataset.visitTestId),
     additionalReportText: form.querySelector("[data-additional-report-text]")?.value || "",
@@ -163,6 +164,7 @@ async function saveResultForm(form) {
         normal_range: row.dataset.range,
         manualOverride: row.dataset.manualOverride === "true",
         include_in_report: row.querySelector('[data-include-in-report]')?.checked !== false,
+        value_bold: input?.dataset.valueBold === 'true',
       };
     }),
   };
@@ -173,6 +175,8 @@ async function saveResultForm(form) {
   });
   markAdditionalReportDataSaved(form);
   form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
+  form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
+  if (resultFormSnapshot(form) === snapshot) markResultFormKeyboardSaved(form);
 }
 
 async function loadVisit(visitId) {
@@ -264,12 +268,8 @@ async function loadVisit(visitId) {
     saveAllResultsBtn.disabled = false;
   }
 
-  if (user?.role === "blood_sample_technician") {
-    finalizeBtn.style.display = "none";
-  } else {
-    finalizeBtn.style.display = "";
-    finalizeBtn.disabled = !hasPermission("finalize_reports");
-  }
+  finalizeBtn.style.display = "";
+  finalizeBtn.disabled = !hasPermission("finalize_reports");
 
   printBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   viewReportBtn.disabled = !hasPermission("view_reports") || !reportData?.report;
@@ -365,12 +365,8 @@ async function loadPatientVisit(visitId) {
     patientSaveAllResultsBtn.disabled = false;
   }
 
-  if (user?.role === "blood_sample_technician") {
-    patientFinalizeBtn.style.display = "none";
-  } else {
-    patientFinalizeBtn.style.display = "";
-    patientFinalizeBtn.disabled = !hasPermission("finalize_reports");
-  }
+  patientFinalizeBtn.style.display = "";
+  patientFinalizeBtn.disabled = !hasPermission("finalize_reports");
 
   patientPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   patientViewReportBtn.disabled = !hasPermission("view_reports") || !reportData?.report;
@@ -406,7 +402,7 @@ finalizeBtn.addEventListener("click", async () => {
   delete finalizeBtn.dataset.keyboardFinalize;
   finalizeBtn.disabled = true;
   try {
-    await savePendingResultAdditionalText(visitDetails, saveResultForm, visitId);
+    await savePendingResultAdditionalText(visitDetails, saveResultForm, visitId, true);
     const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (activeVisitId !== visitId) return;
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
@@ -455,7 +451,7 @@ patientFinalizeBtn.addEventListener("click", async () => {
   delete patientFinalizeBtn.dataset.keyboardFinalize;
   patientFinalizeBtn.disabled = true;
   try {
-    await savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId);
+    await savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId, true);
     const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (activePatientVisitId !== visitId) return;
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);

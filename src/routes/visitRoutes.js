@@ -1979,11 +1979,6 @@ visitRouter.post(
       return res.status(400).json({ message: "No pathology tests to finalize on this visit" });
     }
 
-    const allPathCompleted = pathTests.every((t) => t.status === "completed" || t.status === "reported");
-    if (!allPathCompleted) {
-      return res.status(400).json({ message: "All pathology tests must be completed before finalizing" });
-    }
-
     const hasReferringDoctorInput = Object.prototype.hasOwnProperty.call(req.body || {}, "referringDoctorName");
     const hasReceivedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'receivedAt');
     const hasReportedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportedAt');

@@ -2493,6 +2493,7 @@ async function loadResultsVisit(visitId) {
 
 async function saveResultsForm(form) {
   const visitId = form.dataset.visitId || activeResultsVisitId;
+  const snapshot = resultFormSnapshot(form);
   const payload = {
     visitTestId: Number(form.dataset.visitTestId),
     additionalReportText: form.querySelector("[data-additional-report-text]")?.value || "",
@@ -2518,6 +2519,7 @@ async function saveResultsForm(form) {
   markAdditionalReportDataSaved(form);
   form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
   form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
+  if (resultFormSnapshot(form) === snapshot) markResultFormKeyboardSaved(form);
 }
 
 async function reloadResultsVisits() {
@@ -2545,7 +2547,7 @@ resultsFinalizeBtn.addEventListener("click", async () => {
   delete resultsFinalizeBtn.dataset.keyboardFinalize;
   resultsFinalizeBtn.disabled = true;
   try {
-    await savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId);
+    await savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId, true);
     const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (String(activeResultsVisitId) !== String(visitId)) return;
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
