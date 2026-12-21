@@ -59,5 +59,11 @@ test('online booking imports once with its original test price and collection fe
     const partnerVisit=await get('SELECT associate_id,created_by,collection_fee FROM visits WHERE id=?',[partnerResult.visitId]);
     assert.deepEqual(partnerVisit,{associate_id:partner.id,created_by:audit.id,collection_fee:0});
     assert.equal((await get('SELECT commission_percent FROM associates WHERE id=?',[partner.id])).commission_percent,12);
+    const offlineRequest='66666666-6666-4666-8666-666666666666',offlineBooking='77777777-7777-4777-8777-777777777777';
+    const beforeOffline=(await get('SELECT count(*) AS n FROM patients')).n;
+    const offline=await inbox.apply({commandId:offlineBooking,labId,type:'collector_booking_created',payload:{...data,bookingId:offlineBooking,billNo:`ONLINE-${offlineBooking.toUpperCase()}`,patientPortalToken:'D'.repeat(43),collectionRequestId:offlineRequest}});
+    const imported=await get('SELECT patient_id,status FROM collection_requests WHERE request_id=?',[offlineRequest]);
+    assert.deepEqual(imported,{patient_id:offline.patientId,status:'billed'});
+    assert.equal((await get('SELECT count(*) AS n FROM patients')).n,beforeOffline+1,'bill received before request creates one linked patient');
   } finally { await connection.closeDatabase(); }
 });

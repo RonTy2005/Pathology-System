@@ -25,9 +25,10 @@ function createCloudCollectionRequests({run,get,all,transaction,transport,readAs
         const item=data.request;
         if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(item.requestId||'') || !['assigned','accepted','billed'].includes(item.status) || !['agent','associate'].includes(item.assigneeRole) || typeof item.assigneeUsername!=='string' || !item.patient || typeof item.patient.name!=='string')throw new Error('Invalid collection request');
         const patientCode=await transaction(async()=>{
-          const existing=await get('SELECT c.patient_id,p.patient_code FROM collection_requests c JOIN patients p ON p.id=c.patient_id WHERE c.request_id=?',[item.requestId]);
+          const existing=await get('SELECT c.patient_id,c.patient_json,p.patient_code FROM collection_requests c JOIN patients p ON p.id=c.patient_id WHERE c.request_id=?',[item.requestId]);
           if(existing) {
             if(item.localPatientCode && existing.patient_code!==item.localPatientCode)throw new Error('Collection patient identity conflict');
+            if(JSON.stringify(JSON.parse(existing.patient_json))!==JSON.stringify(item.patient))throw new Error('Collection patient details conflict');
             await run('UPDATE collection_requests SET status=?,assignee_username=?,assignee_role=? WHERE request_id=?',[item.status,item.assigneeUsername,item.assigneeRole,item.requestId]);
             return existing.patient_code;
           }

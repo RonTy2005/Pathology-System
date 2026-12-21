@@ -78,7 +78,6 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     collectionRequest=await env.DB.prepare('SELECT patient_json,status,local_patient_code,local_sync_status,expires_at FROM management_collection_requests WHERE request_id=? AND lab_id=? AND assignee_id=?').bind(canonical.collectionRequestId,actor.lab_id,actor.id).first();
     if(!collectionRequest || collectionRequest.expires_at<=now)return reply(404,{message:'Collection request not found'});
     if(collectionRequest.status!=='accepted')return reply(409,{message:'Accept this collection request before billing, or it has already been billed'});
-    if(collectionRequest.local_sync_status!=='applied' || !collectionRequest.local_patient_code)return reply(409,{message:'Wait for the lab to synchronize this patient before billing'});
     if(JSON.stringify(JSON.parse(collectionRequest.patient_json))!==JSON.stringify(canonical.patient))return reply(409,{message:'Patient details must match the assigned collection request'});
   }
   const catalogue = await env.DB.prepare(`SELECT c.revision,c.snapshot_hash,c.items_json,c.collection_fee_paise,l.display_name FROM management_catalogue_state c
@@ -99,13 +98,13 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     catch { return reply(503,{message:'Lab bill profile is temporarily unavailable'}); }
   }
   const patientPortalToken=supportsOnlinePortalToken ? Array.from(crypto.getRandomValues(new Uint8Array(32)),byte=>byte.toString(16).padStart(2,'0')).join('') : null;
-  const data={bookingId:canonical.bookingId,labName:catalogue.display_name,patient:canonical.patient,associateKey:link.source_associate_key,catalogueRevision:catalogue.revision,...(canonical.collectionRequestId ? {collectionRequestId:canonical.collectionRequestId,collectionPatientCode:collectionRequest.local_patient_code} : {}),...(patientPortalToken ? {patientPortalToken} : {}),...priced};
+  const data={bookingId:canonical.bookingId,labName:catalogue.display_name,patient:canonical.patient,associateKey:link.source_associate_key,catalogueRevision:catalogue.revision,...(canonical.collectionRequestId ? {collectionRequestId:canonical.collectionRequestId,...(collectionRequest.local_patient_code?{collectionPatientCode:collectionRequest.local_patient_code}:{})} : {}),...(patientPortalToken ? {patientPortalToken} : {}),...priced};
   const insertion=env.DB.prepare(`INSERT OR IGNORE INTO management_collector_bookings
     (booking_id,lab_id,collector_account_id,request_hash,bill_no,data_json,created_at,expires_at)
     SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM management_catalogue_state c JOIN management_labs l ON l.lab_id=c.lab_id
       JOIN management_accounts a ON a.lab_id=l.lab_id JOIN management_collector_links k ON k.lab_id=a.lab_id AND k.account_id=a.id
       WHERE c.lab_id=? AND c.revision=? AND c.snapshot_hash=? AND l.active=1 AND a.id=? AND a.active=1 AND k.active=1)
-      ${canonical.collectionRequestId ? "AND EXISTS (SELECT 1 FROM management_collection_requests WHERE request_id=? AND lab_id=? AND assignee_id=? AND status='accepted' AND local_sync_status='applied' AND expires_at>?)" : ''}`)
+      ${canonical.collectionRequestId ? "AND EXISTS (SELECT 1 FROM management_collection_requests WHERE request_id=? AND lab_id=? AND assignee_id=? AND status='accepted' AND expires_at>?)" : ''}`)
     .bind(canonical.bookingId,actor.lab_id,actor.id,requestHash,billNo,JSON.stringify(data),now,now+RETENTION_MS,
       actor.lab_id,catalogue.revision,catalogue.snapshot_hash,actor.id,...(canonical.collectionRequestId?[canonical.collectionRequestId,actor.lab_id,actor.id,now]:[]));
   let inserted;

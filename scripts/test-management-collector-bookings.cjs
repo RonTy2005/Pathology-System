@@ -82,6 +82,11 @@ test('collector bills use lab prices, preserve fee and payment, and cannot be du
     const partnerBody={...body,bookingId:'88888888-8888-4888-8888-888888888888',collectionRequestId:partnerRequest,collectionFeePaise:0};
     assert.equal((await call(5,'POST',{...partnerBody,collectionFeePaise:7500})).status,400,'associate commission is separate from collector fees');
     const partnerBill=await call(5,'POST',partnerBody);assert.equal(partnerBill.status,201);assert.equal((await partnerBill.json()).associateKey,'partner-key');
+    const offlineRequest='99999999-9999-4999-8999-999999999999';
+    await run("INSERT INTO management_collection_requests(request_id,lab_id,assignee_id,patient_json,request_hash,status,local_sync_status,created_at,expires_at) VALUES (?,?,?,?,?,'accepted','pending',?,?)",[offlineRequest,labA,1,JSON.stringify(body.patient),'hash',Date.now(),Date.now()+60000]);
+    const offlineBill=await call(1,'POST',{...body,bookingId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',collectionRequestId:offlineRequest});
+    assert.equal(offlineBill.status,201,'accepted requests can be billed before the lab reconnects');
+    assert.equal((await offlineBill.json()).collectionPatientCode,undefined);
     env.REPORTS.get=async()=>null;
     const legacyBody={...body,bookingId:'33333333-3333-4333-8333-333333333333'};
     const legacyBill=await call(1,'POST',legacyBody);assert.equal(legacyBill.status,201);

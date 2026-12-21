@@ -19,7 +19,8 @@ function createCloudBookingApplier({ run, get, nextPatientCode, createToken, ass
       || data.totalPaise !== data.subtotalPaise + data.collectionFeePaise || data.duePaise !== data.totalPaise - data.amountPaidPaise
       || !['cash','upi','card'].includes(data.paymentMode)
       || data.paymentStatus !== (data.duePaise === 0 ? 'paid' : data.amountPaidPaise > 0 ? 'partial' : 'due')) throw new Error('Invalid online booking');
-    const collector = await get(`SELECT a.id,a.name,a.associate_code,COALESCE(s.staff_user_id,o.audit_user_id) AS staff_user_id FROM cloud_collector_identity c
+    const collector = await get(`SELECT a.id,a.name,a.associate_code,COALESCE(s.staff_user_id,o.audit_user_id) AS staff_user_id,
+      COALESCE(s.collector_username,o.online_username) AS online_username,CASE WHEN s.staff_user_id IS NOT NULL THEN 'agent' ELSE 'associate' END AS online_role FROM cloud_collector_identity c
       JOIN associates a ON a.id=c.associate_id LEFT JOIN staff_collector_links s ON s.associate_id=a.id
       LEFT JOIN online_associate_links o ON o.associate_id=a.id WHERE c.source_associate_key=? AND a.active=1 AND (s.staff_user_id IS NOT NULL OR o.audit_user_id IS NOT NULL)`, [data.associateKey]);
     if (!collector) throw new Error('Collector is not linked to this installation');
@@ -42,10 +43,18 @@ function createCloudBookingApplier({ run, get, nextPatientCode, createToken, ass
     // Never infer patient identity from a matching name or phone number.
     let patient;
     if(data.collectionRequestId) {
-      if(!UUID.test(data.collectionRequestId) || typeof data.collectionPatientCode!=='string')throw new Error('Invalid collection patient identity');
-      const existing=await get('SELECT c.patient_id,p.patient_code FROM collection_requests c JOIN patients p ON p.id=c.patient_id WHERE c.request_id=?',[data.collectionRequestId]);
-      if(!existing || existing.patient_code!==data.collectionPatientCode)throw new Error('Collection patient has not synchronized or identity conflicts');
-      patient={id:existing.patient_id};
+      if(!UUID.test(data.collectionRequestId) || (data.collectionPatientCode!==undefined && typeof data.collectionPatientCode!=='string') || !collector.online_username)throw new Error('Invalid collection patient identity');
+      const existing=await get('SELECT c.patient_id,c.patient_json,p.patient_code FROM collection_requests c JOIN patients p ON p.id=c.patient_id WHERE c.request_id=?',[data.collectionRequestId]);
+      if(existing) {
+        if((data.collectionPatientCode && existing.patient_code!==data.collectionPatientCode) || JSON.stringify(JSON.parse(existing.patient_json))!==JSON.stringify(data.patient))throw new Error('Collection patient identity conflicts');
+        patient={id:existing.patient_id};
+      } else {
+        if(data.collectionPatientCode)throw new Error('Collection patient has not synchronized');
+        patient=await run('INSERT INTO patients(patient_code,name,age,gender,phone,created_at) VALUES (?,?,?,?,?,?)',
+          [await nextPatientCode(),data.patient.name.trim(),data.patient.age,data.patient.gender,data.patient.phone.trim() || null,bookedAt]);
+        await run("INSERT INTO collection_requests(request_id,patient_id,patient_json,assignee_username,assignee_role,status,sync_status,created_at) VALUES (?,?,?,?,?,'billed','applied',?)",
+          [data.collectionRequestId,patient.id,JSON.stringify(data.patient),collector.online_username,collector.online_role,data.createdAt]);
+      }
     } else {
       patient = await run('INSERT INTO patients(patient_code,name,age,gender,phone,created_at) VALUES (?,?,?,?,?,?)',
         [await nextPatientCode(),data.patient.name.trim(),data.patient.age,data.patient.gender,data.patient.phone.trim() || null,bookedAt]);
