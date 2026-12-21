@@ -14,5 +14,28 @@ test('an assigned request syncs to one lab patient, is accepted, and is billed o
  assert.equal((await call('/api/management/collection-requests',{method:'PATCH',who:2,body:{requestId,status:'accepted'}})).status,200);await sync.flush();assert.equal((await get('SELECT status FROM collection_requests WHERE request_id=?',[requestId])).status,'accepted');
  const bookingId='22222222-2222-4222-8222-222222222222';const billed=await call('/api/management/collector-bookings',{method:'POST',who:2,body:{bookingId,catalogueRevision:1,patient,items:[{testKey:`test_${testRow.id}`}],collectionFeePaise:5000,amountPaidPaise:0,paymentMode:'cash',collectionRequestId:requestId}});assert.equal(billed.status,201);const bill=await billed.json();assert.equal(bill.collectionPatientCode,local.patient_code);
  const prior=(await get('SELECT count(*) AS n FROM patients')).n;const applier=createCloudBookingApplier({run,get,nextPatientCode:nextDailyPatientCode,createToken:()=> 'A'.repeat(43),assignTechnician:async()=>null,logAction});const result=await transaction(()=>applier({...bill,createdAt:bill.createdAt}));assert.equal(result.patientId,local.patient_id);assert.equal((await get('SELECT count(*) AS n FROM patients')).n,prior);assert.equal((await get('SELECT count(*) AS n FROM visits')).n,1);
+ // An associate can accept and bill while the lab is disconnected. If the
+ // bill arrives at the lab before the request, the later sync reuses its patient.
+ await cRun('INSERT INTO management_accounts(id,username,password_hash,role,lab_id,permissions_json) VALUES (3,?,?,?,?,?)',['test3','unused','associate',lab,'["manage_patients","manage_billing"]']);
+ await cRun('INSERT INTO management_sessions VALUES (?,?,?,?)',[sha(token(3)),3,Date.now()+60000,Date.now()]);
+ const associate=await run("INSERT INTO associates(associate_code,name,associate_type,commission_percent,active) VALUES ('TEST-A','Test associate','partner',12,1)");
+ const audit=await run("INSERT INTO users(username,password,role,full_name,permissions,access_controls,active) VALUES ('fixture-associate','unused','na','Test associate','[]','{}',0)");
+ await run("INSERT INTO cloud_collector_identity VALUES (?,'associate-key')",[associate.id]);
+ await run("INSERT INTO online_associate_links(associate_id,online_username,audit_user_id,sync_status) VALUES (?,'test3',?,'active')",[associate.id,audit.id]);
+ await cRun("INSERT INTO management_collector_links VALUES (?,3,'associate-key',1)",[lab]);
+ const offlineRequest='33333333-3333-4333-8333-333333333333',offlineBooking='44444444-4444-4444-8444-444444444444';
+ const offlinePatient={name:'Fictional associate patient',phone:'',address:'Test address',age:40,gender:'unknown'};
+ assert.equal((await call('/api/management/collection-requests',{method:'POST',who:1,body:{requestId:offlineRequest,assigneeId:3,patient:offlinePatient}})).status,201);
+ assert.equal((await call('/api/management/collection-requests',{method:'PATCH',who:3,body:{requestId:offlineRequest,status:'accepted'}})).status,200);
+ const offlineResponse=await call('/api/management/collector-bookings',{method:'POST',who:3,body:{bookingId:offlineBooking,catalogueRevision:1,patient:offlinePatient,items:[{testKey:`test_${testRow.id}`}],collectionFeePaise:0,amountPaidPaise:0,paymentMode:'cash',collectionRequestId:offlineRequest}});
+ assert.equal(offlineResponse.status,201);const offlineBill=await offlineResponse.json();
+ assert.equal(offlineBill.collectionPatientCode,undefined);
+ const countBefore=(await get('SELECT count(*) AS n FROM patients')).n;
+ const imported=await transaction(()=>applier(offlineBill));
+ await sync.flush();
+ assert.equal((await get('SELECT count(*) AS n FROM patients')).n,countBefore+1);
+ assert.deepEqual(await get('SELECT patient_id,status FROM collection_requests WHERE request_id=?',[offlineRequest]),{patient_id:imported.patientId,status:'billed'});
+ assert.equal((await get('SELECT associate_id FROM visits WHERE id=?',[imported.visitId])).associate_id,associate.id);
+ assert.equal((await get('SELECT commission_percent FROM associates WHERE id=?',[associate.id])).commission_percent,12);
  }finally{await connection.closeDatabase();await new Promise(r=>db.close(r));}
 });
