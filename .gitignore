@@ -9,6 +9,7 @@ node_modules/
 
 # Environment variables / Configs
 .env
+labshield-password-vault.key
 
 # Agent/Tool cache folders
 .agents/

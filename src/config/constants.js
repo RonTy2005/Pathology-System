@@ -58,6 +58,7 @@ const PERMISSIONS = {
   MANAGE_DOCTORS: "manage_doctors",
   MANAGE_ASSOCIATES: "manage_associates",
   MANAGE_ID_CARDS: "manage_id_cards",
+  ASSIGN_COLLECTION_CASES: "assign_collection_cases",
 };
 
 const ROLE_PERMISSION_DEFAULTS = {

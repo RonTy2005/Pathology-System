@@ -81,7 +81,7 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
   const tests = billData.tests || [];
 
   // Every receipt uses an A4 page, including short bills.
-  const testsPerFullPage = 8;
+  const testsPerFullPage = Number(billData.visit.collection_fee || 0) > 0 ? 6 : 8;
   const testsPerPage = testsPerFullPage;
   const totalPages = Math.max(1, Math.ceil(tests.length / testsPerPage));
   const doctorName = billData.doctor ? escapeHtml(billData.doctor.name) : "Not specified";
@@ -91,7 +91,7 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
     : "Collected at facility";
   const payment = paymentSummary(billData.visit);
   const patientCode = escapeHtml(billData.patient.patient_code || `P-${billData.patient.id || "-"}`);
-  const patientAge = escapeHtml(billData.patient.age || "-");
+  const patientAge = escapeHtml(billData.patient.age ?? "-");
   const patientGender = escapeHtml(billData.patient.gender || "-");
   const patientPhone = escapeHtml(billData.patient.phone || "-");
   const paymentMode = escapeHtml(String(billData.visit.payment_mode || "Not recorded").replace(/\b\w/g, (letter) => letter.toUpperCase()));
@@ -163,7 +163,8 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
             </div>
             <table class="totals-table">
               <tbody>
-                <tr><th>Gross bill</th><td>Rs. ${money(billData.visit.subtotal)}</td></tr>
+                ${Number(billData.visit.collection_fee || 0) > 0 ? `<tr><th>Test charges</th><td>Rs. ${money(billData.visit.subtotal)}</td></tr><tr><th>Collection fee</th><td>Rs. ${money(billData.visit.collection_fee)}</td></tr>` : ""}
+                <tr><th>Gross bill</th><td>Rs. ${money(Number(billData.visit.subtotal || 0) + Number(billData.visit.collection_fee || 0))}</td></tr>
                 <tr><th>Discount</th><td>Rs. ${money(billData.visit.discount)}</td></tr>
                 <tr class="total-row"><th>Net bill</th><td>Rs. ${money(billData.visit.total)}</td></tr>
                 <tr><th>Amount received</th><td>Rs. ${money(billData.visit.amount_paid)}</td></tr>

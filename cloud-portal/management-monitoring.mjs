@@ -38,7 +38,7 @@ export async function publishMonitoring(request, env, labId) {
 export async function readMonitoring(request, env) {
   const account = await accountForRequest(request, env);
   if (!account) return reply(401, { message: 'Sign in required' });
-  if (account.role === 'agent') return reply(403, { message: 'No monitoring access' });
+  if (account.role === 'agent' || account.role === 'associate') return reply(403, { message: 'No monitoring access' });
   let permissions = [];
   try { const parsed = JSON.parse(account.permissions_json); if (Array.isArray(parsed)) permissions = parsed; } catch { /* Fail closed. */ }
   // Lab admins, like other staff, only receive permissions explicitly granted

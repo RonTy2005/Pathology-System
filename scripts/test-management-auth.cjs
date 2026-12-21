@@ -6,6 +6,8 @@ const sqlite3 = require('sqlite3');
 
 test('staff login creates revocable sessions and rejects inactive users and cross-origin requests', async () => {
   const { hashManagementPassword, handleManagementAuth } = await import('../cloud-portal/management-auth.mjs');
+  const { hashManagedPassword, verifyManagedPassword } = require('../src/services/managedPassword');
+  const { verifyPassword } = require('../src/services/authService');
   const db = new sqlite3.Database(':memory:');
   const run = (sql, params = []) => new Promise((resolve, reject) => db.run(sql, params, function(error) { error ? reject(error) : resolve({ meta: { changes: this.changes } }); }));
   const first = (sql, params = []) => new Promise((resolve, reject) => db.get(sql, params, (error, row) => error ? reject(error) : resolve(row || null)));
@@ -18,6 +20,23 @@ test('staff login creates revocable sessions and rejects inactive users and cros
     await exec(fs.readFileSync(path.join(__dirname, '../cloud-portal/management-schema.sql'), 'utf8'));
     const hash = await hashManagementPassword('test-password-123');
     assert.doesNotMatch(hash, /test-password-123/);
+    assert.match(hash, /^scrypt-v1:[0-9a-f]{32}:[0-9a-f]{64}$/);
+    assert.equal(verifyPassword('test-password-123',hash),true);
+    assert.equal(verifyPassword('wrong-password',hash),false);
+    assert.equal(verifyManagedPassword('test-password-123',hash),true);
+    const offlineHash=hashManagedPassword('test-password-123');
+    await run("INSERT INTO management_labs(lab_id,display_name) VALUES ('lab_test','Test lab')");
+    await run("INSERT INTO management_accounts(username,password_hash,role,lab_id) VALUES ('CollectorTest',?,'agent','lab_test')",[hash]);
+    const collectorSession=await handleManagementAuth(login('CollectorTest','test-password-123'),env);
+    assert.equal(collectorSession.status,200);
+    const collectorCookie=collectorSession.headers.get('set-cookie').split(';')[0];
+    await run("UPDATE management_labs SET online_ids_enabled=0 WHERE lab_id='lab_test'");
+    assert.equal((await handleManagementAuth(new Request(url,{headers:{cookie:collectorCookie}}),env)).status,401);
+    assert.equal((await handleManagementAuth(login('CollectorTest','test-password-123'),env)).status,401);
+    await run("UPDATE management_labs SET online_ids_enabled=1 WHERE lab_id='lab_test'");
+    assert.equal((await handleManagementAuth(login('CollectorTest','test-password-123'),env)).status,200);
+    await run("INSERT INTO management_accounts(username,password_hash,role) VALUES ('OfflineOwner',?,'owner')",[offlineHash]);
+    assert.equal((await handleManagementAuth(login('OfflineOwner','test-password-123'),env)).status,200);
     await run("INSERT INTO management_accounts(username,password_hash,role) VALUES ('ExampleOwner',?,'owner')", [hash]);
     assert.equal((await handleManagementAuth(login('ExampleOwner', 'test-password-123', 'https://evil.example'), env)).status, 403);
     assert.equal((await handleManagementAuth(login('ExampleOwner', 'wrong-password'), env)).status, 401);

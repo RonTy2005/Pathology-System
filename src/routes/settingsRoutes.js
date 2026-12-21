@@ -5,8 +5,54 @@ const { getBusinessSettings, normalizeBusinessTime, updateBusinessSettings } = r
 const { getSubscriptionStatus, updateSubscriptionExpiry } = require("../services/subscriptionService");
 const { logAction } = require("../services/logService");
 const { validateAdditionalReportDoctors, validateReportDoctorSignatureImage } = require("../services/reportDoctorService");
+const { get, run, transaction } = require('../db/helpers');
 
 const settingsRouter = express.Router();
+
+settingsRouter.get('/online-ids', authRequired, allowRoles(ROLES.SUPERADMIN), async (_req,res,next)=>{
+  try {
+    const row=await get('SELECT online_ids_enabled FROM business_settings WHERE id=1');
+    const enabled=Number(row?.online_ids_enabled)!==0;
+    let state=null;
+    try { state=await get('SELECT sent_online_ids_enabled FROM cloud_bill_profile_state WHERE id=1'); } catch (_) { /* Cloud sync has not initialized yet. */ }
+    res.json({enabled,synced:state?.sent_online_ids_enabled!=null && Number(state.sent_online_ids_enabled)===(enabled?1:0)});
+  }
+  catch(error){next(error);}
+});
+
+settingsRouter.put('/online-ids', authRequired, allowRoles(ROLES.SUPERADMIN), async (req,res,next)=>{
+  try {
+    if (typeof req.body?.enabled!=='boolean' || Object.keys(req.body).some(key=>key!=='enabled')) return res.status(400).json({message:'Choose whether online IDs are enabled.'});
+    await transaction(async()=>{
+      await run('UPDATE business_settings SET online_ids_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=1',[req.body.enabled?1:0]);
+      await logAction({userId:req.user.id,action:'online_ids_setting_changed',entityType:'business_settings',entityId:'1',meta:{enabled:req.body.enabled}});
+    });
+    const service=require('../services/cloudSyncRuntime').getCloudSyncService();
+    const result=service?.retryBillProfile ? await service.retryBillProfile() : {synced:false};
+    res.json({enabled:req.body.enabled,synced:result?.synced===true && result.onlineIdsEnabled===req.body.enabled});
+  } catch(error){next(error);}
+});
+
+settingsRouter.get('/collector', authRequired, allowRoles(ROLES.SUPERADMIN), async (_req, res, next) => {
+  try {
+    const row = await get('SELECT collection_fee_paise FROM collector_settings WHERE id = 1');
+    res.json({ collectionFeePaise: row?.collection_fee_paise ?? null });
+  } catch (error) { next(error); }
+});
+
+settingsRouter.put('/collector', authRequired, allowRoles(ROLES.SUPERADMIN), async (req, res, next) => {
+  try {
+    const value = req.body?.collectionFeePaise;
+    if (value !== null && (!Number.isSafeInteger(value) || value < 0 || value > 100000000000)) return res.status(400).json({ message: 'Enter a valid collection fee.' });
+    await transaction(async () => {
+      const previous = await get('SELECT collection_fee_paise FROM collector_settings WHERE id = 1');
+      await run('INSERT INTO collector_settings(id, collection_fee_paise) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET collection_fee_paise = excluded.collection_fee_paise, updated_at = CURRENT_TIMESTAMP', [value]);
+      await logAction({ userId: req.user.id, action: 'collector_fee_updated', entityType: 'collector_settings', entityId: 1,
+        meta: { previousFeePaise: previous?.collection_fee_paise ?? null, collectionFeePaise: value } });
+    });
+    res.json({ collectionFeePaise: value });
+  } catch (error) { next(error); }
+});
 
 const FACILITY_TYPES = new Set([
   "Diagnostic Centre",
@@ -392,6 +438,7 @@ settingsRouter.patch("/business", authRequired, allowRoles(ROLES.SUPERADMIN), as
       },
     });
 
+    require('../services/cloudSyncRuntime').getCloudSyncService()?.retryBillProfile?.().catch(()=>{});
     res.json(settings);
   } catch (error) {
     next(error);

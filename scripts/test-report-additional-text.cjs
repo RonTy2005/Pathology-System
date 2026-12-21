@@ -129,13 +129,17 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     }
     const additionalRows = [{ investigation: 'Manual smear review', result: 'No abnormal cells', referenceValue: 'Not detected', unit: '' }];
     const payload = { visitTestId: 1, parameters: [{ parameter_name: 'Total Protein, Serum', value: '7.2', unit: 'g/dL', value_bold: false }], additionalReportText: 'Advice <b>literal</b>\nSecond line', additionalReportRows: additionalRows };
-    assert.equal((await request('post', '/:id/results', payload)).statusCode, 200);
+    const receptionist = { ...user, role: ROLES.RECEPTIONIST };
+    assert.equal((await request('post', '/:id/results', payload, receptionist)).statusCode, 200, 'a receptionist with blood result permission can save');
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, payload.additionalReportText);
     assert.equal((await get('SELECT additional_report_rows_json FROM visit_tests WHERE id = 1')).additional_report_rows_json, JSON.stringify(additionalRows));
     assert.equal((await get("SELECT COUNT(*) AS count FROM report_addition_templates WHERE test_id = 1")).count, 2);
     const suggestions = await request('get', '/test-addition-suggestions/:testId', {}, user, { testId: '1' });
     assert.deepEqual(suggestions.body.textSuggestions, [payload.additionalReportText]);
     assert.deepEqual(suggestions.body.rowSuggestions, additionalRows);
+    assert.equal((await request('get', '/test-addition-suggestions/:testId', {}, receptionist, { testId:'1' })).statusCode,200);
+    assert.equal((await request('post', '/:id/results', payload, { ...receptionist, permissions: [PERMISSIONS.FINALIZE_REPORTS] })).statusCode,403);
+    assert.equal((await request('post', '/:id/finalize-report', {}, { ...receptionist, permissions: [PERMISSIONS.ENTER_BLOOD_RESULTS] })).statusCode,403);
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 2')).additional_report_text, '');
     const reopened = await request('get', '/:id');
     assert.equal(reopened.body.tests.find(entry => entry.id === 1).results[0].value_bold, 0);
@@ -192,7 +196,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, '');
     await request('post', '/:id/results', payload);
     const receivedAt = '2020-01-02T03:00:00.000Z', reportedAt = '2020-01-03T04:00:00.000Z';
-    assert.equal((await request('post', '/:id/finalize-report', { receivedAt, reportedAt })).statusCode, 200);
+    assert.equal((await request('post', '/:id/finalize-report', { receivedAt, reportedAt }, receptionist)).statusCode, 200, 'a receptionist with both permissions can finalize');
     assert.equal((await get('SELECT finalized FROM reports WHERE id = 1')).finalized, 1);
     const savedDates = await get('SELECT display_received_at, display_reported_at, finalized_at FROM reports WHERE id = 1');
     assert.equal(savedDates.display_received_at, receivedAt);

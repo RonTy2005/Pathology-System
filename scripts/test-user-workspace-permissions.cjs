@@ -70,6 +70,5 @@ test("permission edits refresh an active user session instead of invalidating it
   const auth = fs.readFileSync(path.join(__dirname, "../src/services/authService.js"), "utf8");
   const users = fs.readFileSync(path.join(__dirname, "../src/routes/userRoutes.js"), "utf8");
   assert.match(auth, /async function refreshUserSessions\(userId\)/);
-  assert.match(users, /await refreshUserSessions\(req\.params\.id\)/);
-  assert.doesNotMatch(users, /await invalidateUserSessions\(req\.params\.id\)/);
+  assert.match(users, /if \(Number\(updatedActive\?\.active\)!==1\) await invalidateUserSessions\(req\.params\.id\);\s*else await refreshUserSessions\(req\.params\.id\)/);
 });

@@ -12,6 +12,7 @@ const { dashboardRouter } = require("./routes/dashboardRoutes");
 const { backupRouter } = require("./routes/backupRoutes");
 const { associateRouter } = require("./routes/associateRoutes");
 const { patientRouter } = require("./routes/patientRoutes");
+const { collectionRequestRouter } = require('./routes/collectionRequestRoutes');
 const { accountRouter } = require("./routes/accountRoutes");
 const { salaryRouter } = require("./routes/salaryRoutes");
 const { settingsRouter } = require("./routes/settingsRoutes");
@@ -48,6 +49,7 @@ function createApp() {
   app.use("/api/tests", authRequired, requireActiveSubscription, testRouter);
   app.use("/api/visits", authRequired, requireActiveSubscription, visitRouter);
   app.use("/api/patients", authRequired, requireActiveSubscription, patientRouter);
+  app.use('/api/collection-requests', authRequired, requireActiveSubscription, collectionRequestRouter);
   app.use("/api/accounts", authRequired, requireActiveSubscription, accountRouter);
   app.use("/api/salaries", authRequired, requireActiveSubscription, salaryRouter);
   app.use("/api/dashboard", authRequired, requireActiveSubscription, dashboardRouter);

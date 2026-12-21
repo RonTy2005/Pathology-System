@@ -1,10 +1,14 @@
+import { scryptSync, timingSafeEqual } from 'node:crypto';
+
 // Staff sessions are independent of the patient QR portal. Passwords and
 // session secrets are never stored in plaintext or returned to the browser.
 const encoder = new TextEncoder();
 const COOKIE = '__Host-labshield_session';
 const SESSION_MS = 8 * 60 * 60 * 1000;
-const ITERATIONS = 310000;
-const DUMMY_HASH = `pbkdf2-sha256:${ITERATIONS}:${'0'.repeat(32)}:${'0'.repeat(64)}`;
+// Fixed, versioned parameters: input records cannot choose their own work factor.
+const SCRYPT_OPTIONS = { N:16384, r:8, p:5, maxmem:64*1024*1024 };
+const HASH_PREFIX = 'scrypt-v1';
+const DUMMY_HASH = `${HASH_PREFIX}:${'0'.repeat(32)}:${'0'.repeat(64)}`;
 const WINDOW_MS = 15 * 60 * 1000;
 const USERNAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$/;
 const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
@@ -16,26 +20,19 @@ export const sameOrigin = request => {
   try { return new URL(request.headers.get('origin')).origin === new URL(request.url).origin; } catch { return false; }
 };
 
-async function passwordBytes(password, salt, iterations) {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256));
-}
-
 export async function hashManagementPassword(password) {
-  if (typeof password !== 'string' || password.length < 12 || password.length > 128) throw new Error('Password must be 12 to 128 characters');
+  if (typeof password !== 'string' || password.length < 4 || password.length > 128) throw new Error('Password must be 4 to 128 characters');
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const value = await passwordBytes(password, salt, ITERATIONS);
-  return `pbkdf2-sha256:${ITERATIONS}:${hex(salt)}:${hex(value)}`;
+  const value = scryptSync(password, salt, 32, SCRYPT_OPTIONS);
+  return `${HASH_PREFIX}:${hex(salt)}:${hex(value)}`;
 }
 
 async function verifyPassword(password, stored) {
-  const match = /^pbkdf2-sha256:(\d{1,7}):([0-9a-f]{32}):([0-9a-f]{64})$/.exec(stored || '');
-  if (!match || Number(match[1]) < ITERATIONS || Number(match[1]) > 1000000) return false;
-  const actual = await passwordBytes(password, unhex(match[2]), Number(match[1]));
-  const expected = unhex(match[3]);
-  let difference = 0;
-  for (let i = 0; i < expected.length; i++) difference |= expected[i] ^ actual[i];
-  return difference === 0;
+  const match = /^scrypt-v1:([0-9a-f]{32}):([0-9a-f]{64})$/.exec(stored || '');
+  if (!match) return false;
+  const actual = scryptSync(password, unhex(match[1]), 32, SCRYPT_OPTIONS);
+  const expected = unhex(match[2]);
+  return timingSafeEqual(actual, expected);
 }
 
 async function limited(db, name, now, max) {
@@ -51,14 +48,14 @@ export async function accountForRequest(request, env, now = Date.now()) {
   const match = (request.headers.get('cookie') || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${COOKIE}=`));
   const token = match ? match.slice(COOKIE.length + 1) : '';
   if (!/^[0-9a-f]{64}$/.test(token)) return null;
-  return env.DB.prepare(`SELECT a.id, a.username, a.role, a.lab_id, a.permissions_json FROM management_sessions s
+  return env.DB.prepare(`SELECT a.id, a.username, a.role, a.lab_id, a.local_role, a.permissions_json, a.access_controls_json FROM management_sessions s
     JOIN management_accounts a ON a.id = s.account_id
     LEFT JOIN management_labs l ON l.lab_id = a.lab_id
-    WHERE s.session_hash = ? AND s.expires_at > ? AND a.active = 1 AND (a.role = 'owner' OR l.active = 1)`)
+    WHERE s.session_hash = ? AND s.expires_at > ? AND a.active = 1 AND (a.role = 'owner' OR (l.active = 1 AND l.online_ids_enabled = 1))`)
     .bind(await sha(token), now).first();
 }
 
-export async function readSmallJson(request) {
+export async function readSmallJson(request, maxBytes = 1024) {
   if (!request.body) throw new Error('Missing body');
   const reader = request.body.getReader();
   const chunks = [];
@@ -67,7 +64,7 @@ export async function readSmallJson(request) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > 1024) { await reader.cancel(); throw new Error('Body too large'); }
+    if (size > maxBytes) { await reader.cancel(); throw new Error('Body too large'); }
     chunks.push(value);
   }
   const bytes = new Uint8Array(size);
@@ -93,7 +90,7 @@ export async function handleManagementAuth(request, env, now = Date.now()) {
     if (await limited(env.DB, `user:${username.toLowerCase()}`, now, 8) || await limited(env.DB, `ip:${ip}`, now, 40)) return response(429, { message: 'Too many attempts. Try again later.' });
     const account = await env.DB.prepare(`SELECT a.id, a.password_hash FROM management_accounts a
       LEFT JOIN management_labs l ON l.lab_id = a.lab_id
-      WHERE a.username = ? COLLATE NOCASE AND a.active = 1 AND (a.role = 'owner' OR l.active = 1)`).bind(username).first();
+      WHERE a.username = ? COLLATE NOCASE AND a.active = 1 AND (a.role = 'owner' OR (l.active = 1 AND l.online_ids_enabled = 1))`).bind(username).first();
     const passwordValid = await verifyPassword(password, account?.password_hash || DUMMY_HASH);
     if (!account || !passwordValid) return response(401, { message: 'Invalid username or password' });
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -106,7 +103,9 @@ export async function handleManagementAuth(request, env, now = Date.now()) {
     if (!account) return response(401, { authenticated: false });
     let permissions = [];
     try { const parsed = JSON.parse(account.permissions_json); if (Array.isArray(parsed)) permissions = parsed.filter(value => typeof value === 'string'); } catch { /* Fail closed. */ }
-    return response(200, { authenticated: true, account: { id: account.id, username: account.username, role: account.role, labId: account.lab_id, permissions } });
+    let accessControls = {};
+    try { const parsed=JSON.parse(account.access_controls_json || '{}'); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) accessControls=parsed; } catch { /* Fail closed. */ }
+    return response(200, { authenticated: true, account: { id: account.id, username: account.username, role: account.role, labId: account.lab_id, permissions, accessControls } });
   }
   if (path === '/api/management/session' && request.method === 'DELETE') {
     if (!sameOrigin(request)) return response(403, { message: 'Forbidden' });

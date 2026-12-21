@@ -31,15 +31,15 @@ test('staff manage only their own profile while authorized admins can view the u
     assert.equal(own.body.user.password,undefined);
     assert.equal((await call(`/api/users/${admin.id}`,staffToken)).status,403);
     assert.equal((await call('/api/auth/profile/password',staffToken,'POST',{currentPassword:'incorrect',newPassword:'new-password'})).status,403);
-    assert.equal((await call('/api/auth/profile/password',staffToken,'POST',{currentPassword:'old-password',newPassword:'short'})).status,400);
+    assert.equal((await call('/api/auth/profile/password',staffToken,'POST',{currentPassword:'old-password',newPassword:'abc'})).status,400);
     assert.equal((await call('/api/auth/profile/image',staffToken,'PATCH',{profileImage:'data:image/svg+xml;base64,PHN2Zz4='})).status,400);
     const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWXkAAAAASUVORK5CYII=';
     assert.equal((await call('/api/auth/profile/image',staffToken,'PATCH',{profileImage:png,id:admin.id,role:'superadmin'})).status,200);
     assert.equal((await get('SELECT profile_image FROM users WHERE id=99001')).profile_image,png);
     assert.notEqual((await get('SELECT profile_image FROM users WHERE id=?',[admin.id])).profile_image,png);
-    assert.equal((await call('/api/auth/profile/password',staffToken,'POST',{currentPassword:'old-password',newPassword:'new-password'})).status,200);
+    assert.equal((await call('/api/auth/profile/password',staffToken,'POST',{currentPassword:'old-password',newPassword:'1234'})).status,200);
     assert.equal(await authenticate('sample-staff','old-password'),null);
-    assert.ok(await authenticate('sample-staff','new-password'));
+    assert.ok(await authenticate('sample-staff','1234'));
     assert.equal((await get('SELECT role FROM users WHERE id=99001')).role,ROLES.RECEPTIONIST);
     assert.equal((await call('/api/auth/me',staffToken)).status,200);
     assert.equal((await call('/api/auth/me',otherStaffToken)).status,401);

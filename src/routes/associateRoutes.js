@@ -1,10 +1,34 @@
 const express = require("express");
-const { all, get, run } = require("../db/helpers");
+const { all, get, run, transaction } = require("../db/helpers");
 const { allowPermissions, allowRoles } = require("../middleware/auth");
 const { logAction } = require("../services/logService");
 const { ACCESS_CONTROLS, PERMISSIONS, ROLES, isAdministrativeRole } = require("../config/constants");
 
 const associateRouter = express.Router();
+
+associateRouter.post('/:id/link-online',allowPermissions(PERMISSIONS.MANAGE_ASSOCIATES),async(req,res,next)=>{
+  try {
+    const id=Number(req.params.id),username=String(req.body?.username||'').trim();
+    if(!Number.isSafeInteger(id) || id<1 || !/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(username))return res.status(400).json({message:'Enter a valid online associate username.'});
+    const person=await get("SELECT id,name FROM associates WHERE id=? AND active=1 AND associate_type='partner'",[id]);
+    const online=await get("SELECT username FROM online_collection_assignees WHERE username=? COLLATE NOCASE AND role='associate'",[username]);
+    if(!person || !online)return res.status(404).json({message:'Active associate or online associate account not found. Synchronize and try again.'});
+    const existing=await get('SELECT online_username,sync_status FROM online_associate_links WHERE associate_id=?',[id]);
+    if(existing && existing.online_username.toLowerCase()!==online.username.toLowerCase())return res.status(409).json({message:'This associate is already linked to another online account.'});
+    if(!existing)await transaction(async()=>{
+      const sourceKey=require('node:crypto').randomUUID();
+      const auditUsername=`online_associate_${sourceKey.replace(/-/g,'')}`;
+      const auditUser=await run("INSERT INTO users(username,password,role,full_name,permissions,access_controls,active,created_at) VALUES (?,?,'na',?,'[]','{}',0,CURRENT_TIMESTAMP)",[auditUsername,require('../services/authService').hashPassword(require('node:crypto').randomBytes(32).toString('hex')),`Online associate: ${person.name}`]);
+      await run('INSERT INTO cloud_collector_identity(associate_id,source_associate_key) VALUES (?,?)',[id,sourceKey]);
+      await run("INSERT INTO online_associate_links(associate_id,online_username,audit_user_id,sync_status) VALUES (?,?,?,'pending')",[id,online.username,auditUser.id]);
+      await logAction({userId:req.user.id,action:'online_associate_link_requested',entityType:'associate',entityId:id,meta:{username:online.username}});
+    });
+    const sync=require('../services/cloudSyncRuntime').getCloudSyncService();
+    if(sync?.retryAssociateLinks)await sync.retryAssociateLinks().catch(()=>{});
+    const saved=await get('SELECT sync_status FROM online_associate_links WHERE associate_id=?',[id]);
+    res.json({linked:saved?.sync_status==='active'});
+  }catch(error){if(/UNIQUE constraint failed/.test(String(error.message)))return res.status(409).json({message:'That account or associate is already linked.'});next(error);}
+});
 
 associateRouter.get("/", async (req, res, next) => {
   try {
@@ -47,6 +71,9 @@ associateRouter.post("/", async (req, res, next) => {
 
       const { name, associateType, phone, notes, commissionPercent } = req.body;
       let { associateCode } = req.body;
+      if ((associateType || 'collector') === 'collector' && Number(commissionPercent || 0) !== 0) {
+        return res.status(400).json({ message: 'Collectors use a collection fee and cannot have a commission. Use an associate or partner record for commission.' });
+      }
 
       if (!associateCode) {
         const latest = await get(`SELECT id FROM associates ORDER BY id DESC LIMIT 1`);
@@ -84,6 +111,14 @@ associateRouter.patch(
   allowPermissions(PERMISSIONS.MANAGE_ASSOCIATES),
   async (req, res, next) => {
     try {
+      const current=await get('SELECT associate_type,commission_percent FROM associates WHERE id=?',[req.params.id]);
+      if (!current) return res.status(404).json({message:'Associate not found'});
+      const nextType=req.body.associateType || current.associate_type;
+      const hasCommission=Object.prototype.hasOwnProperty.call(req.body,'commissionPercent');
+      const nextCommission=hasCommission ? Number(req.body.commissionPercent || 0) : Number(current.commission_percent || 0);
+      if (nextType==='collector' && nextCommission!==0 && (hasCommission || current.associate_type!=='collector')) {
+        return res.status(400).json({message:'Collectors use a collection fee. Set commission to zero before changing this record to a collector.'});
+      }
       await run(
         `UPDATE associates
          SET associate_code = COALESCE(?, associate_code),

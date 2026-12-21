@@ -19,6 +19,7 @@ function normalizePermissions(role, rawPermissions) {
     }
 
     const permissions = new Set(parsed.filter((permission) => KNOWN_PERMISSIONS.has(permission)));
+    if (role === 'superadmin') permissions.add(PERMISSIONS.ASSIGN_COLLECTION_CASES);
     if (permissions.has(PERMISSIONS.DOWNLOAD_REPORTS) || permissions.has(PERMISSIONS.SHARE_WHATSAPP_PDF)) {
       permissions.add(PERMISSIONS.VIEW_REPORTS);
     }
@@ -50,6 +51,9 @@ function hashPassword(password) {
 }
 
 function verifyPassword(password, storedHash) {
+  if (typeof storedHash === 'string' && storedHash.startsWith('scrypt-v1:')) {
+    return require('./managedPassword').verifyManagedPassword(password, storedHash);
+  }
   if (!storedHash || !storedHash.includes(":")) {
     return password === storedHash;
   }

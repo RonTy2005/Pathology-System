@@ -6,8 +6,16 @@ const { createCloudSyncPump } = require('./cloudSyncPump');
 const { createCloudSyncTransport } = require('./cloudSyncTransport');
 const { createCloudSamplePreviewPublisher } = require('./cloudSamplePreview');
 const { createCloudMonitoringSync } = require('./cloudMonitoringSync');
+const { createCloudCatalogueSync } = require('./cloudCatalogueSync');
+const { createCloudStaffIdentity } = require('./cloudStaffIdentity');
+const { createCloudBookingImportService } = require('./cloudBookingImportService');
+const { createCloudStaffImportService } = require('./cloudStaffImportService');
+const { createCloudStaffPushService } = require('./cloudStaffPushService');
+const { createCloudCollectorProvision } = require('./cloudCollectorProvision');
+const { createCloudBillProfileSync } = require('./cloudBillProfileSync');
+const { createCloudCollectionRequestService } = require('./cloudCollectionRequestService');
 
-async function startCloudSyncService({ run, get, all, transaction, portalUrl, dependencies, buildSnapshot, readQueue, fetchImpl, intervalMs = 15000, enableManagementMonitoring = false, onError = () => {} }) {
+async function startCloudSyncService({ run, get, all, transaction, portalUrl, dependencies, buildSnapshot, readQueue, fetchImpl, intervalMs = 15000, enableManagementMonitoring = false, enableCollectorBookings = false, enableCollectorProvision = false, enableStaffSync = false, onError = () => {} }) {
   const base = new URL(portalUrl);
   if (base.protocol !== 'https:' || base.username || base.password || base.pathname !== '/' || base.search || base.hash) throw new Error('Invalid cloud portal URL');
   const { labId, credential, startAfterVisitId } = await getOrCreateCloudInstallationIdentity({ run, get });
@@ -39,6 +47,109 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
   let monitoringStarted = false;
   let monitoringLastSyncedAt = null;
   let monitoringError = '';
+  let catalogue = null;
+  let billProfile = null;
+  let billProfileStarted = false;
+  let billProfileTimer;
+  let catalogueStarted = false;
+  let catalogueLastSyncedAt = null;
+  let catalogueError = '';
+  let staffIdentity = null;
+  let staffIdentityTransport = null;
+  let collectorLinkTransport = null;
+  let bookingImporter = null;
+  let collectionRequests = null;
+  let collectionRequestsStarted = false;
+  let collectionRequestsTimer;
+  let bookingsStarted = false;
+  let bookingsLastSyncedAt = null;
+  let bookingsError = '';
+  let staffImporter = null;
+  let staffPusher = null;
+  let staffStarted = false;
+  let staffRunning = false;
+  let staffLastSyncedAt = null;
+  let staffError = '';
+  let collectorProvision = null;
+  let collectorProvisionStarted = false;
+  let collectorProvisionError = '';
+  let associateLinksRunning=false;
+  async function flushAssociateLinks() {
+    if(!collectorLinkTransport || !registered || associateLinksRunning)return;
+    associateLinksRunning=true;
+    try {
+      const rows=await all(`SELECT l.associate_id,l.online_username,c.source_associate_key FROM online_associate_links l
+        JOIN cloud_collector_identity c ON c.associate_id=l.associate_id JOIN associates a ON a.id=l.associate_id
+        WHERE l.sync_status='pending' AND a.active=1 ORDER BY l.associate_id LIMIT 25`);
+      for(const row of rows) {
+        const result=await collectorLinkTransport.linkCollector({collectorUsername:row.online_username,sourceAssociateKey:row.source_associate_key});
+        if(result?.linked!==true)throw new Error('Invalid online associate response');
+        await run("UPDATE online_associate_links SET sync_status='active' WHERE associate_id=? AND online_username=?",[row.associate_id,row.online_username]);
+      }
+    } finally {associateLinksRunning=false;}
+  }
+  async function flushCollectorProvision() {
+    if (!collectorProvision || !registered) return;
+    try {const result=await collectorProvision.flush();collectorProvisionError=result.conflicts ? 'A collector username requires review.' : '';}
+    catch (_error) {collectorProvisionError='Collector activation could not connect; it will retry.';}
+  }
+  async function flushStaff() {
+    if (!staffImporter || !staffPusher || !registered || staffRunning) return;
+    staffRunning = true;
+    let errorMessage = '';
+    try {
+      try {
+        const pushed = await staffPusher.flush();
+        if (pushed.sent) staffLastSyncedAt = new Date().toISOString();
+        if (pushed.needsReview) errorMessage = 'Some accounts need administrator review before synchronization.';
+        else if (pushed.needsPassword) errorMessage = `${pushed.needsPassword} account(s) need a password update or local sign-in before online activation.`;
+      } catch (error) {
+        errorMessage = error?.code === 'username_conflict' ? 'A username is already used by another online account. Rename it before synchronization.'
+          : error?.code === 'revision_conflict' ? 'An account has conflicting changes and needs review before synchronization.'
+            : 'An account could not be sent to the website; it remains queued for retry.';
+      }
+      try {
+        const pulled = await staffImporter.flush();
+        if (pulled.applied) staffLastSyncedAt = new Date().toISOString();
+      } catch (error) {
+        errorMessage = /Username conflict/.test(String(error?.message))
+          ? 'An online username conflicts with a local account. Rename one account before retrying.'
+          : /conflict review|linking review/.test(String(error?.message))
+            ? 'An account has conflicting changes and needs review before syncing.'
+            : 'An online account could not be imported; it remains queued for retry.';
+      }
+      staffError = errorMessage;
+    } finally {staffRunning = false;}
+  }
+  async function flushBookings() {
+    if (!bookingImporter || !registered) return;
+    try {
+      const result = await bookingImporter.flush();
+      if (result.applied) bookingsLastSyncedAt = new Date().toISOString();
+      bookingsError = '';
+    } catch (_error) { bookingsError = 'An online booking could not be imported. It remains queued for review and retry.'; }
+  }
+  async function flushCollectionRequests() {
+    if (!collectionRequests || !registered) return;
+    try { await collectionRequests.flush(); } catch (error) { onError(error); }
+  }
+  async function flushCatalogue() {
+    if (!catalogue || !registered) return;
+    try {
+      const result = await catalogue.flush();
+      if (result.sent) catalogueLastSyncedAt = new Date().toISOString();
+      catalogueError = result.configured === false ? 'Set the default home collection fee in business settings.' : '';
+    } catch (error) {
+      catalogueError = /HTTP 409/.test(String(error?.message))
+        ? 'The cloud catalogue is newer than this database. Check for a restored backup.'
+        : 'Catalogue synchronization failed; it will retry.';
+    }
+  }
+  async function flushBillProfile() {
+    if (!billProfile || !registered) return {synced:false};
+    try { const result=await billProfile.flush();return {synced:result.sent===true || result.unchanged===true,onlineIdsEnabled:result.onlineIdsEnabled}; }
+    catch (_error) { return {synced:false}; /* Retried on the next interval. */ }
+  }
   async function flushMonitoring() {
     if (!monitoring || !registered) return;
     try {
@@ -67,6 +178,13 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     try {
       if (!registered) { await enrollment.enroll(); registered = true; }
       if (monitoring && !monitoringStarted) { monitoringStarted = true; flushMonitoring(); }
+      if (catalogue && !catalogueStarted) { catalogueStarted = true; flushCatalogue(); }
+      if (billProfile && !billProfileStarted) { billProfileStarted = true; flushBillProfile(); }
+      if (bookingImporter && !bookingsStarted) { bookingsStarted = true; flushBookings(); }
+      if (collectionRequests && !collectionRequestsStarted) { collectionRequestsStarted = true; flushCollectionRequests(); }
+      if (staffImporter && !staffStarted) { staffStarted = true; flushStaff(); }
+      if (collectorProvision && !collectorProvisionStarted) { collectorProvisionStarted = true; flushCollectorProvision(); }
+      if (collectorLinkTransport) flushAssociateLinks().catch(onError);
       for (const item of await queue.pendingRevocations()) {
         try { await revoke.revoke(item.token); await queue.acknowledgeRevocation(item.token); revoked += 1; }
         catch (error) { revocationFailed = true; await queue.retryRevocation(item.token, item.attempts); recordError(error); }
@@ -83,6 +201,10 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     } finally { running = false; }
   }
   let monitoringTimer;
+  let catalogueTimer;
+  let bookingsTimer;
+  let staffTimer;
+  let collectorProvisionTimer;
   if (enableManagementMonitoring) {
     const transport = createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/monitoring/${labId}` });
     monitoring = createCloudMonitoringSync({ run, get, sendSnapshot: transport.sendSnapshot });
@@ -90,6 +212,85 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     // Keep monitoring retries separate from the patient-report queue.
     monitoringTimer = setInterval(() => { flushMonitoring(); }, 5 * 60 * 1000);
     monitoringTimer.unref?.();
+    const catalogueTransport = createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/collector-catalogue/${labId}` });
+    const read = readQueue || ((work) => work({ get, all }));
+    const profileTransport = createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/bill-profile/${labId}` });
+    billProfile=createCloudBillProfileSync({run,get,sendProfile:profileTransport.putSnapshot,readProfile:()=>read(async reader=>{
+      const row=await reader.get('SELECT business_name,address,phone,email,registration_no,business_opening_time,business_closing_time,business_logo_data_url,online_ids_enabled FROM business_settings WHERE id=1');
+      if (!row) return null;
+      return {businessName:row.business_name||'Your Diagnostic Centre',address:row.address||'',phone:row.phone||'',email:row.email||'',registrationNo:row.registration_no||'',businessOpeningTime:row.business_opening_time||'',businessClosingTime:row.business_closing_time||'',businessLogoDataUrl:row.business_logo_data_url||null,supportsOnlinePortalToken:true,onlineIdsEnabled:Number(row.online_ids_enabled)!==0};
+    })});
+    await billProfile.initialize();
+    billProfileTimer=setInterval(()=>{flushBillProfile();},5*60*1000);
+    billProfileTimer.unref?.();
+    catalogue = createCloudCatalogueSync({ run, get, sendSnapshot: catalogueTransport.putSnapshot, readCatalogue: () => read(async (reader) => {
+      const settings = await reader.get('SELECT collection_fee_paise FROM collector_settings WHERE id = 1');
+      // Bundles need component-aware pricing and assignment; exclude them until
+      // their online booking representation can preserve both correctly.
+      const tests = await reader.all(`SELECT id, name, code, price FROM tests t WHERE active = 1
+        AND NOT EXISTS (SELECT 1 FROM test_bundle_items b WHERE b.bundle_test_id = t.id) ORDER BY id`);
+      if (tests.length > 1500) throw new Error('Catalogue exceeds supported size');
+      const items = tests.map(test => {
+        const price = Number(test.price);
+        const paise = Math.round(price * 100);
+        if (!Number.isSafeInteger(test.id) || test.id < 1 || typeof test.name !== 'string' || !test.name.trim()
+          || test.name.length > 200 || !Number.isFinite(price) || price < 0 || !Number.isSafeInteger(paise)
+          || paise > 100000000000 || Math.abs(price * 100 - paise) > 0.00001) throw new Error('Invalid test price or catalogue entry');
+        const code=String(test.code||'');
+        if (code.length>100) throw new Error('Invalid test code');
+        return { testKey: `test_${test.id}`, name: test.name.trim(), code, pricePaise: paise };
+      });
+      // The collector enters the actual fee for each visit. A missing lab
+      // default must not block catalogue synchronization.
+      return { collectionFeePaise: settings?.collection_fee_paise ?? 0, items };
+    }) });
+    await catalogue.initialize();
+    catalogueTimer = setInterval(() => { flushCatalogue(); }, 5 * 60 * 1000);
+    catalogueTimer.unref?.();
+    collectorLinkTransport = createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/collector-link/${labId}` });
+  }
+  if (enableCollectorBookings) {
+    try {
+      if (!enableManagementMonitoring) throw new Error('Collector bookings require management synchronization');
+      const transport=createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/collector-bookings/${labId}` });
+      bookingImporter=await createCloudBookingImportService({databasePath:require('../db/connection').getDatabasePath(),labId,transport,
+        afterCommit:async token=>{
+          require('../utils/patientPortal').addCloudPatientPortalToken(token);
+          require('./cloudSyncNotifier').notifyCloudSync();
+        }});
+      bookingsTimer=setInterval(()=>{flushBookings();},30000);
+      bookingsTimer.unref?.();
+    } catch (error) { bookingsError='Online booking import could not start.'; onError(error); }
+    try {
+      collectionRequests=await createCloudCollectionRequestService({databasePath:require('../db/connection').getDatabasePath(),
+        transport:createCloudSyncTransport({...opts,endpoint:`${base.origin}/internal/collection-requests/${labId}`}),
+        rosterTransport:createCloudSyncTransport({...opts,endpoint:`${base.origin}/internal/collection-assignees/${labId}`})});
+      collectionRequestsTimer=setInterval(()=>{flushCollectionRequests();},30000);
+      collectionRequestsTimer.unref?.();
+    } catch (error) { onError(error); }
+  }
+  if (enableCollectorProvision && enableManagementMonitoring) {
+    const transport=createCloudSyncTransport({...opts,endpoint:`${base.origin}/internal/collector-provision/${labId}`});
+    const read=readQueue || (work=>work({all}));
+    collectorProvision=createCloudCollectorProvision({all:(sql,params)=>read(reader=>reader.all(sql,params)),run,transport});
+    collectorProvisionTimer=setInterval(()=>{flushCollectorProvision();flushAssociateLinks().catch(onError);},30000);
+    collectorProvisionTimer.unref?.();
+  }
+  if (enableStaffSync) {
+    try {
+      if (!enableManagementMonitoring) throw new Error('Staff synchronization requires management synchronization');
+      staffIdentity = createCloudStaffIdentity({ run, get });
+      await staffIdentity.initialize();
+      staffIdentityTransport = createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/staff-preflight/${labId}` });
+      const transport=createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/staff-accounts/${labId}` });
+      staffImporter=await createCloudStaffImportService({databasePath:require('../db/connection').getDatabasePath(),transport,
+        invalidate:require('./authService').invalidateUserSessions});
+      const pushTransport=createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/staff-push/${labId}` });
+      const revokeTransport=createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/staff-revoke/${labId}` });
+      staffPusher=await createCloudStaffPushService({databasePath:require('../db/connection').getDatabasePath(),transport:pushTransport,revokeTransport});
+      staffTimer=setInterval(()=>{flushStaff();},30000);
+      staffTimer.unref?.();
+    } catch (error) { if(staffImporter) await staffImporter.close(); staffImporter=null; staffError='Online account synchronization could not start.'; onError(error); }
   }
   const timer = setInterval(() => { flush().catch(onError); }, intervalMs);
   timer.unref?.();
@@ -98,17 +299,51 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     const uploads = await get('SELECT COUNT(*) AS count FROM cloud_sync_queue WHERE visit_id > ? AND dirty = 1', [startAfterVisitId]);
     const removals = await get('SELECT COUNT(*) AS count FROM cloud_sync_revocations');
     return { enabled: true, labId, connected: registered, pendingUploads: uploads.count, pendingRemovals: removals.count, lastSyncedAt, message: lastError,
-      ...(monitoring ? { monitoring: { lastSyncedAt: monitoringLastSyncedAt, message: monitoringError } } : {}) };
+      ...(monitoring ? { monitoring: { lastSyncedAt: monitoringLastSyncedAt, message: monitoringError } } : {}),
+      ...(catalogue ? { catalogue: { lastSyncedAt: catalogueLastSyncedAt, message: catalogueError } } : {}),
+      ...(enableCollectorBookings ? { collectorBookings: { lastSyncedAt: bookingsLastSyncedAt, message: bookingsError } } : {}),
+      ...(enableCollectorProvision ? { collectorProvision: { message: collectorProvisionError } } : {}),
+      ...(enableStaffSync ? { staff: { lastSyncedAt: staffLastSyncedAt, message: staffError } } : {}) };
   }
   async function retryNow() {
     await run('UPDATE cloud_sync_queue SET next_attempt_at = 0 WHERE visit_id > ? AND dirty = 1', [startAfterVisitId]);
     await run('UPDATE cloud_sync_revocations SET next_attempt_at = 0');
-    return flush();
+    const result = await flush();
+    await Promise.all([flushMonitoring(), flushCatalogue(), flushBillProfile(), flushBookings(), flushCollectionRequests(), flushStaff(), flushCollectorProvision(),flushAssociateLinks()]);
+    return result;
   }
   const publishSamplePreview = createCloudSamplePreviewPublisher({ baseUrl: base.origin, credential,
     enroll: () => enrollment.enroll(), sendSnapshot: sync.sendSnapshot });
+  async function checkStaffIdentity(userId) {
+    if (!staffIdentity || !staffIdentityTransport) throw new Error('Cloud staff account setup is not enabled');
+    if (!registered) { await enrollment.enroll(); registered = true; }
+    const identity = await staffIdentity.describe(userId);
+    if (!identity) { const error = new Error('Employee not found'); error.statusCode = 404; throw error; }
+    if (identity.status !== 'ready') return { status: identity.status };
+    const result = await staffIdentityTransport.checkIdentity({ sourceUserKey: identity.sourceUserKey, username: identity.username });
+    if (!result || !['available', 'linked', 'username_conflict'].includes(result.status)) throw new Error('Invalid cloud identity response');
+    return { status: result.status };
+  }
+  async function linkOnlineCollector(userId) {
+    if (!collectorLinkTransport) throw new Error('Cloud collector setup is not enabled');
+    if (!registered) { await enrollment.enroll(); registered = true; }
+    const collector = await get(`SELECT s.collector_username,c.source_associate_key FROM staff_collector_links s
+      JOIN cloud_collector_identity c ON c.associate_id=s.associate_id JOIN associates a ON a.id=s.associate_id
+      WHERE s.staff_user_id=? AND a.active=1`, [userId]);
+    if (!collector) { const error=new Error('No active collector is linked to this employee'); error.statusCode=404; throw error; }
+    const result = await collectorLinkTransport.linkCollector({collectorUsername:collector.collector_username,sourceAssociateKey:collector.source_associate_key});
+    if (result?.linked !== true) throw new Error('Invalid cloud collector response');
+    return {linked:true};
+  }
   return { flush, retryNow, status, publishSamplePreview, startSamplePreview: publishSamplePreview.start,
-    samplePreviewStatus: publishSamplePreview.status, stop: () => { clearInterval(timer); if (monitoringTimer) clearInterval(monitoringTimer); }, labId, startAfterVisitId, tokens: visits.map((visit) => visit.patient_portal_token) };
+    samplePreviewStatus: publishSamplePreview.status, ...(staffIdentity ? { checkStaffIdentity } : {}),
+    ...(billProfile ? { retryBillProfile:()=>flushBillProfile() } : {}),
+    ...(collectionRequests ? { retryCollectionRequests:()=>flushCollectionRequests() } : {}),
+    ...(collectorLinkTransport ? { linkOnlineCollector } : {}),
+    ...(collectorLinkTransport ? { retryAssociateLinks:()=>flushAssociateLinks() } : {}),
+    ...(collectorProvision ? { retryCollectorProvision:()=>flushCollectorProvision() } : {}),
+    ...(staffPusher ? { managedStaffPasswords:true, retryStaffSync:()=>flushStaff() } : {}),
+    stop: () => { clearInterval(timer); if (monitoringTimer) clearInterval(monitoringTimer); if (catalogueTimer) clearInterval(catalogueTimer); if (billProfileTimer) clearInterval(billProfileTimer); if (bookingsTimer) clearInterval(bookingsTimer); if (collectionRequestsTimer) clearInterval(collectionRequestsTimer); if (collectorProvisionTimer) clearInterval(collectorProvisionTimer); if (staffTimer) clearInterval(staffTimer); if (bookingImporter) bookingImporter.close(); if (collectionRequests) collectionRequests.close(); if (staffImporter) staffImporter.close(); if (staffPusher) staffPusher.close(); }, labId, startAfterVisitId, tokens: visits.map((visit) => visit.patient_portal_token) };
 }
 
 module.exports = { startCloudSyncService };

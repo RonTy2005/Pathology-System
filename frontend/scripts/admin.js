@@ -158,6 +158,7 @@ const ROLE_DEFAULTS = {
     "manage_doctors",
     "manage_associates",
     "manage_id_cards",
+    "assign_collection_cases",
   ],
 };
 
@@ -177,6 +178,7 @@ const PERMISSION_LABELS = [
   ["manage_doctors", "Manage doctors"],
   ["manage_associates", "Manage associates"],
   ["manage_id_cards", "Edit ID cards"],
+  ["assign_collection_cases", "Assign online collection cases"],
 ];
 const PERMISSION_LABEL_MAP = Object.fromEntries(PERMISSION_LABELS);
 
@@ -432,7 +434,7 @@ async function refreshCloudSyncStatus() {
       element.textContent = 'Cloud sync is not running on this server.';
     } else {
       const connection = status.connected ? 'Connected' : 'Connecting';
-      element.textContent = `${connection} · ${status.pendingUploads} upload(s) and ${status.pendingRemovals} removal(s) waiting.${status.message ? ` ${status.message}` : ''}${status.monitoring?.message ? ` Monitoring: ${status.monitoring.message}` : ''}`;
+      element.textContent = `${connection} · ${status.pendingUploads} upload(s) and ${status.pendingRemovals} removal(s) waiting.${status.message ? ` ${status.message}` : ''}${status.monitoring?.message ? ` Monitoring: ${status.monitoring.message}` : ''}${status.catalogue?.message ? ` Catalogue: ${status.catalogue.message}` : ''}${status.collectorBookings?.message ? ` Bookings: ${status.collectorBookings.message}` : ''}${status.staff?.message ? ` Accounts: ${status.staff.message}` : ''}`;
     }
   } catch (_error) {
     element.textContent = 'Cloud sync status is unavailable.';
@@ -454,6 +456,13 @@ async function loadBusinessSettings() {
     API.request("/api/settings/business/logo"),
   ]);
   businessNameInput.value = settings.businessName || getBusinessName();
+  const feeSettings = await API.request('/api/settings/collector');
+  const onlineIds = await API.request('/api/settings/online-ids');
+  const onlineIdsInput = document.getElementById('onlineIdsEnabled');
+  if (onlineIdsInput) onlineIdsInput.checked = onlineIds.enabled;
+  showMessage('onlineIdsMessage', onlineIds.synced ? 'The online ID setting is synchronized.' : 'Waiting for cloud synchronization; online access may not yet reflect this setting.', !onlineIds.synced);
+  const feeInput = document.getElementById('collectorDefaultFee');
+  if (feeInput) feeInput.value = feeSettings.collectionFeePaise == null ? '' : (feeSettings.collectionFeePaise / 100).toFixed(2);
   setFacilityTypes(settings.facilityTypes || []);
   if (businessAddressInput) businessAddressInput.value = settings.address || "";
   if (businessPhoneInput) businessPhoneInput.value = settings.phone || "";
@@ -1426,45 +1435,39 @@ function renderUserModalityOptions(selected = []) {
   `).join("");
 }
 
-let editingLinkedCollector = null;
-
+let editingCollector = null;
+let editingOriginalPassword = null;
+let editingOriginalCollectorPassword = null;
 function refreshCollectorFields() {
-  const checkbox = document.getElementById('alsoCollector');
-  const help = document.getElementById('collectorSetupHelp');
-  const canManage = hasPermission('manage_associates');
-  checkbox.disabled = Boolean(editingLinkedCollector) || !canManage;
-  checkbox.checked = Boolean(editingLinkedCollector) || (canManage && checkbox.checked);
-  document.getElementById('collectorSetupFields').hidden = !checkbox.checked || Boolean(editingLinkedCollector);
-  document.getElementById('collectorExistingField').hidden = document.getElementById('collectorAssociateMode').value !== 'existing';
-  document.getElementById('collectorNewFields').hidden = document.getElementById('collectorAssociateMode').value !== 'new';
-  document.querySelector('#collectorAssociateMode option[value="new"]').disabled = !hasAccessControl('add_associate');
-  if (editingLinkedCollector) help.textContent = `Linked to ${editingLinkedCollector.associate_name}; collector username ${editingLinkedCollector.collector_username}. Website activation is pending.`;
-  else if (!canManage) help.textContent = 'Associate management permission is required to link a collector.';
-  else help.textContent = 'The username is reserved locally. Website activation is not available yet.';
-}
-
-async function loadCollectorAssociates() {
-  const select = document.getElementById('collectorAssociateId');
-  const previous = select.value;
-  const data = await API.request('/api/associates');
-  select.textContent = '';
-  const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Select a collector'; select.append(placeholder);
-  (data.associates || []).filter(associate => associate.active && associate.associate_type === 'collector').forEach(associate => {
-    const option = document.createElement('option'); option.value = associate.id;
-    option.textContent = `${associate.name} (${associate.associate_code})${Number(associate.commission_percent || 0) ? ' — review existing commission' : ''}`; select.append(option);
-  });
-  select.value = previous;
+  const checkbox=document.getElementById('alsoCollector');
+  checkbox.disabled=Boolean(editingCollector);
+  if (editingCollector) checkbox.checked=true;
+  document.getElementById('collectorSetupFields').hidden=!checkbox.checked;
+  document.getElementById('collectorPasswordHelp').textContent=editingCollector
+    ? 'Use the eye to view the pending collector password when available. Enter a different password to change it.'
+    : 'User managers can view the saved pending collector password.';
+  document.getElementById('collectorSetupHelp').textContent=editingCollector
+    ? `Collector username: ${editingCollector.collector_username}. Online status: ${editingCollector.online_status}.`
+    : 'The collector uses a separate online login and a collection fee. Associate commissions are separate.';
 }
 
 function resetUserForm() {
   document.getElementById("userForm").reset();
   document.getElementById("editingUserId").value = "";
-  editingLinkedCollector = null;
+  editingCollector=null;
+  editingOriginalPassword=null;
+  editingOriginalCollectorPassword=null;
+  document.getElementById('collectorPassword').type='password';
+  document.getElementById('toggleCollectorPassword').setAttribute('aria-pressed','false');
+  document.getElementById('toggleCollectorPassword').setAttribute('aria-label','Show collector password');
   refreshCollectorFields();
   usernameInput.disabled = false;
   usernameInput.required = true;
   passwordInput.required = true;
   passwordInput.disabled = false;
+  passwordInput.type = 'password';
+  document.getElementById('toggleUserPassword').setAttribute('aria-pressed','false');
+  document.getElementById('toggleUserPassword').setAttribute('aria-label','Show password');
   document.getElementById("saveUserBtn").textContent = "Create user";
   selectedProfileImage = "";
   usernameLabel.textContent = "Username";
@@ -1478,29 +1481,35 @@ function resetUserForm() {
 
 function configureCredentialFieldsForEdit(user) {
   const canRecoverLogin = isDefaultSystemAdministrator() && !user.is_protected_system_admin;
+  const canResetPassword = user.role !== 'superadmin' && !user.is_protected_system_admin;
 
   usernameLabel.textContent = canRecoverLogin ? "Username / Login ID" : "Username";
-  passwordLabel.textContent = canRecoverLogin ? "Reset password" : "Password";
+  passwordLabel.textContent = "New offline password";
   usernameInput.disabled = !canRecoverLogin;
   usernameInput.required = true;
-  passwordInput.disabled = !canRecoverLogin;
+  passwordInput.disabled = !canResetPassword;
   passwordInput.required = false;
   passwordInput.value = "";
   usernameInput.placeholder = canRecoverLogin ? "Update login ID if user forgot it" : "";
-  passwordInput.placeholder = canRecoverLogin ? "Leave blank to keep current password" : "";
-  credentialHelp.textContent = canRecoverLogin
-    ? "The default superadmin can update the login ID and set a new password for this user."
-    : "Login ID and password reset are available only to the default superadmin.";
+  passwordInput.placeholder = canResetPassword ? "Leave blank to keep current password" : "";
+  passwordInput.type = 'password';
+  document.getElementById('toggleUserPassword').setAttribute('aria-pressed','false');
+  document.getElementById('toggleUserPassword').setAttribute('aria-label','Show password');
+  credentialHelp.textContent = canResetPassword
+    ? 'Use the eye to view the saved password when available. Enter a different password to change it.'
+    : 'The superadmin password cannot be changed here.';
 }
 
 function renderPermissionGrid(role = document.getElementById("role")?.value || "na", permissions = ROLE_DEFAULTS[role] || []) {
   const selectedPermissions = Array.isArray(permissions) ? permissions : [];
-  permissionGrid.innerHTML = PERMISSION_LABELS.map(([key, label]) => `
+  permissionGrid.innerHTML = PERMISSION_LABELS.filter(([key]) => key !== 'assign_collection_cases').map(([key, label]) => `
     <label class="permission-item">
       <input type="checkbox" data-permission="${key}" ${selectedPermissions.includes(key) && (isAdminRole() || hasPermission(key)) ? 'checked' : ''} ${!isAdminRole() && !hasPermission(key) ? 'disabled' : ''} />
       <span>${label}</span>
     </label>
   `).join('');
+  const assignment=document.getElementById('assignCollectionCasesPermission');
+  if(assignment){assignment.disabled=!isAdminRole() && !hasPermission('assign_collection_cases');assignment.checked=selectedPermissions.includes('assign_collection_cases') && !assignment.disabled;}
 }
 
 function setPermissionSelection(permissions = []) {
@@ -1509,10 +1518,12 @@ function setPermissionSelection(permissions = []) {
     const checkbox = permissionGrid.querySelector(`[data-permission="${key}"]`);
     if (checkbox) checkbox.checked = selectedPermissions.includes(key);
   });
+  const assignment=document.getElementById('assignCollectionCasesPermission');if(assignment)assignment.checked=selectedPermissions.includes('assign_collection_cases') && !assignment.disabled;
 }
 
 function getSelectedPermissions() {
-  return Array.from(permissionGrid.querySelectorAll('input[data-permission]:checked')).map(cb => cb.dataset.permission);
+  const selected=Array.from(permissionGrid.querySelectorAll('input[data-permission]:checked')).map(cb => cb.dataset.permission);
+  const assignment=document.getElementById('assignCollectionCasesPermission');if(assignment?.checked && !assignment.disabled)selected.push('assign_collection_cases');return selected;
 }
 
 function renderAccessControlGrid(accessControls = {}) {
@@ -2298,6 +2309,7 @@ function renderUsers() {
             <span>${user.username} • ${user.employment_title || roleLabel(user)} • ${user.employee_code || "-"} • Joined ${formatDate(user.joining_date)}</span><br />
             ${modalityLabels(user).length ? `<small>Modalities · ${modalityLabels(user).join(", ")}</small><br />` : ""}
             <small>${summarizePermissions(user.permissions) || "No permissions set"}</small>
+            ${user.collector_username ? `<br /><small>Online collector: ${escapeHtml(user.collector_username)} · ${escapeHtml(user.collector_online_status || 'pending')}</small>` : ''}
           </div>
 
           <div class="actions-row">
@@ -2316,7 +2328,6 @@ function renderUsers() {
       `
     )
     .join("");
-
 
   userList.querySelectorAll("[data-view-user-profile]").forEach((button) => {
     button.addEventListener("click", () => window.openLabShieldProfile(Number(button.dataset.viewUserProfile)));
@@ -2341,9 +2352,30 @@ function renderUsers() {
       setPermissionSelection(getPermissionsForEdit(user));
       renderAccessControlGrid(user.access_controls || {});
       configureCredentialFieldsForEdit(user);
-      editingLinkedCollector = user.collector || null;
-      document.getElementById('alsoCollector').checked = Boolean(editingLinkedCollector);
+      editingOriginalPassword=null;
+      if (user.role !== 'superadmin' && !user.is_protected_system_admin) {
+        try {
+          const secret=await API.request(`/api/users/${user.id}/reveal-password`);
+          if (secret.available) { editingOriginalPassword=secret.password; passwordInput.value=secret.password; }
+          else credentialHelp.textContent='This older password is unavailable. Enter a new password to enable viewing.';
+        } catch (error) { credentialHelp.textContent=error.message || 'Password unavailable. Enter a new password to enable viewing.'; }
+      }
+      editingCollector=user.collector || null;
+      document.getElementById('alsoCollector').checked=Boolean(editingCollector);
+      document.getElementById('collectorUsername').value=editingCollector?.collector_username || '';
+      document.getElementById('collectorPassword').value='';
+      document.getElementById('collectorPassword').type='password';
+      document.getElementById('toggleCollectorPassword').setAttribute('aria-pressed','false');
+      document.getElementById('toggleCollectorPassword').setAttribute('aria-label','Show collector password');
+      editingOriginalCollectorPassword=null;
       refreshCollectorFields();
+      if (editingCollector) {
+        try {
+          const secret=await API.request(`/api/users/${user.id}/collector/reveal-password`);
+          if (secret.available) { editingOriginalCollectorPassword=secret.password; document.getElementById('collectorPassword').value=secret.password; }
+          else document.getElementById('collectorPasswordHelp').textContent=secret.message || 'This collector password is unavailable.';
+        } catch(error) { document.getElementById('collectorPasswordHelp').textContent=error.message || 'Collector password unavailable.'; }
+      }
       showMessage("userMessage", `Editing ${user.full_name || user.username}`);
       openTaskWindow("#window-employee-management");
     });
@@ -2572,15 +2604,26 @@ async function loadAssociates() {
       <div class="list-item">
         <strong>${associate.name}</strong><br />
         <span>${associate.associate_code} • ${associate.associate_type} • ${associate.phone || "No phone"}</span><br />
-        <span>Commission ${Number(associate.commission_percent || 0).toFixed(2)}%</span>
+        <span>${associate.associate_type === 'collector' ? (Number(associate.commission_percent || 0) ? `Legacy commission ${Number(associate.commission_percent).toFixed(2)}% — review` : 'Collection fee') : `Commission ${Number(associate.commission_percent || 0).toFixed(2)}%`}</span>
         <div class="actions-row">
           <button class="secondary-btn" data-edit-associate="${associate.id}" type="button">Edit</button>
-          <button class="secondary-btn" data-ledger-associate="${associate.id}" type="button">Ledger</button>
+          ${associate.associate_type !== 'collector' || Number(associate.commission_percent || 0) ? `<button class="secondary-btn" data-ledger-associate="${associate.id}" type="button">Ledger</button>` : ''}
+          ${associate.associate_type === 'partner' ? `<button class="secondary-btn" data-link-online-associate="${associate.id}" type="button">Link online login</button>` : ''}
           <button class="danger-btn" data-delete-associate="${associate.id}" type="button">Delete</button>
         </div>
       </div>
     `
   ).join("");
+
+  associateList.querySelectorAll('[data-link-online-associate]').forEach(button=>{
+    button.addEventListener('click',async()=>{
+      const username=window.prompt('Enter the username of this associate\'s online account:');
+      if(username===null)return;
+      button.disabled=true;
+      try{const result=await API.request(`/api/associates/${button.dataset.linkOnlineAssociate}/link-online`,{method:'POST',body:JSON.stringify({username:username.trim()})});showMessage('associateMessage',result.linked?'Online associate linked.':'Link saved and waiting for cloud synchronization.');}
+      catch(error){showMessage('associateMessage',error.message,true);}finally{button.disabled=false;}
+    });
+  });
 
   associateList.querySelectorAll("[data-ledger-associate]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -2607,6 +2650,7 @@ async function loadAssociates() {
       document.getElementById("associateType").value = assoc.associate_type || "collector";
       document.getElementById("associatePhone").value = assoc.phone || "";
       document.getElementById("associateCommission").value = assoc.commission_percent || 0;
+      updateAssociateCommissionField();
       document.getElementById("associateNotes").value = assoc.notes || "";
       document.getElementById("saveAssociateBtn").textContent = "Update associate";
       document.getElementById("clearAssociateFormBtn").hidden = false;
@@ -2793,17 +2837,19 @@ function renderTestList(query = "") {
 document.getElementById("role").addEventListener("change", (event) => {
   applyRoleDefaults(event.target.value);
 });
-
-document.getElementById('alsoCollector').addEventListener('change', async () => {
-  refreshCollectorFields();
-  if (document.getElementById('alsoCollector').checked && !editingLinkedCollector) {
-    try { await loadCollectorAssociates(); }
-    catch (error) { showMessage('userMessage', `Unable to load associates: ${error.message}`, true); }
-  }
+document.getElementById('alsoCollector').addEventListener('change',refreshCollectorFields);
+document.getElementById('toggleCollectorPassword').addEventListener('click', () => {
+  const input=document.getElementById('collectorPassword'),button=document.getElementById('toggleCollectorPassword');
+  const reveal=input.type==='password'; input.type=reveal ? 'text' : 'password';
+  button.setAttribute('aria-pressed',String(reveal));
+  button.setAttribute('aria-label',reveal ? 'Hide collector password' : 'Show collector password');
 });
-document.getElementById('collectorAssociateMode').addEventListener('change', () => {
-  if (!document.getElementById('collectorAssociateName').value.trim()) document.getElementById('collectorAssociateName').value = document.getElementById('fullName').value.trim();
-  refreshCollectorFields();
+document.getElementById('toggleUserPassword').addEventListener('click', () => {
+  const button=document.getElementById('toggleUserPassword');
+  const reveal=passwordInput.type === 'password';
+  passwordInput.type=reveal ? 'text' : 'password';
+  button.setAttribute('aria-pressed',String(reveal));
+  button.setAttribute('aria-label',reveal ? 'Hide password' : 'Show password');
 });
 
 document.getElementById("employmentTitle").addEventListener("change", (event) => {
@@ -2891,25 +2937,16 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
     accessControls: getSelectedAccessControls(),
     profileImage: selectedProfileImage || null,
   };
-  let collectorSetup = null;
-  if (document.getElementById('alsoCollector').checked && !editingLinkedCollector) {
-    const mode = document.getElementById('collectorAssociateMode').value;
-    collectorSetup = { username: document.getElementById('collectorUsername').value.trim(), mode };
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(collectorSetup.username)) {
-      showMessage('userMessage', 'Enter a collector username using 3 to 64 letters, numbers, dots, underscores or hyphens.', true); return;
+  let collectorSetup=null;
+  if (document.getElementById('alsoCollector').checked) {
+    const username=document.getElementById('collectorUsername').value.trim();
+    const password=document.getElementById('collectorPassword').value;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(username) || ((!editingCollector || password) && (password.length<4 || password.length>128))) {
+      showMessage('userMessage','Enter a collector username and a password of 4 to 128 characters.',true); return;
     }
-    if (mode === 'existing') {
-      collectorSetup.associateId = Number(document.getElementById('collectorAssociateId').value);
-      if (!collectorSetup.associateId) { showMessage('userMessage', 'Select an existing collector.', true); return; }
-    } else {
-      collectorSetup.name = document.getElementById('collectorAssociateName').value.trim();
-      collectorSetup.phone = document.getElementById('collectorAssociatePhone').value.trim();
-      if (!collectorSetup.name) {
-        showMessage('userMessage', 'Enter a collector name.', true); return;
-      }
-    }
+    const passwordChanged=Boolean(password && password !== editingOriginalCollectorPassword);
+    if (!editingCollector || username !== editingCollector.collector_username || passwordChanged) collectorSetup={username,password:!editingCollector || passwordChanged ? password : ''};
   }
-
   if (payload.role === DiagnosticModalities.TECHNICIAN_ROLE) {
     payload.diagnosticModalities = Array.from(document.querySelectorAll("#userDiagnosticModalityOptions input:checked"), (box) => box.value);
     if (!payload.diagnosticModalities.length) {
@@ -2924,9 +2961,6 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
     payload.password = passwordInput.value;
   } else if (isDefaultSystemAdministrator()) {
     payload.username = usernameInput.value.trim();
-    if (passwordInput.value) {
-      payload.password = passwordInput.value;
-    }
   }
 
   try {
@@ -2936,17 +2970,22 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
         body: JSON.stringify(payload),
       });
       if (collectorSetup) {
-        try { await API.request(`/api/users/${editingUserId}/collector`, { method: 'POST', body: JSON.stringify(collectorSetup) }); }
-        catch (error) { showMessage('userMessage', `User updated, but collector setup was not saved: ${error.message}`, true); return; }
+        try { await API.request(`/api/users/${editingUserId}/collector`,{method:editingCollector ? 'PATCH' : 'POST',body:JSON.stringify(collectorSetup)}); }
+        catch (error) { showMessage('userMessage',`User updated, but collector setup was not saved: ${error.message}`,true); return; }
       }
-      alert("User updated successfully");
+      if (passwordInput.value && passwordInput.value !== editingOriginalPassword) {
+        try { await API.request(`/api/users/${editingUserId}/reset-password`,{method:'POST',body:JSON.stringify({password:passwordInput.value})}); }
+        catch (error) { showMessage('userMessage',`User updated, but the password was not changed: ${error.message}`,true); return; }
+        passwordInput.value='';
+      }
+      alert(collectorSetup ? 'User updated. Collector login is pending cloud activation.' : 'User updated successfully');
     } else {
-      if (collectorSetup) payload.collectorSetup = collectorSetup;
+      if (collectorSetup) payload.collectorSetup=collectorSetup;
       await API.request("/api/users", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      alert(collectorSetup ? 'User created and collector linked. Website activation is pending.' : 'User created successfully');
+      alert(collectorSetup ? 'User created. Collector login is pending cloud activation.' : 'User created successfully');
     }
 
     resetUserForm();
@@ -2955,6 +2994,16 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
     showMessage("userMessage", error.message, true);
   }
 });
+
+function updateAssociateCommissionField() {
+  const collector=document.getElementById('associateType').value === 'collector';
+  document.getElementById('associateCommission').disabled=collector;
+  document.getElementById('associateCommissionHelp').textContent=collector
+    ? 'Collectors use a collection fee. Existing legacy commission settings are preserved for review.'
+    : 'Set the commission percentage for this associate or partner center.';
+}
+document.getElementById('associateType').addEventListener('change',updateAssociateCommissionField);
+updateAssociateCommissionField();
 
 document.getElementById("associateForm").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -2968,6 +3017,10 @@ document.getElementById("associateForm").addEventListener("submit", async (event
       commissionPercent: Number(document.getElementById("associateCommission").value || 0),
       notes: document.getElementById("associateNotes").value.trim(),
     };
+    if (payload.associateType === 'collector') {
+      if (editingId) delete payload.commissionPercent;
+      else payload.commissionPercent=0;
+    }
 
     if (editingId) {
       await API.request(`/api/associates/${editingId}`, {
@@ -2995,6 +3048,7 @@ document.getElementById("clearAssociateFormBtn")?.addEventListener("click", () =
   document.getElementById("editingAssociateId").value = "";
   document.getElementById("saveAssociateBtn").textContent = "Add associate";
   document.getElementById("clearAssociateFormBtn").hidden = true;
+  updateAssociateCommissionField();
   showMessage("associateMessage", "");
 });
 
@@ -3847,6 +3901,26 @@ document.addEventListener("hashchange", function() {
 
 (async function init() {
   try {
+    document.getElementById('saveOnlineIds')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      showMessage('onlineIdsMessage', 'Saving online ID setting...');
+      try {
+        const result = await API.request('/api/settings/online-ids', { method: 'PUT', body: JSON.stringify({ enabled: document.getElementById('onlineIdsEnabled').checked }) });
+        showMessage('onlineIdsMessage', result.synced ? (result.enabled ? 'Online IDs are enabled.' : 'Online IDs are disabled and online users have been signed out.') : 'Saved locally. Waiting for cloud synchronization; online access may not have changed yet.', !result.synced);
+      } catch (error) { showMessage('onlineIdsMessage', error.message || 'Could not save the setting.', true); }
+      finally { button.disabled = false; }
+    });
+    document.getElementById('saveCollectorDefaultFee')?.addEventListener('click', async () => {
+      const value = document.getElementById('collectorDefaultFee').value.trim();
+      if (value && !/^\d{1,10}(?:\.\d{1,2})?$/.test(value)) { showMessage('collectorFeeMessage', 'Enter a valid fee with up to two decimal places.', true); return; }
+      const parts = value ? value.split('.') : null;
+      const paise = parts ? Number(parts[0]) * 100 + Number((parts[1] || '').padEnd(2, '0')) : null;
+      try {
+        await API.request('/api/settings/collector', { method: 'PUT', body: JSON.stringify({ collectionFeePaise: paise }) });
+        showMessage('collectorFeeMessage', 'Default collection fee saved. Online billing is still being set up.');
+      } catch (error) { showMessage('collectorFeeMessage', error.message || 'Unable to save collection fee.', true); }
+    });
     if (!isAdminRole()) document.querySelectorAll('#role option').forEach(option => { option.disabled = !['na', currentAdminUser.role].includes(option.value); });
     if (isCatalogueWorkspaceUser()) {
       const home = getRoleHome(currentAdminUser.role, currentAdminUser);
@@ -3858,7 +3932,6 @@ document.addEventListener("hashchange", function() {
         document.querySelector('.sidebar-nav')?.appendChild(link);
       }
     }
-    refreshCollectorFields();
     renderUserModalityOptions();
     applyRoleDefaults(document.getElementById("role").value);
     setCardUser(null);

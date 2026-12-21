@@ -35,6 +35,15 @@ test("longer bills use the full A4 page instead of shrinking print text", () => 
   assert.equal((html.match(/Please collect the report only from the lab/g) || []).length, 1);
 });
 
+test('collection fee has room on an A4 receipt and is included in the gross bill', () => {
+  const fixture=sampleBill(7);
+  fixture.visit.collection_fee=75;
+  const html=buildBillHtml(fixture);
+  assert.equal((html.match(/class="bill-slip/g)||[]).length,2);
+  assert.match(html, /Collection fee<\/th><td>Rs\. 75\.00/);
+  assert.ok(html.includes(`Gross bill</th><td>Rs. ${(Number(fixture.visit.subtotal)+75).toFixed(2)}`));
+});
+
 test("collection notice omits hours when the lab has not configured both times", () => {
   const fixture = sampleBill(1);
   fixture.businessSettings.businessClosingTime = "";

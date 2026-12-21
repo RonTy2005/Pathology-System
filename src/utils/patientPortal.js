@@ -32,6 +32,11 @@ function setCloudPatientPortal(baseUrl, tokens = []) {
   cloudPortal = { baseUrl: url.origin, tokens: new Set(tokens) };
 }
 
+function addCloudPatientPortalToken(token) {
+  if (!cloudPortal || !/^[A-Za-z0-9_-]{40,128}$/.test(String(token || ''))) throw new Error('Cloud report service is unavailable');
+  cloudPortal.tokens.add(token);
+}
+
 function createPatientPortalToken({ cloud = false } = {}) {
   if (cloud && cloudPortalRequired && !cloudPortal) {
     const error = new Error('Cloud report service is unavailable. Restart the LabShield server before registering a new visit.');
@@ -137,6 +142,7 @@ module.exports = {
   requireCloudPatientPortal,
   isCloudPatientPortalRequired,
   setCloudPatientPortal,
+  addCloudPatientPortalToken,
   setPilotPatientPortal,
   createPatientPortalToken,
   getPatientPortalBaseUrl,

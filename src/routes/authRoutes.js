@@ -5,7 +5,10 @@ const { authRequired } = require("../middleware/auth");
 const { logAction } = require("../services/logService");
 const { isBusinessSetupComplete, getBusinessSettings } = require("../services/businessSettingsService");
 const { getSubscriptionStatus } = require("../services/subscriptionService");
-const { ROLES } = require("../config/constants");
+const { ROLES, DEFAULT_SUPERADMIN_USERNAME } = require("../config/constants");
+const { hashManagedPasswordAsync } = require('../services/managedPassword');
+const { getCloudSyncService } = require('../services/cloudSyncRuntime');
+const passwordVault = require('../services/userPasswordVault');
 
 const authRouter = express.Router();
 
@@ -24,6 +27,18 @@ authRouter.post("/login", async (req, res, next) => {
         message: "This application subscription has expired. Please contact the Super Admin to renew it.",
         code: "SUBSCRIPTION_EXPIRED",
       });
+    }
+
+    const staffSync = getCloudSyncService();
+    if (staffSync?.managedStaffPasswords && user.username.toLowerCase() !== DEFAULT_SUPERADMIN_USERNAME.toLowerCase()
+      && typeof password === 'string' && password.length >= 4 && password.length <= 128 && !String(user.password).startsWith('scrypt-v1:')) {
+      let upgraded;
+      try { upgraded = await hashManagedPasswordAsync(password); } catch { /* Keep offline login available if the upgrade fails. */ }
+      if (upgraded) {
+        const changed = await run('UPDATE users SET password=? WHERE id=? AND password=? AND active=1', [upgraded,user.id,user.password]);
+        if (!changed.changes) return res.status(401).json({message:'Password changed. Please sign in again.'});
+        staffSync.retryStaffSync?.().catch(()=>{});
+      }
     }
 
     const token = await createSession(user);
@@ -93,19 +108,23 @@ authRouter.patch("/profile/image", authRequired, async (req, res, next) => {
 authRouter.post("/profile/password", authRequired, async (req, res, next) => {
   try {
     const { currentPassword, newPassword } = req.body || {};
-    if (typeof currentPassword !== "string" || typeof newPassword !== "string" || newPassword.length < 8 || newPassword.length > 128) {
-      return res.status(400).json({ message: "Enter your current password and a new password of 8 to 128 characters." });
+    if (typeof currentPassword !== "string" || typeof newPassword !== "string" || newPassword.length < 4 || newPassword.length > 128) {
+      return res.status(400).json({ message: "Enter your current password and a new password of 4 to 128 characters." });
     }
     if (currentPassword === newPassword) return res.status(400).json({ message: "Choose a different new password." });
     const user = await get("SELECT password FROM users WHERE id = ? AND active = 1", [req.user.id]);
     if (!user || !verifyPassword(currentPassword, user.password)) return res.status(403).json({ message: "Current password is incorrect." });
-    const hashed = hashPassword(newPassword);
+    const staffSync = getCloudSyncService();
+    const managed = staffSync?.managedStaffPasswords && req.user.username.toLowerCase() !== DEFAULT_SUPERADMIN_USERNAME.toLowerCase();
+    const hashed = managed ? await hashManagedPasswordAsync(newPassword) : hashPassword(newPassword);
     await transaction(async () => {
       const updated = await run("UPDATE users SET password = ?, password_changed_at = CURRENT_TIMESTAMP WHERE id = ? AND password = ? AND active = 1", [hashed, req.user.id, user.password]);
       if (!updated.changes) { const error = new Error("Password changed elsewhere. Please sign in again."); error.statusCode = 409; throw error; }
+      if (req.user.role !== ROLES.SUPERADMIN && req.user.username !== DEFAULT_SUPERADMIN_USERNAME) await passwordVault.save(run,req.user.id,hashed,newPassword);
       await invalidateOtherUserSessions(req.user.id, req.token);
       await logAction({ userId: req.user.id, action: "profile_password_changed", entityType: "user", entityId: req.user.id });
     });
+    if (managed) staffSync.retryStaffSync?.().catch(()=>{});
     res.json({ ok: true });
   } catch (error) { next(error); }
 });

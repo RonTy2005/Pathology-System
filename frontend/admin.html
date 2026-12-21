@@ -138,6 +138,20 @@
               </div>
               <p class="helper">These details identify this facility on bills, reports, ID cards, and throughout the app.</p>
               <section class="letterhead-settings">
+                <div class="section-title"><div><h3>Online IDs</h3><span>Control access to this lab's online portal</span></div></div>
+                <label><input id="onlineIdsEnabled" type="checkbox" /> Allow online IDs</label>
+                <p class="helper">When turned off, this lab's collector, associate and online administrator accounts cannot sign in, and current online sessions are signed out. The change takes effect after cloud synchronization.</p>
+                <button id="saveOnlineIds" type="button" class="secondary-btn">Save online ID setting</button>
+                <p id="onlineIdsMessage" class="message" aria-live="polite"></p>
+              </section>
+              <section class="letterhead-settings">
+                <div class="section-title"><div><h3>Home collection</h3><span>Default collection fee for this lab</span></div></div>
+                <label class="field"><span>Default collection fee (₹)</span><input id="collectorDefaultFee" type="number" min="0" max="1000000000" step="0.01" placeholder="Not set" /></label>
+                <p class="helper">A collector can change this fee for a visit when online billing is available. Leave blank until your lab has decided the default.</p>
+                <button id="saveCollectorDefaultFee" type="button" class="secondary-btn">Save collection fee</button>
+                <p id="collectorFeeMessage" class="message" aria-live="polite"></p>
+              </section>
+              <section class="letterhead-settings">
                 <div class="section-title">
                   <div>
                     <h3>Public report portal</h3>
@@ -431,10 +445,10 @@
                       <span id="usernameLabel">Username</span>
                       <input id="newUsername" required />
                     </label>
-                    <label class="field">
-                      <span id="passwordLabel">Password</span>
-                      <input id="newPassword" type="password" required />
-                    </label>
+                    <div class="field">
+                      <label for="newPassword" id="passwordLabel">Password</label>
+                      <div class="user-password-field"><input id="newPassword" type="password" minlength="4" maxlength="128" autocomplete="new-password" required /><button id="toggleUserPassword" type="button" aria-label="Show password" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+                    </div>
                   </div>
                   <p id="credentialHelp" class="helper">Set the username and password for the new employee account.</p>
                   <label class="field">
@@ -453,18 +467,15 @@
                   <div id="accessControlGrid" class="permission-grid"></div>
                   <div class="selection-card">
                     <label><input id="alsoCollector" type="checkbox" /> Also works as a collector</label>
-                    <p id="collectorSetupHelp" class="helper">Link a collector record and reserve a separate collector username. Website activation is not available yet.</p>
+                    <p id="collectorSetupHelp" class="helper">The collector uses a separate online login and a collection fee. Associate commissions are separate.</p>
                     <div id="collectorSetupFields" class="stack" hidden>
-                      <label class="field"><span>Collector username</span><input id="collectorUsername" autocomplete="off" maxlength="64" /></label>
-                      <label class="field"><span>Collector record</span><select id="collectorAssociateMode"><option value="existing">Link an existing collector</option><option value="new">Create a collector</option></select></label>
-                      <label class="field" id="collectorExistingField"><span>Existing collector</span><select id="collectorAssociateId"><option value="">Select a collector</option></select></label>
-                      <div id="collectorNewFields" hidden>
-                        <label class="field"><span>Collector name</span><input id="collectorAssociateName" maxlength="150" /></label>
-                        <label class="field"><span>Phone</span><input id="collectorAssociatePhone" maxlength="40" /></label>
-                        <p class="helper">Collection fees are separate from associate commissions. Fee billing is not yet available.</p>
-                      </div>
+                      <label class="field"><span>Online collector username</span><input id="collectorUsername" autocomplete="off" maxlength="64" /></label>
+                      <div class="field"><label for="collectorPassword">Online collector password</label><div class="user-password-field"><input id="collectorPassword" type="password" autocomplete="new-password" minlength="4" maxlength="128" /><button id="toggleCollectorPassword" type="button" aria-label="Show collector password" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
+                      <p id="collectorPasswordHelp" class="helper">User managers can view the saved pending collector password.</p>
+                      <p class="helper">This creates a separate online login. It becomes available after the lab synchronizes with the portal.</p>
                     </div>
                   </div>
+                  <div class="selection-card"><label><input id="assignCollectionCasesPermission" type="checkbox" /> Assign online collection cases</label><p class="helper">Allows this user to register a patient and assign a collection to an online collector or associate.</p></div>
                   <div class="actions-row">
                     <button class="primary-btn" id="saveUserBtn" type="submit">Create user</button>
                     <button class="secondary-btn" id="resetUserBtn" type="button">Clear form</button>
@@ -722,11 +733,13 @@
               <div class="inline-grid">
                 <select id="associateType">
                   <option value="collector">Collector</option>
-                  <option value="partner">Partner center</option>
+                  <option value="partner">Associate / partner center</option>
                 </select>
                 <input id="associatePhone" placeholder="Phone" />
               </div>
-              <input id="associateCommission" type="number" min="0" step="0.01" placeholder="Commission % (Default: 60)" />
+              <input id="associateCommission" type="number" min="0" step="0.01" placeholder="Associate commission %" />
+              <p id="associateCommissionHelp" class="helper">Collectors use a collection fee. Commission is for associates and partner centers.</p>
+              <p class="helper">For online associate billing, create an associate login with patient registration and billing permissions, then use Link online login on this associate's record.</p>
               <textarea id="associateNotes" rows="3" placeholder="Notes or route details"></textarea>
               <div class="actions-row">
                 <button class="primary-btn" id="saveAssociateBtn" type="submit">Add associate</button>
@@ -753,7 +766,7 @@
               
               <div class="section-title tight">
                 <h2>Record Payment from Associate</h2>
-                <span>Collector paying their 40% lab share</span>
+                <span>Record a payment from this associate</span>
               </div>
               <form id="associatePaymentForm" class="stack compact" style="background: rgba(0,0,0,0.02); padding: 15px; border-radius: 12px;">
                 <input id="ledgerAssociateId" type="hidden" />

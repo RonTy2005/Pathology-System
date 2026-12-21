@@ -2,6 +2,7 @@ const { createApp } = require("./src/app");
 const { initializeDatabase } = require("./src/db/init");
 const { startLanDiscoveryService } = require("./src/services/lanDiscoveryService");
 const os = require("os");
+const net = require("net");
 
 const PORT = process.env.PORT || 3000;
 // 0.0.0.0 makes the one server instance available to devices on the private LAN.
@@ -17,6 +18,11 @@ function getLanUrls(port) {
 }
 
 async function bootstrap() {
+  // Reserve the service port before starting database or cloud workers. A
+  // second start must not run a hidden sync loop against the same database.
+  const reservation=net.createServer(socket=>socket.destroy());
+  await new Promise((resolve,reject)=>{reservation.once('error',reject);reservation.listen(PORT,HOST,resolve);});
+  try {
   await initializeDatabase();
   const app = createApp();
   let cloudPilot = null;
@@ -65,9 +71,12 @@ async function bootstrap() {
       const { createCloudSnapshotBuilder } = require('./src/services/cloudSnapshot');
       const { withCloudSnapshotRead } = require('./src/services/cloudSnapshotRead');
       const { getDatabasePath } = require('./src/db/connection');
+      const setting = await get('SELECT enabled FROM cloud_management_settings WHERE id=1');
+      const managementFlags = require('./src/services/cloudManagementSettings').resolveCloudManagementFlags(process.env, Number(setting?.enabled) === 1);
       const portalUrl = process.env.LABSHIELD_CLOUD_SYNC_URL || 'https://labsheild.nexorawebstudios.xyz';
       cloudPilot = await startCloudSyncService({ run, get, all, transaction, portalUrl,
-        enableManagementMonitoring: process.env.LABSHIELD_MANAGEMENT_SYNC === '1',
+        ...managementFlags,
+        enableStaffSync: process.env.LABSHIELD_STAFF_SYNC === '1',
         dependencies: { getBillBundle, getReportBundle, getBusinessSettings, buildBillHtml, buildReportHtml, buildImagingTextReportHtml, ...portal },
         readQueue: (work) => withCloudSnapshotRead(getDatabasePath(), work),
         buildSnapshot: (id, revision, url) => withCloudSnapshotRead(getDatabasePath(), (reader) => createCloudSnapshotBuilder({
@@ -86,6 +95,7 @@ async function bootstrap() {
     }
   }
 
+  await new Promise((resolve,reject)=>reservation.close(error=>error?reject(error):resolve()));
   const httpServer = app.listen(PORT, HOST, () => {
     const discovery = startLanDiscoveryService({
       httpPort: PORT,
@@ -112,6 +122,9 @@ async function bootstrap() {
   process.once("SIGTERM", shutdown);
 
   return httpServer;
+  } finally {
+    if (reservation.listening) await new Promise(resolve=>reservation.close(()=>resolve()));
+  }
 }
 
 if (require.main === module) {

@@ -2,8 +2,10 @@
   "name": "labshield-portal-pilot",
   "main": "worker.mjs",
   "compatibility_date": "2025-12-01",
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": true,
+  "vars": { "MANAGEMENT_ENABLED": "1", "COLLECTOR_PROVISION_ENABLED": "1" },
   "triggers": { "crons": ["*/15 * * * *"] },
   "account_id": "1061b046842d988cd62498e4f4b62dbc",
   "d1_databases": [
@@ -21,6 +23,15 @@
     { "pattern": "labsheild.nexorawebstudios.xyz/internal/sync/*", "zone_name": "nexorawebstudios.xyz" },
     { "pattern": "labsheild.nexorawebstudios.xyz/internal/labs/*", "zone_name": "nexorawebstudios.xyz" },
     { "pattern": "labsheild.nexorawebstudios.xyz/internal/files/*", "zone_name": "nexorawebstudios.xyz" },
-    { "pattern": "labsheild.nexorawebstudios.xyz/internal/revoke/*", "zone_name": "nexorawebstudios.xyz" }
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/revoke/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/api/management/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/monitoring/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/collector-provision/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/collector-catalogue/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/bill-profile/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/collector-bookings/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/collector-link/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/collection-requests/*", "zone_name": "nexorawebstudios.xyz" },
+    { "pattern": "labsheild.nexorawebstudios.xyz/internal/collection-assignees/*", "zone_name": "nexorawebstudios.xyz" }
   ]
 }

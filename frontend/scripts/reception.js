@@ -18,6 +18,7 @@ const receptionWorkspacePermissions = [
   "print_reports",
   "download_reports",
   "share_whatsapp_pdf",
+  "assign_collection_cases",
 ];
 const receptionAccessPending = getUser()?.role === "na"
   && !receptionWorkspacePermissions.some((permission) => hasPermission(permission))
@@ -798,6 +799,9 @@ async function searchEditTests(term) {
 
 async function loadRecentVisits(search = "", dateFrom = "", dateTo = "") {
   let url = `/api/visits?query=${encodeURIComponent(search)}`;
+  // Registration staff need to see visits they have just registered even when
+  // their tests were assigned to a different technician for result entry.
+  if (hasPermission("manage_patients")) url += "&all=1";
   if (dateFrom) url += `&dateFrom=${encodeURIComponent(dateFrom)}`;
   if (dateTo) url += `&dateTo=${encodeURIComponent(dateTo)}`;
   
@@ -1328,6 +1332,14 @@ document.getElementById("visitDateTo").addEventListener("change", () => {
 sampleSourceInput.addEventListener("change", renderSelectedAssociate);
 associateSelect.addEventListener("change", renderSelectedAssociate);
 
+async function refreshAfterRegistration() {
+  const refreshes = [loadRecentVisits, loadReceptionSummary, loadDailyAccounts, reloadPatientSearch, reloadResultsVisits];
+  if (typeof loadCollectionVisits === "function") refreshes.push(() => loadCollectionVisits(document.getElementById("collectionSearchInput")?.value || ""));
+  for (const refresh of refreshes) {
+    try { await refresh(); } catch (error) { console.error("Unable to refresh a list after registration:", error); }
+  }
+}
+
 document.getElementById("visitForm").addEventListener("submit", async (event) => {
   event.preventDefault();
 
@@ -1410,14 +1422,7 @@ document.getElementById("visitForm").addEventListener("submit", async (event) =>
     renderSelectedAssociate();
     showMessage("visitMessage", `Bill created successfully: ${data.visit.bill_no}`);
     loadNewPatientBillingHistory(payload.patient);
-    await loadRecentVisits();
-    await loadReceptionSummary();
-    await loadDailyAccounts();
-    await reloadPatientSearch();
-    await reloadResultsVisits();
-    if (typeof loadCollectionVisits === "function") {
-      await loadCollectionVisits(document.getElementById("collectionSearchInput")?.value || "");
-    }
+    await refreshAfterRegistration();
   } catch (error) {
     showMessage("visitMessage", error.message, true);
   }
@@ -1523,14 +1528,7 @@ document.getElementById("savePatientDetailsBtn").addEventListener("click", async
     renderSelectedTests();
     renderGeneratedBillActions();
     renderSelectedAssociate();
-    await loadRecentVisits();
-    await loadReceptionSummary();
-    await loadDailyAccounts();
-    await reloadResultsVisits();
-    await reloadPatientSearch();
-    if (typeof loadCollectionVisits === "function") {
-      await loadCollectionVisits(document.getElementById("collectionSearchInput")?.value || "");
-    }
+    await refreshAfterRegistration();
   } catch (error) {
     showMessage("visitMessage", error.message, true);
   }
@@ -1670,6 +1668,7 @@ function initializeNavigation() {
   };
 
   function canOpenSection(href) {
+    if (href === 'collection-requests.html') return hasPermission('assign_collection_cases');
     if (embeddedPatientManagement) return href === "#patient-management"
       && (hasPermission("manage_patients") || hasPermission("manage_billing") || canEditPatients);
     if (user?.role === "na") {

@@ -79,6 +79,11 @@ async function createTables() {
   await ensureColumn("users", "id_card_updated_at", "TEXT");
   await ensureColumn("users", "active", "INTEGER DEFAULT 1");
   await ensureColumn("users", "created_at", "TEXT");
+  await run(`CREATE TABLE IF NOT EXISTS user_password_vault (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    password_hash TEXT NOT NULL,
+    encrypted_password TEXT NOT NULL
+  )`);
 
   // Sessions are stored in the local server database so a normal server
   // restart does not force every workstation back to the login screen.
@@ -110,6 +115,7 @@ async function createTables() {
       registration_no TEXT,
       patient_portal_base_url TEXT,
       diagnostic_website_available INTEGER NOT NULL DEFAULT 1,
+      online_ids_enabled INTEGER NOT NULL DEFAULT 1,
       business_opening_time TEXT,
       business_closing_time TEXT,
       business_logo_data_url TEXT,
@@ -138,6 +144,7 @@ async function createTables() {
   // Existing installations use their saved public website/tunnel URL. Default
   // this migration to "available" so an app update never changes QR routing.
   await ensureColumn("business_settings", "diagnostic_website_available", "INTEGER NOT NULL DEFAULT 1");
+  await ensureColumn("business_settings", "online_ids_enabled", "INTEGER NOT NULL DEFAULT 1");
   await ensureColumn("business_settings", "business_opening_time", "TEXT");
   await ensureColumn("business_settings", "business_closing_time", "TEXT");
   await ensureColumn("business_settings", "business_logo_data_url", "TEXT");
@@ -203,8 +210,23 @@ async function createTables() {
 
   await ensureColumn("associates", "commission_percent", "REAL DEFAULT 0");
 
-  // A collector login is reserved for a staff member and explicitly linked
-  // to one associate. Online activation is a separate, pending operation.
+  await run(`CREATE TABLE IF NOT EXISTS collector_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    collection_fee_paise INTEGER CHECK (collection_fee_paise IS NULL OR collection_fee_paise >= 0),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await run('INSERT OR IGNORE INTO collector_settings (id) VALUES (1)');
+  await run(`CREATE TABLE IF NOT EXISTS cloud_collector_identity (
+    associate_id INTEGER PRIMARY KEY REFERENCES associates(id),
+    source_associate_key TEXT NOT NULL UNIQUE
+  )`);
+  await run(`CREATE TABLE IF NOT EXISTS online_associate_links (
+    associate_id INTEGER PRIMARY KEY REFERENCES associates(id), online_username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    audit_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), sync_status TEXT NOT NULL DEFAULT 'pending' CHECK(sync_status IN ('pending','active'))
+  )`);
+
+  // Collector access is separate from the employee's offline login. Existing
+  // links are retained; new collector records are created automatically.
   await run(`CREATE TABLE IF NOT EXISTS staff_collector_links (
     staff_user_id INTEGER PRIMARY KEY REFERENCES users(id),
     associate_id INTEGER NOT NULL UNIQUE REFERENCES associates(id),
@@ -212,15 +234,44 @@ async function createTables() {
     online_status TEXT NOT NULL DEFAULT 'pending' CHECK (online_status IN ('pending')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`);
-  await run(`CREATE TRIGGER IF NOT EXISTS users_collector_username_insert BEFORE INSERT ON users
-    WHEN EXISTS (SELECT 1 FROM staff_collector_links WHERE collector_username = NEW.username COLLATE NOCASE)
-    BEGIN SELECT RAISE(ABORT, 'UNIQUE collector username reserved'); END`);
-  await run(`CREATE TRIGGER IF NOT EXISTS users_collector_username_update BEFORE UPDATE OF username ON users
-    WHEN EXISTS (SELECT 1 FROM staff_collector_links WHERE collector_username = NEW.username COLLATE NOCASE)
-    BEGIN SELECT RAISE(ABORT, 'UNIQUE collector username reserved'); END`);
-  await run(`CREATE TRIGGER IF NOT EXISTS collector_username_staff_insert BEFORE INSERT ON staff_collector_links
-    WHEN EXISTS (SELECT 1 FROM users WHERE username = NEW.collector_username COLLATE NOCASE)
-    BEGIN SELECT RAISE(ABORT, 'UNIQUE staff username reserved'); END`);
+  const collectorsWithoutCloudIdentity = await all(`SELECT s.associate_id FROM staff_collector_links s
+    LEFT JOIN cloud_collector_identity c ON c.associate_id = s.associate_id WHERE c.associate_id IS NULL`);
+  for (const collector of collectorsWithoutCloudIdentity) {
+    await run('INSERT OR IGNORE INTO cloud_collector_identity(associate_id, source_associate_key) VALUES (?, ?)',
+      [collector.associate_id, require('node:crypto').randomUUID()]);
+  }
+  await run('DROP TRIGGER IF EXISTS users_collector_username_insert');
+  await run('DROP TRIGGER IF EXISTS users_collector_username_update');
+  await run('DROP TRIGGER IF EXISTS collector_username_staff_insert');
+  await run(`CREATE TABLE IF NOT EXISTS collector_online_requests (
+    staff_user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    associate_id INTEGER NOT NULL UNIQUE REFERENCES associates(id),
+    source_associate_key TEXT NOT NULL UNIQUE,
+    collector_username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'conflict')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await run(`CREATE TABLE IF NOT EXISTS collector_password_vault (
+    staff_user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    password_hash TEXT NOT NULL,
+    encrypted_password TEXT NOT NULL
+  )`);
+  await run(`CREATE TABLE IF NOT EXISTS cloud_management_settings (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1))
+  )`);
+  await run('INSERT OR IGNORE INTO cloud_management_settings(id,enabled) VALUES (1,0)');
+
+  await run(`CREATE TABLE IF NOT EXISTS online_collection_assignees (
+    username TEXT PRIMARY KEY COLLATE NOCASE, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('agent','associate'))
+  )`);
+  await run(`CREATE TABLE IF NOT EXISTS collection_requests (
+    request_id TEXT PRIMARY KEY, patient_id INTEGER NOT NULL REFERENCES patients(id), patient_json TEXT NOT NULL,
+    assignee_username TEXT NOT NULL, assignee_role TEXT NOT NULL CHECK(assignee_role IN ('agent','associate')),
+    status TEXT NOT NULL CHECK(status IN ('assigned','accepted','billed')), sync_status TEXT NOT NULL CHECK(sync_status IN ('pending','applied')),
+    created_at INTEGER NOT NULL, created_by INTEGER REFERENCES users(id)
+  )`);
 
   await run(`
     CREATE TABLE IF NOT EXISTS tests (
@@ -312,6 +363,8 @@ async function createTables() {
   await ensureColumn("visits", "associate_id", "INTEGER");
   await ensureColumn("visits", "associate_label", "TEXT");
   await ensureColumn("visits", "sample_source", "TEXT DEFAULT 'lab'");
+  await ensureColumn("visits", "collection_fee", "REAL NOT NULL DEFAULT 0");
+  await ensureColumn("visits", "collection_address", "TEXT");
   await ensureColumn("visits", "patient_portal_token", "TEXT");
   await run("CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_patient_portal_token ON visits(patient_portal_token)");
   await run("CREATE INDEX IF NOT EXISTS idx_visits_patient_id ON visits(patient_id, id)");

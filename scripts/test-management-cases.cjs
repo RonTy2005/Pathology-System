@@ -23,7 +23,7 @@ test('case lists are lab scoped, assignment scoped and exclude expired reports',
     await exec(fs.readFileSync(path.join(__dirname,'../cloud-portal/management-schema.sql'),'utf8'));
     await exec(fs.readFileSync(path.join(__dirname,'../cloud-portal/schema.sql'),'utf8'));
     await run('INSERT INTO management_labs(lab_id,display_name) VALUES (?,?),(?,?)',[labA,'A',labB,'B']);
-    for (const [id,role,lab,permissions] of [[1,'owner',null,'[]'],[2,'staff',labA,'["view_reports"]'],[3,'agent',labA,'[]'],[4,'staff',labA,'[]'],[5,'staff',labA,'["manage_patients"]']]) {
+    for (const [id,role,lab,permissions] of [[1,'owner',null,'[]'],[2,'staff',labA,'["view_reports"]'],[3,'agent',labA,'[]'],[4,'staff',labA,'[]'],[5,'staff',labA,'["manage_patients"]'],[6,'associate',labA,'["view_reports"]']]) {
       await run('INSERT INTO management_accounts(id,username,password_hash,role,lab_id,permissions_json) VALUES (?,?,?,?,?,?)',[id,`user${id}`,'unused',role,lab,permissions]);
       await run('INSERT INTO management_sessions VALUES (?,?,?,?)',[createHash('sha256').update(token(id)).digest('hex'),id,Date.now()+60000,Date.now()]);
     }
@@ -31,11 +31,18 @@ test('case lists are lab scoped, assignment scoped and exclude expired reports',
       await run('INSERT INTO portal_visits(token_hash,lab_id,revision,snapshot_hash,object_key,expires_at) VALUES (?,?,1,?,?,?)',[hash,lab,'hash',key,expiry]);
     }
     await run('INSERT INTO management_case_assignments(token_hash,lab_id,agent_id) VALUES (?,?,?)',['ha1',labA,3]);
+    await run('INSERT INTO management_case_assignments(token_hash,lab_id,agent_id) VALUES (?,?,?)',['ha2',labA,6]);
     const staff = await (await view(2,`?labId=${labB}`)).json();
     assert.deepEqual(staff.cases.map(item=>item.billNo).sort(),['A-1','A-2']);
     assert.ok(!JSON.stringify(staff).includes('private-token'));
     const agent = await (await view(3)).json();
     assert.deepEqual(agent.cases.map(item=>item.billNo),['A-1']);
+    const associate = await (await view(6)).json();
+    assert.deepEqual(associate.cases.map(item=>item.billNo),['A-2'], 'associates see only their assigned cases');
+    const associateHeaders={cookie:`__Host-labshield_session=${token(6)}`};
+    assert.equal((await worker.fetch(new Request('https://example.test/api/management/collector-catalogue',{headers:associateHeaders}),env)).status,403);
+    assert.equal((await worker.fetch(new Request('https://example.test/api/management/monitoring',{headers:associateHeaders}),env)).status,403);
+    assert.equal((await worker.fetch(new Request('https://example.test/api/management/collector-bookings',{headers:associateHeaders}),env)).status,403);
     assert.equal((await view(4)).status,403);
     const patientOnly = await (await view(5)).json();
     assert.equal('reportCount' in patientOnly.cases[0], false, 'patient permission alone does not reveal report status');

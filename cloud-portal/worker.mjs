@@ -4,6 +4,16 @@ import { publishMonitoring, readMonitoring } from './management-monitoring.mjs';
 import { handleAccounts } from './management-accounts.mjs';
 import { handleOwnerManagement } from './management-owner.mjs';
 import { readCases } from './management-cases.mjs';
+import { handleCollectionRequests,readCollectionAssignees,cleanupCollectionRequests,handleCollectionRequestSync,readInstallationAssignees } from './management-collection-requests.mjs';
+import { publishCatalogue, readCollectorCatalogue } from './management-catalogue.mjs';
+import { handleIdentityPreflight } from './management-identity.mjs';
+import { handleCollectorBookings, cleanupCollectorBookings, handleCollectorOutbox } from './management-collector-bookings.mjs';
+import { linkCollector } from './management-collector-link.mjs';
+import { provisionCollector } from './management-collector-provision.mjs';
+import { putBillProfile, getBillProfile } from './management-bill-profile.mjs';
+import { handleStaffOutbox } from './management-staff-outbox.mjs';
+import { pushStaffAccount } from './management-staff-push.mjs';
+import { revokeStaffAccount } from './management-staff-revoke.mjs';
 
 // The legacy LAB_CREDENTIALS secret remains supported for the initial pilot.
 // New installations enroll independent credentials, storing only their hashes.
@@ -93,6 +103,7 @@ async function expireVisit(env, tokenHash, row) {
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   await env.DB.prepare('DELETE FROM portal_visits WHERE token_hash = ? AND lab_id = ?').bind(tokenHash, row.lab_id).run();
+  if (env.MANAGEMENT_ENABLED === '1') await env.DB.prepare('DELETE FROM management_case_assignments WHERE token_hash = ? AND lab_id = ?').bind(tokenHash, row.lab_id).run();
 }
 
 function expiredResponse(asHtml = false, status = 410) {
@@ -120,7 +131,7 @@ export async function cleanupExpired(env, now = Date.now()) {
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(cleanupExpired(env));
-    if (env.MANAGEMENT_ENABLED === '1') ctx.waitUntil(cleanupManagementAuth(env));
+    if (env.MANAGEMENT_ENABLED === '1') { ctx.waitUntil(cleanupManagementAuth(env)); ctx.waitUntil(cleanupCollectorBookings(env)); ctx.waitUntil(cleanupCollectionRequests(env)); }
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -128,9 +139,80 @@ export default {
       if (env.MANAGEMENT_ENABLED !== '1') return reply(503, { message: 'Staff sign-in is not available yet.' });
       if (url.pathname === '/api/management/monitoring' && request.method === 'GET') return readMonitoring(request, env);
       if (url.pathname === '/api/management/cases' && request.method === 'GET') return readCases(request, env);
+      if (url.pathname === '/api/management/collection-requests') return handleCollectionRequests(request,env);
+      if (url.pathname === '/api/management/collection-assignees' && request.method === 'GET') return readCollectionAssignees(request,env);
+      if (url.pathname === '/api/management/collector-catalogue' && request.method === 'GET') return readCollectorCatalogue(request, env);
+      if (url.pathname === '/api/management/bill-profile' && request.method === 'GET') return getBillProfile(request, env);
+      if (url.pathname === '/api/management/collector-bookings') return handleCollectorBookings(request, env);
       if (url.pathname === '/api/management/accounts') return handleAccounts(request, env);
       if (['/api/management/labs','/api/management/licenses','/api/management/payments'].includes(url.pathname)) return handleOwnerManagement(request, env);
       return handleManagementAuth(request, env);
+    }
+    const collectionSync=url.pathname.match(/^\/internal\/collection-requests\/(lab_[a-f0-9]{32})$/);
+    if(collectionSync) {
+      if(env.MANAGEMENT_ENABLED!=='1')return reply(503,{message:'Management is not available yet.'});
+      if(!await authorized(request,env,collectionSync[1]))return reply(403,{message:'Forbidden'});
+      return handleCollectionRequestSync(request,env,collectionSync[1]);
+    }
+    const collectionAssignees=url.pathname.match(/^\/internal\/collection-assignees\/(lab_[a-f0-9]{32})$/);
+    if(collectionAssignees && request.method==='GET') {
+      if(env.MANAGEMENT_ENABLED!=='1')return reply(503,{message:'Management is not available yet.'});
+      if(!await authorized(request,env,collectionAssignees[1]))return reply(403,{message:'Forbidden'});
+      return readInstallationAssignees(env,collectionAssignees[1]);
+    }
+    const catalogue = url.pathname.match(/^\/internal\/collector-catalogue\/(lab_[a-f0-9]{32})$/);
+    if (catalogue && request.method === 'PUT') {
+      if (env.MANAGEMENT_ENABLED !== '1') return reply(503, { message: 'Management is not available yet.' });
+      if (!await authorized(request, env, catalogue[1])) return reply(403, { message: 'Forbidden' });
+      return publishCatalogue(request, env, catalogue[1]);
+    }
+    const billProfile = url.pathname.match(/^\/internal\/bill-profile\/(lab_[a-f0-9]{32})$/);
+    if (billProfile && request.method === 'PUT') {
+      if (env.MANAGEMENT_ENABLED !== '1') return reply(503,{message:'Management is not available yet.'});
+      if (!await authorized(request,env,billProfile[1])) return reply(403,{message:'Forbidden'});
+      return putBillProfile(request,env,billProfile[1]);
+    }
+    const identityPreflight = url.pathname.match(/^\/internal\/staff-preflight\/(lab_[a-f0-9]{32})$/);
+    if (identityPreflight && request.method === 'POST') {
+      if (env.MANAGEMENT_ENABLED !== '1' || env.STAFF_SYNC_ENABLED !== '1') return reply(404, { message: 'Not found' });
+      if (!await authorized(request, env, identityPreflight[1])) return reply(403, { message: 'Forbidden' });
+      return handleIdentityPreflight(request, env, identityPreflight[1]);
+    }
+    const collectorOutbox = url.pathname.match(/^\/internal\/collector-bookings\/(lab_[a-f0-9]{32})$/);
+    if (collectorOutbox && ['GET','POST'].includes(request.method)) {
+      if (env.MANAGEMENT_ENABLED !== '1') return reply(503, { message: 'Management is not available yet.' });
+      if (!await authorized(request, env, collectorOutbox[1])) return reply(403, { message: 'Forbidden' });
+      return handleCollectorOutbox(request, env, collectorOutbox[1]);
+    }
+    const collectorLink = url.pathname.match(/^\/internal\/collector-link\/(lab_[a-f0-9]{32})$/);
+    if (collectorLink && request.method === 'POST') {
+      if (env.MANAGEMENT_ENABLED !== '1') return reply(503,{message:'Management is not available yet.'});
+      if (!await authorized(request,env,collectorLink[1])) return reply(403,{message:'Forbidden'});
+      return linkCollector(request,env,collectorLink[1]);
+    }
+    const collectorProvision = url.pathname.match(/^\/internal\/collector-provision\/(lab_[a-f0-9]{32})$/);
+    if (collectorProvision && request.method === 'POST') {
+      if (env.MANAGEMENT_ENABLED !== '1' || env.COLLECTOR_PROVISION_ENABLED !== '1') return reply(404,{message:'Not found'});
+      if (!await authorized(request,env,collectorProvision[1])) return reply(403,{message:'Forbidden'});
+      return provisionCollector(request,env,collectorProvision[1]);
+    }
+    const staffOutbox = url.pathname.match(/^\/internal\/staff-accounts\/(lab_[a-f0-9]{32})$/);
+    if (staffOutbox && ['GET','POST'].includes(request.method)) {
+      if (env.MANAGEMENT_ENABLED !== '1' || env.STAFF_SYNC_ENABLED !== '1') return reply(404,{message:'Not found'});
+      if (!await authorized(request,env,staffOutbox[1])) return reply(403,{message:'Forbidden'});
+      return handleStaffOutbox(request,env,staffOutbox[1]);
+    }
+    const staffPush = url.pathname.match(/^\/internal\/staff-push\/(lab_[a-f0-9]{32})$/);
+    if (staffPush && request.method === 'POST') {
+      if (env.MANAGEMENT_ENABLED !== '1' || env.STAFF_SYNC_ENABLED !== '1') return reply(404,{message:'Not found'});
+      if (!await authorized(request,env,staffPush[1])) return reply(403,{message:'Forbidden'});
+      return pushStaffAccount(request,env,staffPush[1]);
+    }
+    const staffRevoke = url.pathname.match(/^\/internal\/staff-revoke\/(lab_[a-f0-9]{32})$/);
+    if (staffRevoke && request.method === 'POST') {
+      if (env.MANAGEMENT_ENABLED !== '1' || env.STAFF_SYNC_ENABLED !== '1') return reply(404,{message:'Not found'});
+      if (!await authorized(request,env,staffRevoke[1])) return reply(403,{message:'Forbidden'});
+      return revokeStaffAccount(request,env,staffRevoke[1]);
     }
     const monitoring = url.pathname.match(/^\/internal\/monitoring\/(lab_[a-f0-9]{32})$/);
     if (monitoring && request.method === 'POST') {
@@ -173,6 +255,7 @@ export default {
       const revoked = await env.DB.prepare('SELECT lab_id FROM portal_revocations WHERE token_hash = ?').bind(tokenHash).first();
       if (revoked?.lab_id !== labId) return reply(409, { message: 'Token unavailable' });
       await env.DB.prepare('DELETE FROM portal_visits WHERE token_hash = ? AND lab_id = ?').bind(tokenHash, labId).run();
+      if (env.MANAGEMENT_ENABLED === '1') await env.DB.prepare('DELETE FROM management_case_assignments WHERE token_hash = ? AND lab_id = ?').bind(tokenHash, labId).run();
       // Acknowledgement only after all stored versions are removed. A retry is
       // safe if either the database update or bucket cleanup fails.
       let cursor;

@@ -1243,7 +1243,7 @@ visitRouter.delete(
         [req.params.id]
       );
       const newSubtotal = sum.subtotal;
-      const newTotal = Math.max(0, newSubtotal - Number(visit.discount || 0));
+      const newTotal = Math.max(0, newSubtotal + Number(visit.collection_fee || 0) - Number(visit.discount || 0));
       // Cap amount_paid at new total — overpayment is returned as cash by receptionist
       const newPaid = Math.min(Number(visit.amount_paid || 0), newTotal);
       const newDue = Math.max(0, newTotal - newPaid);
@@ -1733,7 +1733,6 @@ visitRouter.post(
 
 visitRouter.get(
   "/test-addition-suggestions/:testId",
-  allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
   allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS),
   async (req, res, next) => {
     try {
@@ -1775,7 +1774,6 @@ visitRouter.get(
 
 visitRouter.post(
   "/:id/results",
-  allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
   allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS),
   async (req, res, next) => {
   try {
@@ -1957,7 +1955,6 @@ visitRouter.post(
 
 visitRouter.post(
   "/:id/finalize-report",
-  allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES),
   allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS, PERMISSIONS.FINALIZE_REPORTS),
   async (req, res, next) => {
   try {
