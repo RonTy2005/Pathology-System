@@ -545,6 +545,8 @@ async function createTables() {
   await ensureColumn("results", "auto_bold", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn("results", "range_direction", "TEXT");
   await ensureColumn("results", "reference_value_customized", "INTEGER NOT NULL DEFAULT 0");
+  await run("CREATE INDEX IF NOT EXISTS idx_visit_tests_test_id ON visit_tests(test_id, id)");
+  await run("CREATE INDEX IF NOT EXISTS idx_results_visit_test_id_id ON results(visit_test_id, id DESC)");
 
   // One current uploaded document per CT/USG/MRI study. Keeping the file with
   // its visit test prevents reports from being mixed between patients.

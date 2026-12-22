@@ -23407,14 +23407,14 @@ function buildReportHtml(reportData) {
         /* Catalogue reference values may contain ranges, decision limits, or
            specimen-specific notes on separate lines. */
         table.results-table td:nth-child(3) { white-space: pre-line; }
-        table.urine-routine-table { width: 62%; margin: 10px auto 12px; border-collapse: collapse; font-family: inherit; }
-        table.urine-routine-table td { padding: 1px 3px; font-size: 15px; line-height: 1.15; vertical-align: top; overflow-wrap: anywhere; }
+        table.urine-routine-table { width: 62%; margin: 4px auto 6px; border-collapse: collapse; font-family: inherit; }
+        table.urine-routine-table td { padding: 0 3px; font-size: 13px; line-height: 1.1; vertical-align: top; overflow-wrap: anywhere; }
         .urine-routine-table td:first-child { width: 48%; }
         .urine-routine-table td:nth-child(2)::before { content: ":"; display: inline-block; width: 18px; }
         .urine-routine-table td:nth-child(2) { width: 38%; }
-        table.urine-routine-table .urine-routine-section th { text-align: left; padding: 9px 3px 2px; border: 0; font-size: 15px; text-decoration: underline; }
+        table.urine-routine-table .urine-routine-section th { text-align: left; padding: 5px 3px 1px; border: 0; font-size: 13px; line-height: 1.1; text-decoration: underline; }
         .urine-routine-reference { font-size: 10px; white-space: pre-line; }
-        .urine-routine-notes { margin: 8px 0; font-size: 12px; }
+        .urine-routine-notes { margin: 4px 0; font-size: 12px; }
         .center { text-align: center; }
         .high-val { color: #d32f2f; font-weight: bold; }
         .low-val { color: #1976d2; font-weight: bold; }

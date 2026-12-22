@@ -1732,6 +1732,35 @@ visitRouter.post(
 });
 
 visitRouter.get(
+  "/urine-result-suggestions/:testId",
+  allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS),
+  async (req, res, next) => {
+    try {
+      const testId = Number(req.params.testId);
+      if (!Number.isInteger(testId) || testId <= 0) return res.status(400).json({ message: "A valid catalogue test is required" });
+      const test = await get('SELECT name FROM tests WHERE id = ?', [testId]);
+      if (!test || !['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'].includes(normalizeParameterName(test.name))) {
+        return res.status(404).json({ message: 'Urine routine test not found' });
+      }
+      const rows = await all(`SELECT r.parameter_name, r.value, MAX(r.id) AS latest_id FROM results r
+        JOIN visit_tests vt ON vt.id = r.visit_test_id
+        WHERE vt.test_id = ? AND r.value IS NOT NULL AND length(trim(r.value)) BETWEEN 1 AND 200
+        GROUP BY r.parameter_name, trim(r.value) COLLATE NOCASE
+        ORDER BY latest_id DESC LIMIT 4000`, [testId]);
+      const suggestions = Object.create(null);
+      for (const row of rows) {
+        const key = normalizeParameterName(row.parameter_name);
+        const value = String(row.value).trim();
+        if (!key || !value) continue;
+        const list = suggestions[key] || (suggestions[key] = []);
+        if (list.length < 50 && !list.some(item => item.toLocaleLowerCase() === value.toLocaleLowerCase())) list.push(value);
+      }
+      res.json({ suggestions });
+    } catch (error) { next(error); }
+  },
+);
+
+visitRouter.get(
   "/test-addition-suggestions/:testId",
   allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS),
   async (req, res, next) => {

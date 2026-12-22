@@ -12,6 +12,7 @@ async function main() {
   await app.whenReady();
   const anemiaPreview = process.argv.includes("--anemia-preview");
   const urinePreview = process.argv.includes("--urine-preview");
+  const compactUrineCheck = urinePreview && process.argv.includes("--compact-check");
   const plainPrint = process.argv.includes("--plain");
   const pad = svgDataUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="794" height="1123" viewBox="0 0 794 1123">
     <rect width="794" height="1123" fill="white"/>
@@ -108,8 +109,8 @@ async function main() {
     businessName: "We Care Diagnostics",
     digitalReportUrl: "https://reports.wecarediagnostics.in/sample",
     letterheadDataUrl: plainPrint ? null : pad,
-    reportHeaderSpaceMm: 44,
-    reportFooterSpaceMm: 20,
+    reportHeaderSpaceMm: compactUrineCheck ? 70 : 44,
+    reportFooterSpaceMm: compactUrineCheck ? 30 : 20,
     reportDoctorName: "Dr. Sample Pathologist",
     reportDoctorQualification: "MBBS, MD (Pathology)",
     reportDoctorRegistrationNo: "QA-12345",
@@ -139,6 +140,9 @@ async function main() {
       };
     })`);
     process.stdout.write(`${JSON.stringify(pageLayout)}\n`);
+    if (compactUrineCheck && (pageLayout.length !== 1 || pageLayout[0].scrollHeight > pageLayout[0].clientHeight)) {
+      throw new Error('Routine urine report should fit on one page with a 70 mm header and 30 mm footer');
+    }
     const pdf = await window.webContents.printToPDF(getPrintToPdfOptions());
     await fs.writeFile(pdfPath, pdf);
     process.stdout.write(`${pdfPath}\n`);

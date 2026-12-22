@@ -2456,6 +2456,7 @@ async function loadResultsVisit(visitId) {
     }
 
     attachParameterCalculations(holder);
+    attachUrineResultSuggestions(holder, matched, hasPermission("enter_blood_results") && test.status !== "reported");
     attachResultDefaults(holder, matched?.parameters, hasPermission("enter_blood_results") && test.status !== "reported");
   }
 

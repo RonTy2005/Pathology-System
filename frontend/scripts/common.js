@@ -1899,6 +1899,72 @@ function renderResultParameterField(parameter, savedResults = []) {
   `;
 }
 
+function attachUrineResultSuggestions(holder, test, canEdit) {
+  const names = ['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'];
+  const testId = Number(test?.id);
+  if (!canEdit || !holder || !Number.isInteger(testId) || testId <= 0 || !names.includes(normalizeCalculationParameterName(test.name))) return;
+  API.request(`/api/visits/urine-result-suggestions/${testId}`).then(data => {
+    if (!holder.isConnected) return;
+    const suggestions = data?.suggestions || {};
+    holder.querySelectorAll('[data-parameter-row]').forEach(row => {
+      const values = suggestions[normalizeCalculationParameterName(row.dataset.parameterName)];
+      const input = row.querySelector('input:not([type=checkbox]), textarea');
+      if (!input || input.disabled || !Array.isArray(values) || !values.length) return;
+      const menu = document.createElement('div');
+      menu.className = 'urine-result-suggestions';
+      menu.hidden = true;
+      menu.setAttribute('role', 'listbox');
+      menu.setAttribute('aria-label', `Previously used ${row.dataset.parameterName} values`);
+      row.appendChild(menu);
+      let activeIndex = -1;
+      const hide = () => { activeIndex = -1; menu.hidden = true; menu.replaceChildren(); };
+      const show = (filter = '') => {
+        activeIndex = -1;
+        const query = String(filter).trim().toLocaleLowerCase();
+        const matches = values.filter(value => typeof value === 'string' && (!query || value.toLocaleLowerCase().includes(query))).slice(0, 12);
+        menu.replaceChildren();
+        matches.forEach(value => {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.className = 'urine-result-suggestion';
+          option.setAttribute('role', 'option');
+          option.textContent = value;
+          option.addEventListener('mousedown', event => event.preventDefault());
+          option.addEventListener('click', () => {
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            hide();
+            input.focus();
+          });
+          menu.appendChild(option);
+        });
+        menu.hidden = !matches.length;
+      };
+      input.setAttribute('autocomplete', 'off');
+      input.addEventListener('focus', () => show());
+      input.addEventListener('click', () => show());
+      input.addEventListener('input', () => show(input.value));
+      input.addEventListener('blur', () => window.setTimeout(hide, 150));
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { hide(); return; }
+        if (menu.hidden || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+        const options = Array.from(menu.querySelectorAll('button'));
+        if (!options.length) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault(); event.stopPropagation();
+          const direction = event.key === 'ArrowDown' ? 1 : -1;
+          activeIndex = activeIndex < 0 ? (direction > 0 ? 0 : options.length - 1) : (activeIndex + direction + options.length) % options.length;
+          options.forEach((option, index) => { option.classList.toggle('keyboard-active', index === activeIndex); option.setAttribute('aria-selected', String(index === activeIndex)); });
+          options[activeIndex].scrollIntoView?.({ block: 'nearest' });
+        } else if (event.key === 'Enter' && activeIndex >= 0) {
+          event.preventDefault(); event.stopPropagation(); options[activeIndex].click();
+        }
+      });
+      if (document.activeElement === input) show();
+    });
+  }).catch(() => { /* Result entry remains available if suggestions cannot load. */ });
+}
+
 function attachResultDefaults(holder, parameters, canEdit) {
   const defaults = new Map((parameters || [])
     .filter(p => p.entry_mode !== 'calculated' && String(p.default_result ?? '').trim())

@@ -238,6 +238,7 @@ async function loadVisit(visitId) {
     }
 
     attachParameterCalculations(holder);
+    attachUrineResultSuggestions(holder, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")));
     attachResultDefaults(holder, matched?.parameters, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")));
   }
 
@@ -335,6 +336,7 @@ async function loadPatientVisit(visitId) {
     }
 
     attachParameterCalculations(holder);
+    attachUrineResultSuggestions(holder, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")));
     attachResultDefaults(holder, matched?.parameters, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")));
   }
 
