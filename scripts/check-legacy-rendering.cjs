@@ -8,9 +8,9 @@ async function main() {
   await app.whenReady();
   const root = path.resolve(__dirname, '../frontend');
   const server = http.createServer((req, res) => {
-    if (req.url === '/') {
+    if (req.url === '/' || req.url === '/?modern') {
       res.setHeader('Content-Type', 'text/html');
-      return res.end('<link rel="stylesheet" href="/styles/app.css"><script>window.repaintCount=0;window.labLmsDesktop={legacyWindows:true,requestRepaint:()=>window.repaintCount++}</script><div class="app-shell"><div class="panel" id="pane"><div id="nested" style="height:60px;overflow:auto"><div style="height:1000px">Long list</div></div><button class="list-item is-selected-result-visit">Selected</button></div></div><script src="/scripts/common.js"></script>');
+      return res.end('<link rel="stylesheet" href="/styles/app.css"><script>window.repaintCount=0;window.labLmsDesktop={legacyWindows:!location.search,requestRepaint:()=>window.repaintCount++}</script><div class="app-shell"><div class="panel" id="pane"><div id="nested" style="height:60px;overflow:auto"><div style="height:1000px">Long list</div></div><button class="list-item is-selected-result-visit">Selected</button></div></div><script src="/scripts/common.js"></script>');
     }
     const file = path.resolve(root, '.' + req.url);
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return res.writeHead(404).end();
@@ -23,13 +23,22 @@ async function main() {
     await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
     const state = await win.webContents.executeJavaScript(`new Promise(resolve => {
       repaintCount=0; const nested=document.querySelector('#nested');
-      nested.dispatchEvent(new Event('scroll')); nested.dispatchEvent(new Event('scroll'));
-      setTimeout(() => resolve({count:repaintCount,legacy:document.documentElement.classList.contains('labshield-legacy-windows'), panel:getComputedStyle(document.querySelector('#pane')).backgroundColor, selection:getComputedStyle(document.querySelector('.is-selected-result-visit')).backgroundColor}), 500);
+      nested.dispatchEvent(new Event('scroll'));
+      setTimeout(() => nested.dispatchEvent(new Event('scroll')), 100);
+      setTimeout(() => { window.duringScrollCount = repaintCount; }, 200);
+      setTimeout(() => resolve({count:repaintCount,during:window.duringScrollCount,legacy:document.documentElement.classList.contains('labshield-legacy-windows'), panel:getComputedStyle(document.querySelector('#pane')).backgroundColor, selection:getComputedStyle(document.querySelector('.is-selected-result-visit')).backgroundColor}), 550);
     })`);
     assert.equal(state.legacy, true);
-    assert.ok(state.count >= 1 && state.count <= 2, `Nested scrolling should request a limited repaint: ${state.count}`);
+    assert.equal(state.during, 0, 'Scrolling should not trigger a repaint before it stops');
+    assert.equal(state.count, 1, 'Legacy nested scrolling should request one repaint after it stops');
     assert.equal(state.panel, 'rgb(255, 255, 255)');
     assert.notEqual(state.selection, state.panel, 'Selected patients must remain distinguishable');
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/?modern`);
+    const modernCount = await win.webContents.executeJavaScript(`new Promise(resolve => {
+      repaintCount=0; document.querySelector('#nested').dispatchEvent(new Event('scroll'));
+      setTimeout(() => resolve(repaintCount), 550);
+    })`);
+    assert.equal(modernCount, 0, 'Modern Windows should not request legacy scroll repaints');
     console.log('Legacy workspace styling and nested scroll repaint passed.');
   } finally { win.destroy(); server.close(); app.quit(); }
 }

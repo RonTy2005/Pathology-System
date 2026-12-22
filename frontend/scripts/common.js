@@ -194,22 +194,18 @@ if (window.labLmsDesktop) {
 // large page is scrolled.  The desktop shell can request a native repaint;
 // wait until scrolling stops so this is imperceptible during normal use.
 function enableDesktopScrollRepaintRecovery() {
-  if (!window.labLmsDesktop?.requestRepaint) return;
+  if (!window.labLmsDesktop?.legacyWindows || !window.labLmsDesktop.requestRepaint) return;
   let repaintTimer = null;
-  let lastRequest = 0;
   const requestRepaint = () => {
     if (document.hidden) return;
-    lastRequest = Date.now();
     window.labLmsDesktop.requestRepaint();
   };
   const queueRepaint = () => {
     if (repaintTimer) window.clearTimeout(repaintTimer);
-    if (Date.now() - lastRequest >= 400) requestRepaint();
-    const wait = Math.max(180, 400 - (Date.now() - lastRequest));
     repaintTimer = window.setTimeout(() => {
       repaintTimer = null;
       requestRepaint();
-    }, wait);
+    }, 250);
   };
 
   window.addEventListener("scroll", queueRepaint, { passive: true });
