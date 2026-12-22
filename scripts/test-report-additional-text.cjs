@@ -129,7 +129,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await run('CREATE TABLE test_bundle_items (bundle_test_id INTEGER, component_test_id INTEGER, display_order INTEGER)');
     await run('CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)');
     await run('CREATE TABLE report_user_actions (id INTEGER PRIMARY KEY, report_id INTEGER, user_id INTEGER, edit_count INTEGER, print_count INTEGER, updated_at TEXT)');
-    await run("INSERT INTO users VALUES (7, 'Test Technician')");
+    await run("INSERT INTO users VALUES (7, 'Test Technician'), (8, 'Other Technician')");
     await run("INSERT INTO patients VALUES (1, 'SAMPLE', 'Sample Patient', 35, 'Male', '')");
     await run("INSERT INTO visits VALUES (1, 1, NULL, NULL, 'SAMPLE-BILL', 'registered', CURRENT_TIMESTAMP)");
     await run("INSERT INTO tests (id, name, category) VALUES (1, 'Total Protein', 'Biochemistry'), (2, 'Urine Acetone', 'Biochemistry')");
@@ -156,6 +156,14 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     const additionalRows = [{ investigation: 'Manual smear review', result: 'No abnormal cells', referenceValue: 'Not detected', unit: '' }];
     const payload = { visitTestId: 1, parameters: [{ parameter_name: 'Total Protein, Serum', value: '7.2', unit: 'g/dL', value_bold: false }], additionalReportText: 'Advice <b>literal</b>\nSecond line', additionalReportRows: additionalRows };
     const receptionist = { ...user, role: ROLES.RECEPTIONIST };
+    const otherTechView = await request('get', '/:id', {}, { ...user, id: 8 });
+    assert.equal(otherTechView.statusCode, 200);
+    assert.deepEqual(otherTechView.body.tests, []);
+    assert.deepEqual(otherTechView.body.otherAssignedPathologyTests, [
+      { name: 'Total Protein', technician_name: 'Test Technician' },
+      { name: 'Urine Acetone', technician_name: 'Test Technician' },
+    ]);
+    assert.equal(JSON.stringify(otherTechView.body.otherAssignedPathologyTests).includes('results'), false);
     assert.equal((await request('post', '/:id/results', payload, receptionist)).statusCode, 200, 'a receptionist with blood result permission can save');
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, payload.additionalReportText);
     assert.equal((await get('SELECT additional_report_rows_json FROM visit_tests WHERE id = 1')).additional_report_rows_json, JSON.stringify(additionalRows));
@@ -213,6 +221,25 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     assert.equal(legacyPermissionDenied.statusCode, 403);
     const unassigned = await request('post', '/:id/results', payload, { ...user, id: 8 });
     assert.equal(unassigned.statusCode, 403);
+    await run("INSERT INTO tests (id, name, code, category, sample_type) VALUES (3, 'FBS & PPBS (Fasting & Postprandial Blood Sugar)', 'FBS_PPBS', 'Biochemistry', 'Plasma')");
+    await run("INSERT INTO visit_tests (id, visit_id, test_id, assigned_to, status) VALUES (3, 1, 3, 8, 'pending')");
+    await run("INSERT INTO test_parameters (test_id,parameter_name,unit,normal_range,entry_mode,display_order) VALUES (3,'Glucose, Fasting, Plasma','mg/dL','70 - 100','manual',1), (3,'Glucose, Post Prandial, 2 Hours, Plasma','mg/dL','100 - 140','manual',2)");
+    const firstTech = await request('get', '/:id');
+    assert.equal(firstTech.body.tests.some(test => test.id === 3), false);
+    assert.deepEqual(firstTech.body.otherAssignedPathologyTests, [{ name: 'FBS & PPBS (Fasting & Postprandial Blood Sugar)', technician_name: 'Other Technician' }]);
+    const glucoseBefore = (await getReportBundle(1)).tests.find(test => test.test_id === 3);
+    assert.deepEqual(glucoseBefore.parameters, [], 'a billed test can appear on the report before results are entered');
+    const secondTech = await request('get', '/:id', {}, { ...user, id: 8 });
+    assert.equal(secondTech.body.tests.some(test => test.id === 3), true, 'the assigned technician can see the combined test');
+    const glucosePayload = { visitTestId: 3, parameters: [
+      { parameter_name: 'Glucose, Fasting, Plasma', value: '89' },
+      { parameter_name: 'Glucose, Post Prandial, 2 Hours, Plasma', value: '125' },
+    ] };
+    assert.equal((await request('post', '/:id/results', glucosePayload, { ...user, id: 8 })).statusCode, 200);
+    const glucoseAfter = (await getReportBundle(1)).tests.find(test => test.test_id === 3);
+    const glucoseHtml = buildReportHtml({ ...sampleReport(glucoseAfter), tests: [glucoseAfter] });
+    assert.match(glucoseHtml, />89<\/span>/);
+    assert.match(glucoseHtml, />125<\/span>/);
     await run("CREATE TRIGGER fail_result_write BEFORE INSERT ON results WHEN NEW.value = 'FAIL' BEGIN SELECT RAISE(ABORT, 'Simulated save failure'); END");
     await assert.rejects(request('post', '/:id/results', { ...payload, parameters: [{ parameter_name: 'Total Protein, Serum', value: 'FAIL' }], additionalReportText: 'Failed advice' }), /Simulated save failure/);
     assert.equal((await get('SELECT value FROM results WHERE visit_test_id = 1')).value, '7.2');

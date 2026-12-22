@@ -199,15 +199,16 @@ async function loadVisit(visitId) {
   const user = getUser();
 
   const pathologyTests = data.tests.filter(t => isPathologyTest(t.name, t.category));
+  const otherAssignedNotice = renderOtherAssignedPathologyTests(data.otherAssignedPathologyTests);
 
   if (pathologyTests.length === 0) {
-    visitDetails.innerHTML = `<div class="empty-state">No pathology tests found.</div>`;
+    visitDetails.innerHTML = otherAssignedNotice || `<div class="empty-state">No pathology tests found.</div>`;
     return;
   }
 
   renderReportDateControls(document.getElementById('assignedReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
-  visitDetails.innerHTML = pathologyTests
+  visitDetails.innerHTML = otherAssignedNotice + pathologyTests
     .map(
       (test) => `
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">
@@ -297,15 +298,16 @@ async function loadPatientVisit(visitId) {
   const user = getUser();
 
   const pathologyTests = data.tests.filter(t => isPathologyTest(t.name, t.category));
+  const otherAssignedNotice = renderOtherAssignedPathologyTests(data.otherAssignedPathologyTests);
 
   if (pathologyTests.length === 0) {
-    patientVisitDetails.innerHTML = `<div class="empty-state">No pathology tests found.</div>`;
+    patientVisitDetails.innerHTML = otherAssignedNotice || `<div class="empty-state">No pathology tests found.</div>`;
     return;
   }
 
   renderReportDateControls(document.getElementById('searchReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
-  patientVisitDetails.innerHTML = pathologyTests
+  patientVisitDetails.innerHTML = otherAssignedNotice + pathologyTests
     .map(
       (test) => `
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">

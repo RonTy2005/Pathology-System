@@ -882,6 +882,7 @@ async function getVisitDetails(visitId, user = null) {
       vt.*,
       COALESCE(vt.custom_test_name, t.name) AS name,
       t.code,
+      t.category,
       COALESCE(vt.custom_test_price, t.price) AS price,
       u.full_name AS technician_name
     FROM visit_tests vt
@@ -911,7 +912,21 @@ async function getVisitDetails(visitId, user = null) {
     );
   }
 
-  return { visit, tests };
+  let otherAssignedPathologyTests = [];
+  if (user?.role === ROLES.BLOOD_SAMPLE_TECHNICIAN && hasPermission(user, PERMISSIONS.ENTER_BLOOD_RESULTS)) {
+    const otherTests = await all(
+      `SELECT COALESCE(vt.custom_test_name, t.name) AS name, t.category, u.full_name AS technician_name
+       FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id
+       LEFT JOIN users u ON u.id = vt.assigned_to
+       WHERE vt.visit_id = ? AND vt.assigned_to IS NOT NULL AND vt.assigned_to <> ?
+       ORDER BY vt.id`,
+      [visitId, user.id],
+    );
+    otherAssignedPathologyTests = otherTests.filter(test => isPathologyTest(test.name, test.category))
+      .map(({ name, technician_name }) => ({ name, technician_name }));
+  }
+
+  return { visit, tests, otherAssignedPathologyTests };
 }
 
 async function getReportBundle(visitId, reader = null) {
@@ -1581,7 +1596,7 @@ visitRouter.get("/:id", async (req, res, next) => {
     }
 
     if (TECHNICIAN_ROLES.includes(req.user.role)) {
-      if (!data.tests.length) {
+      if (!data.tests.length && !data.otherAssignedPathologyTests.length) {
         return res.status(403).json({ message: "Permission denied" });
       }
     }

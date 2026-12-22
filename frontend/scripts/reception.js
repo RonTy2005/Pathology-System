@@ -2411,16 +2411,17 @@ async function loadResultsVisit(visitId) {
   const canViewReports = hasPermission("view_reports");
 
   const pathologyTests = data.tests.filter(t => isPathologyTest(t.name, t.category));
+  const otherAssignedNotice = renderOtherAssignedPathologyTests(data.otherAssignedPathologyTests);
 
   if (pathologyTests.length === 0) {
-    resultsVisitDetails.innerHTML = `<div class="empty-state">No pathology tests (Blood/Urine/Stool) found in this visit.</div>`;
+    resultsVisitDetails.innerHTML = otherAssignedNotice || `<div class="empty-state">No pathology tests (Blood/Urine/Stool) found in this visit.</div>`;
     resultsActions.hidden = true;
     return;
   }
 
   renderReportDateControls(document.getElementById('resultsReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
-  resultsVisitDetails.innerHTML = pathologyTests
+  resultsVisitDetails.innerHTML = otherAssignedNotice + pathologyTests
     .map(
       (test) => `
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">

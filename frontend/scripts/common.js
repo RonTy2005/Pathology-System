@@ -1840,6 +1840,11 @@ async function savePendingResultAdditionalText(container, saveForm, visitId = nu
   }
 }
 
+function renderOtherAssignedPathologyTests(tests = []) {
+  if (!Array.isArray(tests) || !tests.length) return '';
+  return `<div class="inline-note" role="status">Other tests are assigned to another technician: ${tests.map(test => `${escapeResultFieldHtml(test.name || 'Test')} — ${escapeResultFieldHtml(test.technician_name || 'assigned technician')}`).join('; ')}. Only the assigned technician can enter those results.</div>`;
+}
+
 function renderResultParameterField(parameter, savedResults = []) {
   const parameterName = String(parameter.parameter_name || "");
   const isHeader = [
