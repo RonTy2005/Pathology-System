@@ -8751,6 +8751,41 @@ async function ensureAutoimmuneProfileTestConfiguration() {
   });
 }
 
+// Some installations import these from the legacy catalogue. Add only
+// missing entries, leaving existing prices, fields and active flags intact.
+async function addSputumCultureTests() {
+  const items = [
+    { name: 'Sputum Culture & Sensitivity', code: 'SPUTUMCS',
+      aliases: ['Sputum Culture and Sensitivity', 'Sputum Culture Sensitivity', 'Sputum C/S', 'Sputum CS', 'Sputum Culture'] },
+    { name: 'Sputum Culture (Non AFB)', code: 'SPUTUMNONAFB',
+      aliases: ['Sputum Culture Non AFB', 'Non AFB Sputum Culture', 'Sputum Bacterial Culture'] },
+  ];
+  return addMissingSputumTests(items);
+}
+
+async function addDailySputumAfbTests() {
+  const { variants } = require('../config/sputumAfb');
+  return addMissingSputumTests(variants);
+}
+
+async function addMissingSputumTests(items) {
+  await transaction(async () => {
+    for (const item of items) {
+      const names = [item.name, ...(item.aliases || [])].map(name => name.toLowerCase());
+      const existing = await get(`SELECT id FROM tests WHERE lower(trim(name)) IN (${names.map(() => '?').join(',')}) OR code = ? COLLATE NOCASE`, [...names, item.code]);
+      if (existing) continue;
+      const created = await run(
+        "INSERT INTO tests (name, code, category, sample_type, price, turnaround_hours) VALUES (?, ?, 'Microbiology', 'Sputum', 0, ?)",
+        [item.name, item.code, (item.days || 1) * 24]
+      );
+      for (const [index, field] of getFallbackReportParameters(item).entries()) {
+        await run("INSERT INTO test_parameters (test_id, parameter_name, display_order, entry_mode, unit, normal_range) VALUES (?, ?, ?, 'manual', '', '')",
+          [created.id, field.parameterName, index + 1]);
+      }
+    }
+  });
+}
+
 async function ensureSputumAfbTestConfiguration() {
   await ensureReportTableTestConfiguration({
     names: ["Sputum AFB Stain", "Sputum Examination, AFB", "Sputum AFB Examination"],
@@ -14155,6 +14190,8 @@ async function initializeDatabase() {
     await applyOneTimeMigration("blood-result-entry-permission-v1", grantLegacyBloodResultEntryPermission);
   }
   await applyOneTimeMigration('standard-cbc-esr-entry-v1', addStandardCbcEsrEntry);
+  await applyOneTimeMigration('daily-sputum-afb-v1', addDailySputumAfbTests);
+  await applyOneTimeMigration('sputum-culture-tests-v1', addSputumCultureTests);
   await applyOneTimeMigration('numeric-result-limits-v1', seedNumericBoldLimits);
 }
 

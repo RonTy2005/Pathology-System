@@ -151,7 +151,7 @@ async function loadPatientVisits(search = "", dateFrom = "", dateTo = "") {
 }
 
 async function saveResultForm(form) {
-  validateUrineCultureEntry(form);
+  validateCultureEntry(form);
   const visitId = form.dataset.visitId || activeVisitId;
   const snapshot = resultFormSnapshot(form);
   const payload = {
@@ -176,7 +176,7 @@ async function saveResultForm(form) {
     method: "POST",
     body: JSON.stringify(payload),
   });
-  markUrineCultureSaved(form, payload.parameters);
+  markCultureSaved(form, payload.parameters);
   markAdditionalReportDataSaved(form);
   form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
   form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
@@ -233,9 +233,9 @@ async function loadVisit(visitId) {
     if (request !== assignedVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`parameters-${test.id}`);
-    if (attachUrineCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
+    if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
     holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
-      .map((parameter) => renderResultParameterField(parameter, test.results || []))
+      .map((parameter) => renderResultParameterField(parameter, test.results || [], test.sputum_dates))
       .join("");
 
     if (!hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit"))) {
@@ -332,9 +332,9 @@ async function loadPatientVisit(visitId) {
     if (request !== patientVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`patient-parameters-${test.id}`);
-    if (attachUrineCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
+    if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
     holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
-      .map((parameter) => renderResultParameterField(parameter, test.results || []))
+      .map((parameter) => renderResultParameterField(parameter, test.results || [], test.sputum_dates))
       .join("");
 
     if (!hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit"))) {

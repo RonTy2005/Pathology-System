@@ -6,7 +6,7 @@ const { logAction } = require("../services/logService");
 const { getPublicPortalAvailability } = require("../services/publicPortalAvailabilityService");
 const { buildReportHtml } = require("../utils/reportFormatter");
 const { filterUrineRoutineSampleParameters } = require('../utils/urineRoutinePreview');
-const { prepareCombinedUrinePreview } = require('../services/combinedUrineService');
+const { prepareCulturePreviewTests } = require('../services/combinedUrineService');
 const { buildBillHtml } = require("../utils/billFormatter");
 const { buildImagingTextReportHtml } = require("../utils/imagingTextReportFormatter");
 const {
@@ -230,7 +230,6 @@ patientPortalRouter.get("/sample/test/:testId/report", async (req, res, next) =>
             value: getCellReportPreviewValue(test, parameter) ?? getSampleParameterValue(parameter),
           })),
         }];
-    await prepareCombinedUrinePreview(previewTests);
     const businessSettings = await getBusinessSettings({
       includeLetterhead: true,
       includeBusinessLogo: true,
@@ -263,7 +262,7 @@ patientPortalRouter.get("/sample/test/:testId/report", async (req, res, next) =>
         specialization: "General Physician",
       },
       associate: null,
-      tests: previewTests,
+      tests: await prepareCulturePreviewTests(previewTests),
       businessName: businessSettings.businessName,
       facilityType: businessSettings.facilityType,
       address: businessSettings.address,

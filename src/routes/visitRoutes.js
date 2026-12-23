@@ -6,6 +6,7 @@ const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES, VI
 const { logAction } = require("../services/logService");
 const { buildReportHtml } = require("../utils/reportFormatter");
 const urineCulture = require("../../frontend/scripts/urineCulture");
+const { sputumAfbDays, sputumDates } = require("../config/sputumAfb");
 const { getCombinedRoutineParameters } = require("../services/combinedUrineService");
 const { buildBillHtml } = require("../utils/billFormatter");
 const { buildBarcodeDataUrl, buildImagingTextReportHtml } = require("../utils/imagingTextReportFormatter");
@@ -915,6 +916,8 @@ async function getVisitDetails(visitId, user = null) {
        ORDER BY id ASC`,
       [test.id]
     );
+    const days = sputumAfbDays(test);
+    if (days && !test.is_outside) test.sputum_dates = sputumDates(days, visit.created_at);
     if (urineCulture.matchesCombined(test) && !test.is_outside
         && (!test.results.length || urineCulture.formatOf(test.results))) {
       test.routine_parameters = await getCombinedRoutineParameters(test.results);
@@ -1921,17 +1924,19 @@ visitRouter.post(
         value_bold: Object.prototype.hasOwnProperty.call(parameter, 'value_bold') ? parameter.value_bold : saved.value_bold,
       };
     });
-    // The two C/S layouts have different fields. Resolve only the selected
-    // layout, without replacing the lab's catalogue or old free-text reports.
-    const cultureFormat = (combined || urineCulture.matches(visitTest)) && urineCulture.formatOf(submittedParameters);
-    if (!cultureFormat && (submittedParameters.some(p => p.parameter_name === urineCulture.marker)
-      || priorResults.some(p => p.parameter_name === urineCulture.marker))) {
-      return res.status(400).json({ message: "Reopen the Urine C/S report and choose a valid format before saving." });
+    // A format belongs to the billed specimen. Keep unmarked legacy reports
+    // on their catalogue schema until the technician explicitly switches.
+    const culture = urineCulture.forTest(visitTest);
+    const cultureFormat = culture?.formatOf(submittedParameters);
+    const markers = [...submittedParameters, ...priorResults].filter(p =>
+      p.parameter_name === urineCulture.marker || p.parameter_name === urineCulture.sputum.marker);
+    if (markers.some(p => !cultureFormat || p.parameter_name !== culture.marker)) {
+      return res.status(400).json({ message: "Reopen the culture report and choose a valid format before saving." });
     }
     if (combined && !priorResults.length && !cultureFormat) {
       return res.status(400).json({ message: "Choose Growth or No growth for the combined Urine RE/CS report." });
     }
-    const schema = cultureFormat ? urineCulture.schema(cultureFormat) : catalogParameters;
+    const schema = cultureFormat ? culture.schema(cultureFormat, submittedParameters) : catalogParameters;
     if (combined && cultureFormat) {
       schema.unshift(...await getCombinedRoutineParameters(priorResults));
     }
@@ -1940,7 +1945,7 @@ visitRouter.post(
       const required = cultureFormat === "Growth" ? "Organism Isolated" : "Impression";
       const finding = resolvedParameters.find(p => p.parameter_name === required);
       if (!finding?.value || !finding.include_in_report) {
-        return res.status(400).json({ message: `Enter and include ${required} for the Urine C/S report.` });
+        return res.status(400).json({ message: `Enter and include ${required} for the ${culture.label} report.` });
       }
     }
     const limitByName = new Map((combined && cultureFormat ? schema : catalogParameters).map(p => [normalizeParameterName(p.parameter_name), p]));

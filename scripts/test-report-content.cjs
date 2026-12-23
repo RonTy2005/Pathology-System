@@ -1723,15 +1723,87 @@ test('Hepatitis E Virus (HEV) Antibody IgM does not overstate acute HEV diagnosi
   );
 });
 
-test('HIV I & II presents reactive screening as preliminary and includes follow-up fields', () => {
-  const html = buildReportHtml(sampleReport({ name: 'HIV I & II', sample_type: 'Serum', parameters: [
-    { parameter_name: 'HIV 1 & 2 Result', value: 'Reactive', normal_range: 'Laboratory interpretation' },
-    { parameter_name: 'HIV-1/HIV-2 Antibody Differentiation, if performed', value: 'Not performed' },
+for (const { name, field, kind, label, note } of [
+  { name: 'HCV (Hepatitis C Virus Rapid Screening Test)', field: 'HCV RAPID SCREENING TEST, SERUM',
+    kind: 'hcv-rapid', label: 'HCV antibody screen', note: 'HCV RNA testing is needed' },
+  { name: 'HBsAg (Hepatitis B Surface Antigen)', field: 'HBsAg, SERUM',
+    kind: 'hbsag', label: 'HBsAg screen', note: 'HBsAg alone cannot distinguish' },
+]) {
+  test(name + ' uses the three screening rows and keeps its own interpretation note', () => {
+    const result = { parameter_name: field, value: 'Non Reactive', normal_range: 'Local range', unit: 'Result' };
+    const report = sampleReport({ name, sample_type: 'Serum', parameters: [result] });
+    const html = buildReportHtml(report);
+    const table = html.split('data-report-content="' + kind + '"')[1].split('</table>')[0];
+    assert.deepEqual([...table.matchAll(/<strong>(.*?)<\/strong>/g)].map(m => m[1]),
+      ['Specimen', label, 'Assay / method']);
+    assert.match(table, /Serum[\s\S]*class="normal-val">Non Reactive[\s\S]*Local range/);
+    assert.match(table, /<td>Rapid card test<\/td>/);
+    assert.doesNotMatch(table, /<td>Result<\/td>/);
+    assert.ok(html.includes(note));
+    assert.doesNotMatch(html, /Uses\s*:|Comment\s*:|S314|supplemental HIV diagnostic/);
+
+    const parameters = [
+      { parameter_name: 'Supplemental result', value: 'Omitted detail' },
+      { ...result, value: 'Reactive', normal_range: '', reference_value_customized: 1 },
+      { parameter_name: 'Specimen', value: 'Lab specimen' },
+      { parameter_name: 'Assay / Method', value: 'Lab assay & platform' },
+    ];
+    const render = () => buildReportHtml({ ...report, isPreview: false, tests: [{ name, parameters }] });
+    const custom = render();
+    assert.match(custom, /Lab specimen[\s\S]*class="high-val">Reactive<\/span><\/td><td><\/td>[\s\S]*Lab assay &amp; platform/);
+    assert.doesNotMatch(custom, /Omitted detail|Rapid card test/);
+    parameters[3].value = '  ';
+    assert.match(render(), /<td>Rapid card test<\/td>/);
+    parameters[3].include_in_report = 0;
+    const filtered = render();
+    assert.doesNotMatch(filtered, /Assay \/ method|Rapid card test|Omitted detail/i);
+    assert.ok(filtered.includes(note));
+    assert.ok(filtered.includes('data-report-content="' + kind + '"'));
+    parameters[1].include_in_report = false;
+    assert.ok(!render().includes('<strong>' + label + '</strong>'));
+  });
+}
+
+test('Blood Group starts with ABO and Rh typing and omits the sample and timing row', () => {
+  const html = buildReportHtml(sampleReport({ name: 'Blood Group', sample_type: 'Blood (2 ml)', parameters: [
+    { parameter_name: 'ABO Group', value: 'AB' },
+    { parameter_name: 'Rh Factor', value: 'Positive' },
   ] }));
+  const table = html.match(/<table class="results-table blood-group-table">[\s\S]*?<\/table>/)[0];
+  assert.doesNotMatch(table, /Sample Type|Blood \(2 ml\)|1 hr/);
+  assert.match(table, /<tbody>\s*<tr class="blood-group-section">/);
+  assert.match(table, /ABO Group[\s\S]*<td>AB<\/td>[\s\S]*Rh Factor[\s\S]*<td>Positive<\/td>/);
+  assert.match(html, /blood-group-notes[\s\S]*Test conducted on EDTA whole blood/);
+});
+
+test('HIV I & II screening keeps the interpretation note beneath the three screening rows', () => {
+  const test = { name: 'HIV I & II', sample_type: 'Serum', parameters: [
+    { parameter_name: 'HIV 1 & 2 Result', value: 'Reactive', normal_range: 'Laboratory interpretation' },
+    { parameter_name: 'Assay / Method', value: 'Sample method' },
+    { parameter_name: 'Specimen', value: 'Sample specimen' },
+    { parameter_name: 'HIV-1/HIV-2 Antigen/Antibody Screen, if performed', value: 'Extra A' },
+    { parameter_name: 'HIV-1/HIV-2 Antibody Differentiation, if performed', value: 'Extra B' },
+    { parameter_name: 'HIV Nucleic Acid Test, if performed', value: 'Extra C' },
+    { parameter_name: 'Interpretation / Comments', value: 'Extra D' },
+  ] };
+  const html = buildReportHtml(sampleReport(test));
   assert.match(html, /<div class="test-title">HIV I &amp; II SCREENING<\/div>/);
-  assert.match(html, /data-report-content="hiv-i-ii"/);
-  assert.match(html, /reactive screening result is preliminary/);
+  const table = html.match(/data-report-content="hiv-i-ii"[\s\S]*?<\/table>/)[0];
+  assert.deepEqual([...table.matchAll(/<strong>(.*?)<\/strong>/g)].map(m => m[1]),
+    ['Specimen', 'HIV-1 / HIV-2 screen', 'Assay / method']);
+  assert.match(table, /Sample specimen[\s\S]*Reactive[\s\S]*Sample method/);
+  assert.doesNotMatch(html, /Extra [A-D]|antigen\/antibody|antibody differentiation|nucleic acid|interpretation \/ comments/i);
+  assert.match(html, /hiv-i-ii-notes[\s\S]*reactive screening result is preliminary/);
   assert.match(html, /nucleic-acid testing is used to resolve possible acute infection/);
+  assert.match(html, /A non-reactive result does not exclude very recent infection/);
+  const filtered = buildReportHtml({ ...sampleReport(test), isPreview:false, tests:[{
+    ...test, parameters:test.parameters.map(p => p.parameter_name === 'Assay / Method' ? { ...p, include_in_report:0 } : p),
+  }] });
+  assert.match(filtered, /HIV-1 \/ HIV-2 screen[\s\S]*Reactive/);
+  assert.doesNotMatch(filtered, /Extra [A-D]|Sample method|Assay \/ method/i);
+  assert.equal(filtered.match(/hiv-i-ii-notes/g)?.length, 1);
+  const missing = buildReportHtml(sampleReport({ ...test, parameters:test.parameters.slice(3) }));
+  assert.doesNotMatch(missing, /Extra [A-D]/);
   assert.deepEqual(
     getFallbackReportParameters({ name: 'HIV I & II' }).slice(0, 5).map(parameter => parameter.parameterName),
     ['HIV 1 & 2 Result', 'Assay / Method', 'Specimen', 'HIV-1/HIV-2 Antigen/Antibody Screen, if performed', 'HIV-1/HIV-2 Antibody Differentiation, if performed'],
@@ -8411,7 +8483,9 @@ test('local catalogue: existing report bodies stay unchanged inside the paginati
       if (isHivIAndIi) {
         assert.match(newHtml, /HIV I &amp; II SCREENING/);
         assert.match(newHtml, /data-report-content="hiv-i-ii"/);
-        assert.match(newHtml, /reactive screening result is preliminary/);
+        assert.match(newHtml, /HIV-1 \/ HIV-2 screen/);
+        assert.doesNotMatch(newHtml, /antigen\/antibody screen, if performed/i);
+        assert.match(newHtml, /hiv-i-ii-notes[\s\S]*reactive screening result is preliminary/);
         continue;
       }
       if (isHlaB27) {

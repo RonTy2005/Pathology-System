@@ -1,6 +1,7 @@
 const { getCellReportParameters } = require('./cellReportService');
 const { WELL_WOMEN_FIELDS, isWellWomenProfileName } = require('./wellWomenProfileService');
 const { isBillingOnlyTest } = require('../../frontend/scripts/reportEligibility');
+const { sputumAfbDays, dailyFields } = require('../config/sputumAfb');
 
 function normalizeSchemaName(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -25,6 +26,8 @@ function createParameter(parameterName, { unit = "", normalRange = "", entryMode
  */
 function getFallbackReportParameters(test = {}) {
   if (isBillingOnlyTest(test)) return [];
+  const days = sputumAfbDays(test);
+  if (days) return dailyFields(days).flatMap(({ date, result }) => [createParameter(date), createParameter(result)]);
   const cellParameters = getCellReportParameters(test);
   if (cellParameters) return cellParameters;
   const normalizedName = normalizeSchemaName(test.name);
@@ -4433,6 +4436,7 @@ function getFallbackReportParameters(test = {}) {
  * result schema rather than degrading them to a generic one-field report.
  */
 function getCanonicalSchemaTargetForLegacyTest(testName) {
+  if (sputumAfbDays({ name: testName })) return null;
   const normalizedName = normalizeSchemaName(testName);
 
   if (normalizedName.includes("afbculture") && normalizedName.includes("sensitivity")) return "AFB Culture & Sensitivity";

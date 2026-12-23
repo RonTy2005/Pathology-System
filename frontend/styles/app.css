@@ -1373,6 +1373,9 @@ html.patient-management-embed #patient-management {
 .urine-cs-panel .result-parameter small { display: none; }
 .urine-cs-panel > .result-parameter { grid-template-columns: 20px minmax(100px, 1fr) minmax(0, 2fr); }
 .urine-cs-panel textarea { resize: vertical; }
+.sputum-sensitivity-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.app-shell .sputum-sensitivity-row .result-parameter { grid-template-columns: 18px minmax(0, 1fr); gap: 5px; font-size: .86rem; }
+.app-shell .sputum-sensitivity-row .result-parameter > input[data-value-bold] { grid-column: 1 / -1; grid-row: 2; width: 100%; }
 .urine-cs-panel [data-parameter-name="Impression"] textarea { min-height: 110px !important; }
 .urine-cs-drugs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr)); gap: 0 18px; }
 .app-shell .urine-cs-drugs .result-parameter { grid-template-columns: 18px minmax(0, 1fr) 78px; gap: 7px; padding: 5px 0; border-bottom: 1px solid #e1ecea; font-size: .86rem; }

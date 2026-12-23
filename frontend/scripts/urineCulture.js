@@ -51,16 +51,56 @@
       text: { Specimen: 'URINE C/S', Impression: 'Culture shows no growth of any pathogenic micro-organism after 48 hours of incubation at 37°C.' }
     }
   };
-  function formatOf(rows) {
-    const value = rows?.find(row => row.parameter_name === marker)?.value;
-    return Object.prototype.hasOwnProperty.call(templates, value) ? value : null;
+  const sputumNames = new Set(['sputumculture', 'sputumculturesensitivity', 'sputumcultureandsensitivity',
+    'sputumcs', 'sputumcands', 'sputumculturecs', 'sputumculturenonafb', 'nonafbsputumculture', 'sputumbacterialculture']);
+  function matchesSputum(test) {
+    const name = normalize(test?.name);
+    if (sputumNames.has(name)) return true;
+    return !/afb|stain|smear/.test(name) && ['sputumculture', 'sputumcs', 'sputumnonafb'].includes(normalize(test?.code));
   }
-  function schema(format) {
-    const fields = templates[format].fields;
-    const names = format === 'Growth' ? fields.concat(...columns) : fields;
-    return [...names, marker].map(parameter_name => ({ parameter_name, entry_mode: 'manual' }));
+
+  // Pair by row number, not array position. A missing result must never
+  // shift the next antibiotic's result onto a different row.
+  function sensitivityPairs(rows = []) {
+    const ids = new Set();
+    for (const row of rows) {
+      const match = /^(?:Antibiotic|Sensitivity) ([1-9]\d*)$/.exec(row.parameter_name);
+      if (match && Number.isSafeInteger(Number(match[1]))) ids.add(Number(match[1]));
+    }
+    return Array.from(ids, id => ({ id, name: 'Antibiotic ' + id, result: 'Sensitivity ' + id }));
   }
-  const cultureNames = new Set(Object.keys(templates).flatMap(format => schema(format).map(p => normalize(p.parameter_name))));
+
+  function profile(key, label, marker, templates, sensitivityFields) {
+    function formatOf(rows) {
+      const value = rows?.find(row => row.parameter_name === marker)?.value;
+      return Object.prototype.hasOwnProperty.call(templates, value) ? value : null;
+    }
+    function schema(format, rows) {
+      const names = [...templates[format].fields];
+      if (format === 'Growth') names.push(...sensitivityFields(rows));
+      return [...names, marker].map(parameter_name => ({ parameter_name, entry_mode: 'manual' }));
+    }
+    return { key, label, marker, templates, formatOf, schema };
+  }
+  const urine = { ...profile('urine', 'Urine C/S', marker, templates, () => columns.flat()), columns, legend };
+  const sputum = profile('sputum', 'Sputum C/S', 'Sputum C/S format', {
+    'Growth': {
+      title: 'Sputum Culture & Sensitivity',
+      fields: ['Specimen', 'Organism Isolated', 'Culture Method', 'Colony Count'],
+      text: { Specimen: 'Sputum' }
+    },
+    'No growth': {
+      title: 'Report on Examination of Sputum Culture',
+      fields: ['Specimen', 'Impression'],
+      text: { Specimen: 'Sputum', Impression: 'No growth.' }
+    }
+  }, rows => sensitivityPairs(rows).flatMap(pair => [pair.name, pair.result]));
+  function forTest(test) {
+    if (!test || test.is_outside) return null;
+    if (matchesSputum(test)) return sputum;
+    return matches(test) || matchesCombined(test) ? urine : null;
+  }
+  const cultureNames = new Set(Object.keys(templates).flatMap(format => urine.schema(format).map(p => normalize(p.parameter_name))));
   const isCultureField = row => cultureNames.has(normalize(row.parameter_name));
-  return { marker, matches, matchesCombined, isCultureField, columns, legend, templates, formatOf, schema };
+  return { ...urine, matches, matchesCombined, isCultureField, sputum, matchesSputum, forTest, sensitivityPairs };
 });

@@ -171,7 +171,7 @@ function armNextReportEntry(container) {
     container.dataset.nextReportEntryBound = 'true';
     container.addEventListener('keydown', event => {
       if (event.target !== container || event.key !== 'Enter' || event.repeat || event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
-      const field = Array.from(container.querySelectorAll('[data-urine-cs-format], [data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea'))
+      const field = Array.from(container.querySelectorAll('[data-culture-format], [data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea'))
         .find(input => !input.disabled && !input.readOnly && input.getClientRects().length);
       if (!field) return;
       event.preventDefault();
@@ -1908,7 +1908,7 @@ function prepareResultEntryParameters(test, savedResults = []) {
   return ordered;
 }
 
-function renderResultParameterField(parameter, savedResults = []) {
+function renderResultParameterField(parameter, savedResults = [], dateDefaults = {}) {
   const parameterName = String(parameter.parameter_name || "");
   const isHeader = [
     "CBC (Complete Blood Count)",
@@ -1922,7 +1922,8 @@ function renderResultParameterField(parameter, savedResults = []) {
     normalizeCalculationParameterName(result.parameter_name) === normalizeCalculationParameterName(parameterName)
   );
   const normalizedParameterName = parameterName.toLowerCase();
-  const value = savedResult?.value ?? (normalizedParameterName.includes("sample type")
+  const isDate = Object.prototype.hasOwnProperty.call(dateDefaults, parameterName);
+  const value = savedResult?.value ?? (isDate ? dateDefaults[parameterName] : normalizedParameterName.includes("sample type")
     ? "Blood"
     : normalizedParameterName.includes("tuberculin dose")
       ? "0.1 mL of 1 TU PPD"
@@ -1962,16 +1963,53 @@ function renderResultParameterField(parameter, savedResults = []) {
       <span>${escapeResultFieldHtml(parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
         ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
-        : `<input placeholder="Enter value" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
+        : `<input ${isDate ? 'type="date"' : 'placeholder="Enter value"'} class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
       <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(parameterName)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
     </div>
   `;
 }
 
-function attachUrineCultureEntry(holder, test, catalogue, canEdit) {
-  const cs = window.UrineCulture;
-  const combined = cs?.matchesCombined(test);
-  if ((!combined && !cs?.matches(test)) || test.is_outside) return false;
+function attachSputumSensitivity(panel, values, field, canEdit) {
+  const pairs = window.UrineCulture.sensitivityPairs(values);
+  panel.insertAdjacentHTML('beforeend', `
+    <div class="result-section-heading">Antibiotic sensitivity</div>
+    <small>Only rows with both fields filled and ticked will print.</small>
+    <div class="stack" data-sensitivity-rows></div>
+    ${canEdit ? '<button type="button" class="secondary-btn" data-add-antibiotic>Add antibiotic</button>' : ''}`);
+  const list = panel.querySelector('[data-sensitivity-rows]');
+  let nextId = 1;
+  function add(id, focus = false) {
+    nextId = Math.max(nextId, id + 1);
+    const row = document.createElement('div');
+    row.className = 'sputum-sensitivity-row';
+    row.innerHTML = field('Antibiotic ' + id) + field('Sensitivity ' + id);
+    if (canEdit) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'secondary-btn';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove antibiotic ' + id);
+      remove.addEventListener('click', () => row.remove());
+      row.append(remove);
+    }
+    list.append(row);
+    if (focus) {
+      attachParameterCalculations(row);
+      row.querySelectorAll('[data-value-bold]').forEach(input => {
+        input.setAttribute('aria-label', input.closest('[data-parameter-row]').dataset.parameterName);
+      });
+      row.querySelector('[data-value-bold]').focus();
+    }
+  }
+  for (const pair of pairs) add(pair.id);
+  if (!pairs.length && canEdit) add(1);
+  panel.querySelector('[data-add-antibiotic]')?.addEventListener('click', () => add(nextId, true));
+}
+
+function attachCultureEntry(holder, test, catalogue, canEdit) {
+  const cs = window.UrineCulture?.forTest(test);
+  if (!cs) return false;
+  const combined = window.UrineCulture.matchesCombined(test);
   const saved = test.results || [];
   const savedFormat = cs.formatOf(saved);
   if (combined && !Array.isArray(test.routine_parameters)) return false;
@@ -1980,8 +2018,8 @@ function attachUrineCultureEntry(holder, test, catalogue, canEdit) {
   if (!savedFormat && !canEdit) return false;
   holder.innerHTML = `
     ${combined ? '<div class="result-section-heading">Urine RE · Routine examination</div><div class="stack" data-routine-fields></div><div class="result-section-heading">Urine C/S · Culture and sensitivity</div>' : ''}
-    <label class="stack">Urine C/S report format
-      <select data-urine-cs-format ${canEdit ? '' : 'disabled'}>
+    <label class="stack">${cs.label} report format
+      <select data-culture-format="${cs.label}" ${canEdit ? '' : 'disabled'}>
         <option value="" ${legacy ? '' : 'disabled'}>${legacy ? 'Existing report' : 'Choose a format'}</option>
         <option>Growth</option><option>No growth</option>
       </select>
@@ -1999,7 +2037,7 @@ function attachUrineCultureEntry(holder, test, catalogue, canEdit) {
     attachUrineResultSuggestions(routine, re, canEdit);
     attachResultDefaults(routine, re.parameters, canEdit);
   }
-  const select = holder.querySelector('[data-urine-cs-format]');
+  const select = holder.querySelector('[data-culture-format]');
   const area = holder.querySelector('[data-culture-fields]');
   const drafts = new Map();
   function render(format) {
@@ -2019,7 +2057,9 @@ function attachUrineCultureEntry(holder, test, catalogue, canEdit) {
         .map(([parameter_name, value]) => ({ parameter_name, value }));
       const field = name => renderResultParameterField({ parameter_name: name, multiline: name === 'Culture Method' }, values);
       panel.innerHTML = template.fields.map(field).join('');
-      if (format === 'Growth') {
+      if (format === 'Growth' && cs.key === 'sputum') {
+        attachSputumSensitivity(panel, values, field, canEdit);
+      } else if (format === 'Growth') {
         const listId = holder.id + '-sensitivity';
         panel.insertAdjacentHTML('beforeend', `
           <div class="result-section-heading">Antibiotic sensitivity</div>
@@ -2050,18 +2090,18 @@ function attachUrineCultureEntry(holder, test, catalogue, canEdit) {
   return true;
 }
 
-function markUrineCultureSaved(form, parameters) {
+function markCultureSaved(form, parameters) {
   const warning = form.querySelector('[data-legacy-culture-warning]');
-  if (!warning || !window.UrineCulture.formatOf(parameters)) return;
-  const select = form.querySelector('[data-urine-cs-format]');
+  if (!warning || !(window.UrineCulture.formatOf(parameters) || window.UrineCulture.sputum.formatOf(parameters))) return;
+  const select = form.querySelector('[data-culture-format]');
   select.options[0].disabled = true;
   warning.textContent = 'The original report has been replaced. Only the selected format will be saved.';
 }
 
-function validateUrineCultureEntry(form) {
-  const choice = form.querySelector('[data-urine-cs-format]');
+function validateCultureEntry(form) {
+  const choice = form.querySelector('[data-culture-format]');
   if (choice && !choice.value && !form.querySelector('[data-legacy-culture-warning]')) {
-    throw new Error('Choose Growth or No growth for Urine C/S before saving.');
+    throw new Error(`Choose Growth or No growth for ${choice.dataset.cultureFormat} before saving.`);
   }
 }
 
@@ -2442,7 +2482,7 @@ function focusNextResultAfterSave(form, container, finalizeButton) {
   if (!form.isConnected || !container.contains(form)) return;
   const forms = Array.from(container.querySelectorAll('form[data-result-form]'));
   const index = forms.indexOf(form);
-  const entrySelector = '[data-urine-cs-format]:not([disabled]), [data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])';
+  const entrySelector = '[data-culture-format]:not([disabled]), [data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])';
   const later = forms.slice(index + 1).find(candidate => candidate.dataset.keyboardSaved !== 'true' && candidate.querySelector('button[type="submit"]:not([disabled])') && candidate.querySelector(entrySelector));
   const dirty = forms.find(candidate => candidate !== form && candidate.dataset.keyboardSavedSnapshot !== resultFormSnapshot(candidate) && candidate.querySelector('button[type="submit"]:not([disabled])'));
   const next = later || dirty;

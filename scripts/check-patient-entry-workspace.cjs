@@ -239,6 +239,31 @@ async function main() {
     user.permissions = ['enter_blood_results'];
     for (const page of ['technician.html', 'reception.html#results-entry']) {
       await win.loadURL(`http://127.0.0.1:${server.address().port}/${page}`);
+      const sputum = await win.webContents.executeJavaScript(`(async () => {
+        const tech = typeof loadPatientVisit === 'function';
+        const load = tech ? loadPatientVisit : loadResultsVisit;
+        const save = tech ? saveResultForm : saveResultsForm;
+        const test = { id: 11, test_id: 1, name: 'Sputum AFB (2 Days)', category:'Microbiology', status:'pending', results:[],
+          sputum_dates: {'Day 1 date':'2025-12-31','Day 2 date':'2026-01-01'} };
+        const parameters = ['Day 1 date','Day 1 result','Day 2 date','Day 2 result'].map(parameter_name => ({parameter_name}));
+        API.request = async (url, options) => {
+          if (url === '/api/visits/1') return { visit:{}, tests:[test] };
+          if (url.startsWith('/api/tests?')) return { tests:[{id:1, name:test.name, parameters}] };
+          if (url.endsWith('/results')) test.results = JSON.parse(options.body).parameters;
+          return {};
+        };
+        await load(1);
+        const fields = () => [...document.querySelectorAll('[data-result-form] [data-parameter-row] [data-value-bold]')];
+        const initial = fields().map(input => [input.type,input.value]);
+        fields()[1].value = 'First result';
+        fields()[2].value = '2026-01-03';
+        fields()[3].value = 'Second result';
+        await save(fields()[0].closest('form'));
+        await load(1);
+        return {initial, reopened: fields().map(input => input.value)};
+      })()`);
+      assert.deepEqual(sputum, {initial:[['date','2025-12-31'],['text',''],['date','2026-01-01'],['text','']],
+        reopened:['2025-12-31','First result','2026-01-03','Second result']});
       const culture = await win.webContents.executeJavaScript(`(async () => {
         const tech = typeof loadPatientVisit === 'function';
         const load = tech ? loadPatientVisit : loadResultsVisit;
@@ -251,7 +276,7 @@ async function main() {
           return {};
         };
         await load(1);
-        const select = () => document.querySelector('[data-urine-cs-format]');
+        const select = () => document.querySelector('[data-culture-format]');
         const form = () => select().closest('form');
         const set = value => { select().value = value; select().dispatchEvent(new Event('change', { bubbles:true })); };
         const field = name => form().querySelector('[data-parameter-name="' + name + '"] [data-value-bold]');
@@ -302,13 +327,35 @@ async function main() {
         test.status = 'reported';
         await load(1);
         result.final = [field('Colour').value, field('Colour').disabled, select().value, !!field('Organism Isolated')];
+        Object.assign(test, { name:'Sputum Culture & Sensitivity', code:'SPUTUMCS', results:[], status:'pending' });
+        await load(1);
+        set('Growth');
+        field('Organism Isolated').value = 'Sample';
+        field('Antibiotic 1').value = 'First';
+        field('Sensitivity 1').value = 'Result A';
+        const addRow = () => form().querySelector('[data-add-antibiotic]').click();
+        addRow();
+        addRow();
+        field('Antibiotic 3').value = 'Unfinished';
+        form().querySelectorAll('.sputum-sensitivity-row button')[1].click();
+        set('No growth');
+        result.sputumNoGrowth = [field('Impression').value, !!field('Antibiotic 1')];
+        set('Growth');
+        await save(form());
+        await load(1);
+        result.sputum = [field('Specimen').value, field('Antibiotic 1').value, field('Sensitivity 1').value,
+          !!field('Antibiotic 2'), field('Antibiotic 3').value, !!field('Amikacin (AK)')];
+        test.status = 'reported';
+        await load(1);
+        result.locked = field('Antibiotic 1').disabled && !form().querySelector('[data-add-antibiotic]');
         return result;
       })()`);
       assert.deepEqual(culture, {initial:'', visible:true, empty:37, noGrowth:true, saved:['Growth','Test entry','HS'], reopened:['No growth',true,'Edited statement',true,3],
         legacy:['Original finding', true, true, 'Original finding', true], requiresChoice:true, keptDraft:'Routine draft',
-        combined:['Routine draft','Growth','Combined test'], final:['Routine draft',true,'No growth',false]});
+        combined:['Routine draft','Growth','Combined test'], final:['Routine draft',true,'No growth',false],
+        sputumNoGrowth:['No growth.',false], sputum:['Sputum','First','Result A',false,'Unfinished',false], locked:true});
     }
-    console.log('Urine C/S selection, switching, saved values and finalized read-only fields passed in technician and reception workspaces.');
+    console.log('Urine and sputum C/S selection, switching, saved values and finalized read-only fields passed in technician and reception workspaces.');
   } finally { win.destroy(); server.close(); app.quit(); }
 }
 main().catch(error => { console.error(error); app.exit(1); });

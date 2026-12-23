@@ -33,17 +33,44 @@ async function getCombinedRoutineParameters(saved = []) {
   return fields;
 }
 
-// Sample values belong exclusively to the catalogue preview routes.
-async function prepareCombinedUrinePreview(tests) {
-  for (const test of tests) {
-    if (!cs.matchesCombined(test) || String(test.report_body || '').trim()) continue;
-    const routine = await getCombinedRoutineParameters();
-    const sample = { [cs.marker]: 'Growth', Specimen: 'Urine', 'Organism Isolated': 'Sample organism', 'Colony Count': '\u2014' };
-    test.parameters = [
-      ...routine.map(p => ({ ...p, value: '\u2014' })),
-      ...cs.schema('Growth').map(p => ({ ...p, value: sample[p.parameter_name] || '' })),
-    ];
+// Use the same explicit format and fields as result entry. These example
+// values are for catalogue previews only, never patient entry defaults.
+function cultureSampleRows(format, profile = cs) {
+  const sample = { ...profile.templates[format].text, [profile.marker]: format };
+  if (format === 'Growth') {
+    sample['Organism Isolated'] = 'Sample organism';
+    sample['Colony Count'] = '12,345';
+    Object.assign(sample, profile.key === 'sputum' ? {
+      'Antibiotic 1': 'Sample antibiotic A', 'Sensitivity 1': 'Sample result A',
+      'Antibiotic 2': 'Sample antibiotic B', 'Sensitivity 2': 'Sample result B',
+    } : {
+      'Amikacin (AK)': 'HS', 'Cefixime (SF)': 'MS', 'Meropenem (MP)': 'R',
+    });
   }
+  const rows = Object.keys(sample).map(parameter_name => ({ parameter_name }));
+  return profile.schema(format, rows).map(p => ({ ...p, value: sample[p.parameter_name] || '' }));
 }
 
-module.exports = { getCombinedRoutineParameters, prepareCombinedUrinePreview };
+async function prepareCulturePreviewTests(tests) {
+  const previews = [];
+  for (const test of tests) {
+    const profile = cs.forTest(test);
+    if (!profile || String(test.report_body || '').trim()) {
+      previews.push(test);
+    } else if (cs.matchesCombined(test)) {
+      const routine = await getCombinedRoutineParameters();
+      previews.push({ ...test, parameters: [
+        ...routine.map(p => ({ ...p, value: '\u2014' })),
+        ...cultureSampleRows('Growth'),
+      ] });
+    } else {
+      // Both alternatives share one printable sample and one QR link.
+      for (const format of ['Growth', 'No growth']) {
+        previews.push({ ...test, parameters: cultureSampleRows(format, profile) });
+      }
+    }
+  }
+  return previews;
+}
+
+module.exports = { getCombinedRoutineParameters, prepareCulturePreviewTests };

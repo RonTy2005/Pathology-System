@@ -11,7 +11,7 @@ const { getTestReportPreviewUrl } = require("../utils/patientPortal");
 const { getBundleComponentTests } = require("../services/testBundleService");
 const { getFallbackReportParameters } = require("../services/reportSchemaService");
 const { filterUrineRoutineSampleParameters } = require('../utils/urineRoutinePreview');
-const { prepareCombinedUrinePreview } = require('../services/combinedUrineService');
+const { prepareCulturePreviewTests } = require('../services/combinedUrineService');
 const { getCellReportPreviewValue } = require("../services/cellReportService");
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
@@ -220,7 +220,6 @@ testRouter.post(
     try {
       const test = buildUnsavedTestPreview(req.body);
       test.parameters = filterUrineRoutineSampleParameters(test, test.parameters);
-      await prepareCombinedUrinePreview([test]);
       if (isBillingOnlyTest(test)) return res.status(400).json({ message: BILLING_ONLY_MESSAGE });
       const businessSettings = await getBusinessSettings({ includeLetterhead: true, includeReportDoctorSignature: true });
       const mockReportData = {
@@ -245,7 +244,7 @@ testRouter.post(
           specialization: "General Physician",
         },
         associate: null,
-        tests: [test],
+        tests: await prepareCulturePreviewTests([test]),
       };
 
       res.type("html");
@@ -831,7 +830,9 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
       : req.query.letterhead === "1"
         ? true
         : businessSettings.defaultReportIncludesLetterhead;
-    if (!String(test.report_body || '').trim()) await prepareCombinedUrinePreview(mockReportData.tests);
+    if (!String(test.report_body || '').trim()) {
+      mockReportData.tests = await prepareCulturePreviewTests(mockReportData.tests);
+    }
     const previewData = {
       ...mockReportData,
       isPreview: true,

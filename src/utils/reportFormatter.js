@@ -1,6 +1,7 @@
 const { getCbcHeading, getCbcParameters, getCbcVariant } = require("../config/cbc");
 const { supplementReportHtml } = require("../services/reportContentService");
 const urineCulture = require("../../frontend/scripts/urineCulture");
+const { sputumAfbDays, dailyFields, sputumDates } = require("../config/sputumAfb");
 const { appendAdditionalReportText, joinAdditionalReportTexts } = require("./reportAdditionalText");
 const { buildQrCodeDataUrl } = require("./qrCode");
 const { getCombinationDefinition } = require("../services/reportCombinationRepair");
@@ -1679,12 +1680,21 @@ function isHbdhTest(test) {
   return ["hbdhldh1", "hbdh", "alphahydroxybutyratedehydrogenase", "hydroxybutyratedehydrogenase", "ldh1"].includes(name);
 }
 
+function usesScreeningTable(test) {
+  return isHivIAndIiTest(test)
+    || (isHcvRapidScreeningTest(test) && !isHcvTotalAntibodyTest(test) && !isHepatitisCRnaPcrQuantitativeTest(test))
+    || (isHbsAgTest(test) && !isHbsAgQuantitativeTest(test) && !isHepatitisBViralDnaQualitativeTest(test));
+}
+
 function isHcvRapidScreeningTest(test) {
   if (isHcvTotalAntibodyTest(test)) return true;
   if (isHepatitisCRnaPcrQuantitativeTest(test)) return true;
   const name = normalizeParameterName(test?.name);
   const code = normalizeParameterName(test?.code);
-  return code === "hcv3176" || code === "ant4369" || code === "hcvrapid" || ((name.includes("hcv") || name.includes("hepatitisc")) && (name.includes("rapid") || name.includes("card"))) || name === "antihcvantibody";
+  return code === "hcv3176" || code === "ant4369" || code === "hcvrapid" || ((name.includes("hcv") || name.includes("hepatitisc")) && (name.includes("rapid") || name.includes("card")))
+    || ["antihcvantibody", "hcvtest", "hepatitiscvirushcvtest"].includes(name)
+    || (["antihcv", "hcv", "hepatitiscvirus", "hepatitiscvirushcv"].includes(name)
+      && (test.parameters || []).some(p => normalizeParameterName(p.parameter_name).startsWith("hcvrapidscreeningtest")));
 }
 
 function isHepatitisCRnaPcrQuantitativeTest(test) {
@@ -1713,7 +1723,7 @@ function isHbsAgTest(test) {
   if (isHepatitisBViralDnaQualitativeTest(test)) return true;
   const name = normalizeParameterName(test?.name);
   const code = normalizeParameterName(test?.code);
-  return code === "hbsag" || name === "hbsag" || (name.includes("hepatitisbsurfaceantigen") && !name.includes("profile"));
+  return code === "hbsag" || name === "hbsag" || name === "hbsagtest" || (name.includes("hepatitisbsurfaceantigen") && !name.includes("profile"));
 }
 
 function isHepatitisBViralDnaQualitativeTest(test) {
@@ -1789,11 +1799,11 @@ function isMantouxTest(test) {
 function isHiv12ScreeningTest(test) {
   const name = normalizeParameterName(test?.name);
   const code = normalizeParameterName(test?.code);
-  return code === "hiv12screen" || name === "hiviii" || name.includes("hiv12antibodiesscreening") || name.includes("hiv1and2antibodies");
+  return code === "hiv12screen" || isHivIAndIiTest(test) || name.includes("hiv12antibodiesscreening") || name.includes("hiv1and2antibodies");
 }
 
 function isHivIAndIiTest(test) {
-  return normalizeParameterName(test?.name) === "hiviii";
+  return ["hiviii", "hiviiiscreening"].includes(normalizeParameterName(test?.name));
 }
 
 function isAntiBTitreTest(test) {
@@ -4213,12 +4223,6 @@ function buildBloodGroupReportBody(test) {
         </tr>
       </thead>
       <tbody>
-        <tr class="blood-group-sample-row">
-          <td><strong>Sample Type</strong></td>
-          <td>Blood (2 ml)</td>
-          <td>1 hr (Normal: 1 - 2 hrs)</td>
-          <td>&nbsp;</td>
-        </tr>
         <tr class="blood-group-section"><td colspan="4">Blood Group, ABO &amp; Rh Typing</td></tr>
         <tr>
           <td><strong>ABO Group</strong><div class="blood-group-method">Erythrocyte Magnetized Technology</div></td>
@@ -10505,6 +10509,29 @@ function buildFungusKohPreparationReportBody(test) {
   `;
 }
 
+function buildDailySputumAfbBody(test, days, reportData) {
+  const fields = new Map((test.parameters || []).map(p => [normalizeParameterName(p.parameter_name), p]));
+  const visible = p => p?.include_in_report !== 0 && p?.include_in_report !== false;
+  const previewDates = reportData.isPreview ? sputumDates(days, reportData.visit.created_at) : {};
+  const displayValue = (field, example) => {
+    const value = String(field?.value ?? "").trim();
+    return reportData.isPreview && ["", "Normal", "Sample value"].includes(value) ? example : value;
+  };
+  const rows = dailyFields(days).map(({ date, result }) => {
+    const dateField = fields.get(normalizeParameterName(date));
+    const resultField = fields.get(normalizeParameterName(result));
+    if (!visible(resultField)) return "";
+    const rawDate = displayValue(dateField, previewDates[date] || "");
+    const shownDate = rawDate.replace(/^(\d{2})(\d{2})-(\d{2})-(\d{2})$/, "$4.$3.$2");
+    const finding = escapeHtml(displayValue(resultField, "A.F.B Not Found.") || "—").replace(/\r?\n/g, "<br />");
+    return `<tr><td>${visible(dateField) ? escapeHtml(shownDate) : ""}</td>
+      <th scope="row">SPUTUM FOR A.F.B</th><td>–</td>
+      <td>${resultField?.value_bold ? `<strong>${finding}</strong>` : finding}</td></tr>`;
+  }).join("");
+  return `<table class="results-table daily-sputum" data-report-content="sputum-afb-${days}d"><tbody>${rows}</tbody></table>
+    <div class="single-analyte-notes daily-sputum-notes"><strong>Comments:</strong> Please correlate with the clinical conditions.</div>`;
+}
+
 function buildSputumAfbReportBody(test) {
   const valueFor = (aliases, fallback = "-") => {
     const parameter = findReportParameter(test, aliases) || {};
@@ -10926,40 +10953,59 @@ function buildAfbCultureSensitivityReportBody(test) {
   `;
 }
 
-function buildUrineCultureBody(test, format) {
-  const fields = new Map(test.parameters.map(row => [row.parameter_name, row]));
-  const visible = name => ![0, false].includes(fields.get(name)?.include_in_report);
+function buildCultureSensitivityBody(test, format, profile) {
+  // Match the first normalized name, just as the result-entry form does.
+  const fields = new Map();
+  for (const row of test.parameters) {
+    const key = normalizeParameterName(row.parameter_name);
+    if (!fields.has(key)) fields.set(key, row);
+  }
+  const field = name => fields.get(normalizeParameterName(name));
+  const visible = name => ![0, false].includes(field(name)?.include_in_report);
   const value = name => {
-    const row = fields.get(name);
+    const row = field(name);
     if (!visible(name)) return "";
     const text = escapeHtml(String(row?.value ?? "").trim()).replace(/\r?\n/g, "<br />");
-    return row?.value_bold ? `<strong>${text}</strong>` : text;
+    return text && row?.value_bold ? `<strong>${text}</strong>` : text;
   };
-  const detail = (label, text) => text
-    ? `<div class="cs-detail"><b>${label}</b><span>${text}</span></div>` : "";
-  const specimen = detail("Specimen", value("Specimen"));
+  const specimen = value("Specimen");
   if (format === "No growth") {
-    return `<div class="cs-findings" data-report-content="urine-cs-no-growth">${specimen}
+    return `<div class="cs-findings" data-report-content="${profile.key}-cs-no-growth">
+      ${specimen ? `<div class="cs-detail"><b>Specimen</b><span>${specimen}</span></div>` : ""}
       <p class="cs-impression">${value("Impression")}</p>
       <p class="cs-note">Please Correlate With Clinical Condition</p></div>`;
   }
   const organism = value("Organism Isolated");
   const method = value("Culture Method");
   const count = value("Colony Count");
-  const columns = urineCulture.columns.map(column => column.filter(visible));
+  const detail = (label, text) => text
+    ? `<tr><th scope="row">${label}</th><td>${text}</td></tr>` : "";
+  const findings = `
+    <table class="cs-findings cs-growth-details" data-report-content="${profile.key}-cs-growth"><tbody>
+      ${detail("Specimen", specimen)}
+      ${detail("Impression", organism && `Culture shows the growth of <b><u>${organism}</u></b>${method ? ' on ' + method : ''}.`)}
+      ${detail("Colony Count", count && `<b>${count}</b>`)}
+    </tbody></table>`;
+  if (profile.key === "sputum") {
+    const rows = urineCulture.sensitivityPairs(test.parameters).map(pair => {
+      const name = value(pair.name);
+      const result = value(pair.result);
+      return name && result ? `<tr><td>${name}</td><td>${result}</td></tr>` : "";
+    }).join("");
+    if (!rows) return findings;
+    return findings + `<table class="cs-sensitivity sputum-sensitivity">
+      <thead><tr><th>Antibiotic</th><th>Sensitivity</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  }
+  const columns = profile.columns.map(column => column.filter(visible));
   const cell = name => name ? `<td>${escapeHtml(name)}</td><td>${value(name)}</td>` : '<td></td><td></td>';
   const rows = Array.from({ length: Math.max(...columns.map(column => column.length)) },
     (_, i) => `<tr>${cell(columns[0][i])}${cell(columns[1][i])}</tr>`).join("");
-  return `
-    <div class="cs-findings" data-report-content="urine-cs-growth">
-      ${specimen}
-      ${detail("Impression", organism && `Culture shows the growth of <b><u>${organism}</u></b>${method ? ' on ' + method : ''}.`)}
-      ${detail("Colony Count", count && `Colony count is <b>${count}</b>`)}
-    </div>
+  return findings + `
     ${rows ? `<table class="cs-sensitivity">
       <thead><tr><th>Antibiotic</th><th>Sensitivity</th><th>Antibiotic</th><th>Sensitivity</th></tr></thead>
       <tbody>${rows}</tbody>
-    </table><div class="cs-note">${escapeHtml(urineCulture.legend)}</div>` : ""}`;
+    </table><div class="cs-note">${escapeHtml(profile.legend)}</div>` : ""}`;
 }
 
 function buildCultureReportBody(test, { cultureName, aliases }) {
@@ -16770,31 +16816,21 @@ function buildHepatitisCRnaPcrQuantitativeReportBody(test) {
 function buildHcvRapidScreeningReportBody(test) {
   if (isHepatitisCRnaPcrQuantitativeTest(test)) return buildHepatitisCRnaPcrQuantitativeReportBody(test);
   if (isHcvTotalAntibodyTest(test)) return buildHcvTotalAntibodyReportBody(test);
-  const aliases = ["HCV Rapid Screening Test, Serum", "HCV Rapid", "HCV Antibody", "Anti HCV Antibody", "Anti HCV", "Result"];
-  return `
-    ${buildInfectiousResultTable({
-      test,
-      investigation: "HCV RAPID SCREENING TEST, SERUM",
-      aliases,
-      method: "ICT",
-      resultMarkup: (value) => `<span class="${getQualitativeResultStatus(value)?.className || ""}">${escapeHtml(value)}</span>`,
+  return `${buildScreeningTable(test, {
+      kind: "hcv-rapid",
+      label: "HCV antibody screen",
+      aliases: ["HCV Rapid Screening Test, Serum", "HCV Rapid Screening Test", "HCV Rapid", "HCV Antibody", "Anti HCV Antibody", "Anti HCV", "HCV", "HCV Result", "Result"],
+      reference: "Non-Reactive",
+      defaultMethod: "Rapid card test",
     })}
-    <div class="single-analyte-heading">Interpretation:</div>
-    <table class="infectious-interpretation-table"><thead><tr><th>Results</th><th>Remarks</th></tr></thead><tbody><tr><td><strong>Reactive</strong></td><td>Indicates presence of antibodies to Hepatitis C virus</td></tr><tr><td><strong>Non-Reactive</strong></td><td>Indicates absence of antibodies to Hepatitis C virus</td></tr></tbody></table>
-    <div class="single-analyte-notes infectious-notes">
-      <p><strong>* It is recommended to confirm all reactive results with the HCV antibody confirmatory test (S314)*</strong></p>
-      <div class="report-note-heading">Note:</div>
-      <ol>
-        <li>Reactive test result indicates presence of Hepatitis C virus infection. It cannot differentiate between the stages of Hepatitis C viral infection nor used to monitor the efficacy of treatment.</li>
-        <li>Non-Reactive test result indicates Hepatitis C virus infection is unlikely.</li>
-        <li>False positive results may be observed in patients receiving mouse monoclonal antibodies, on heparin therapy, on biotin supplements for diagnosis or therapy or presence of heterophilic antibodies in serum.</li>
-        <li>False negative reaction may be due to processing of sample collected early in the course of disease, Prozone phenomenon, Immunosuppression &amp; Immuno-incompetence.</li>
-        <li>Test conducted on serum.</li>
-      </ol>
-      <div class="report-note-heading">Uses:</div>
-      <ol><li>To diagnose suspected HCV infection in risk group.</li><li>Prenatal Screening of pregnant women and pre surgical/interventional procedures work up.</li></ol>
-    </div>
-  `;
+    <div class="single-analyte-notes report-template-notes hcv-rapid-notes">
+      <div class="report-note-heading">Interpretation note :</div>
+      <ul>
+        <li>A reactive HCV antibody screen may reflect current or past infection, or a false-positive result.</li>
+        <li>HCV RNA testing is needed to determine whether infection is current.</li>
+        <li>A non-reactive result may occur early in infection. If recent exposure is suspected, test for HCV RNA.</li>
+      </ul>
+    </div>`;
 }
 
 function buildHcvAntibodyIggReportBody(test) {
@@ -16874,35 +16910,21 @@ function buildHepatitisBViralDnaQualitativeReportBody(test) {
 function buildHbsAgReportBody(test) {
   if (isHepatitisBViralDnaQualitativeTest(test)) return buildHepatitisBViralDnaQualitativeReportBody(test);
   if (isHbsAgQuantitativeTest(test)) return buildHbsAgQuantitativeReportBody(test);
-  const aliases = ["HBsAg, Serum", "HBsAg", "Hepatitis B Surface Antigen", "Result"];
-  return `
-    ${buildInfectiousResultTable({
-      test,
-      investigation: "HBsAg, SERUM",
-      aliases,
-      method: "CMIA",
-      referenceMarkup: "Reactive / Non Reactive",
-      resultMarkup: (value) => `<span class="${getQualitativeResultStatus(value)?.className || ""}">${escapeHtml(value)}</span>`,
+  return `${buildScreeningTable(test, {
+      kind: "hbsag",
+      label: "HBsAg screen",
+      aliases: ["HBsAg, Serum", "HBsAg", "Hepatitis B Surface Antigen", "Hepatitis B Surface Antigen (HBsAg)", "HBsAg Result", "Result"],
+      reference: "Reactive / Non Reactive",
+      defaultMethod: "Rapid card test",
     })}
-    <div class="single-analyte-notes infectious-notes">
-      <div class="report-note-heading">Note:</div>
-      <ol>
-        <li>All Reactive results are tested additionally by Specific antibody Neutralization assay . For further confirmation Molecular assays are recommended</li>
-        <li>Discrepant results may be observed during pregnancy, patients receiving mouse monoclonal antibodies for diagnosis or therapy &amp; mutant forms of HBsAg</li>
-        <li>For diagnostic purposes, results should be used in conjunction with clinical history and other hepatitis markers for Acute or Chronic infection</li>
-        <li>For monitoring HBsAg levels, Quantitative HBsAg assay is recommended</li>
-      </ol>
-      <div class="report-note-heading">Comment :</div>
-      <p>Hepatitis B Virus ( HBV) is a member of the Hepadna virus family causing infections of the liver with extremely variable clinical features. Hepatitis B is transmitted primarily by body fluids especially serum and also spread effectively sexually and from mother to baby. In most individuals HBV hepatitis is self limiting, but 1-2% normal adolescents and adults develop Chronic Hepatitis. Frequency of chronic HBV infection is 5-10% in immunocompromised patients and 80% in neonates. The initial serological marker of acute infection is HBsAg which typically appears 2-3 months after infection and disappears 12-20 weeks after onset of symptoms. Persistence of HBsAg for more than six months indicates development of carrier state or Chronic liver disease.</p>
-      <div class="report-note-heading">Uses :</div>
+    <div class="single-analyte-notes report-template-notes hbsag-notes">
+      <div class="report-note-heading">Interpretation note :</div>
       <ul>
-        <li>Routine screening of blood and blood products to prevent transmission of Hepatitis B virus (HBV) to recipients</li>
-        <li>To diagnose suspected HBV infection and monitor the status of infected individuals</li>
-        <li>To evaluate the efficacy of antiviral drugs</li>
-        <li>For Prenatal Screening of pregnant women</li>
+        <li>A reactive HBsAg screen may indicate hepatitis B infection. Follow the laboratory&rsquo;s confirmation procedure.</li>
+        <li>HBsAg alone cannot distinguish acute from chronic infection.</li>
+        <li>Interpret with the clinical history, vaccination history and other hepatitis B markers, including anti-HBs and total anti-HBc.</li>
       </ul>
-    </div>
-  `;
+    </div>`;
 }
 
 function buildHbsAgQuantitativeReportBody(test) {
@@ -17237,20 +17259,54 @@ function buildHiv12ScreeningReportBody(test) {
   `;
 }
 
-function buildHivIAndIiReportBody(test) {
-  const field = aliases => findReportParameter(test, aliases) || {};
-  const value = parameter => String(parameter?.value ?? "").trim();
-  const result = field(["HIV 1 & 2 Result", "HIV I & II", "HIV 1 / 2", "Final Result", "Result"]);
+function buildScreeningTable(test, { kind, label, aliases, reference, defaultMethod }) {
+  // Prefer a test-specific field over a generic "Result", never a partial match.
+  const field = aliases => {
+    for (const alias of aliases) {
+      const name = normalizeParameterName(alias);
+      const match = (test.parameters || []).find(p => normalizeParameterName(p.parameter_name) === name);
+      if (match) return match;
+    }
+    return {};
+  };
+  const specimen = field(["Specimen", "Specimen Type", "Sample Type"]);
+  const result = field([label, ...aliases]);
+  const method = field(["Assay / Method", "Method", "Assay", "Method / Platform"]);
   const rows = [
-    ["HIV-1 / HIV-2 screen", result, "Laboratory-validated qualitative interpretation", ""],
-    ["Assay / method", field(["Assay / Method", "Method", "Assay"]), "State the assay or platform used", ""],
-    ["HIV-1/HIV-2 antigen/antibody screen, if performed", field(["HIV-1/HIV-2 Antigen/Antibody Screen, if performed", "HIV Ag/Ab Screen", "Antigen/Antibody Screen"]), "Report only if performed", ""],
-    ["HIV-1/HIV-2 antibody differentiation, if performed", field(["HIV-1/HIV-2 Antibody Differentiation, if performed", "HIV Antibody Differentiation"]), "Report only if performed", ""],
-    ["HIV nucleic acid test, if performed", field(["HIV Nucleic Acid Test, if performed", "HIV RNA", "HIV NAT"]), "Report only if performed", ""],
-    ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
+    ["Specimen", specimen, "Specimen type accepted by the validated assay", String(test.sample_type || "").trim() || "Serum"],
+    [label, result, reference, "-"],
+    ["Assay / method", method, "State the assay or platform used", defaultMethod || "-"],
   ];
-  const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hiv-i-ii-table" data-report-content="hiv-i-ii"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HIV I &amp; II SCREENING</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Specimen type accepted by the validated assay</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hiv-i-ii-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive screening result is preliminary and requires testing with the laboratory&rsquo;s validated supplemental HIV diagnostic algorithm.</li><li>Where a reactive screening result has a negative or indeterminate differentiation result, nucleic-acid testing is used to resolve possible acute infection.</li><li>A non-reactive result does not exclude very recent infection; assess exposure timing and use the appropriate validated test when acute infection is suspected.</li></ul></div>`;
+  return `<table class="results-table ${kind}-table" data-report-content="${kind}">
+    <thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead>
+    <tbody>${rows.filter(([, p]) => p.include_in_report !== 0 && p.include_in_report !== false)
+      .map(([label, p, note, fallback]) => {
+        const raw = String(p.value ?? "").trim() || fallback;
+        const text = escapeHtml(raw).replace(/\r?\n/g, "<br />");
+        const status = p === result && kind !== "hiv-i-ii" && getQualitativeResultStatus(raw.replace(/non\s+reactive/i, "non-reactive"));
+        const value = status ? `<span class="${status.className}">${text}</span>` : text;
+        const noteText = escapeHtml(reportReference(p, note));
+        const unit = /^result$/i.test(String(p.unit || "").trim()) ? "" : p.unit || "";
+        const cells = p === specimen ? `<td colspan="2">${noteText}</td>` : `<td>${noteText}</td><td>${escapeHtml(unit)}</td>`;
+        return `<tr${p === specimen ? ' class="single-analyte-sample-row"' : ''}><td><strong>${escapeHtml(label)}</strong></td><td>${value}</td>${cells}</tr>`;
+      }).join("")}</tbody></table>`;
+}
+
+function buildHivIAndIiReportBody(test) {
+  return `${buildScreeningTable(test, {
+      kind: "hiv-i-ii",
+      label: "HIV-1 / HIV-2 screen",
+      aliases: ["HIV 1 & 2 Result", "HIV I & II", "HIV 1 / 2", "HIV 1 & 2 Screen", "Final Result", "Result"],
+      reference: "Laboratory-validated qualitative interpretation",
+    })}
+    <div class="single-analyte-notes report-template-notes hiv-i-ii-notes">
+      <div class="report-note-heading">Interpretation note :</div>
+      <ul>
+        <li>A reactive screening result is preliminary and requires testing with the laboratory&rsquo;s validated supplemental HIV diagnostic algorithm.</li>
+        <li>Where a reactive screening result has a negative or indeterminate differentiation result, nucleic-acid testing is used to resolve possible acute infection.</li>
+        <li>A non-reactive result does not exclude very recent infection; assess exposure timing and use the appropriate validated test when acute infection is suspected.</li>
+      </ul>
+    </div>`;
 }
 
 function buildReferenceRangeAnalyteReportBody(test, {
@@ -22488,9 +22544,11 @@ function buildReportHtml(reportData) {
   const groupBStrepTest = singleTest && isGroupBStrepTest(singleTest) ? singleTest : null;
   const fungusKohPreparationTest = singleTest && isFungusKohPreparationTest(singleTest) ? singleTest : null;
   const sputumAfbTest = singleTest && isSputumAfbTest(singleTest) ? singleTest : null;
+  const sputumDays = singleTest && !String(singleTest.report_body || "").trim() && sputumAfbDays(singleTest);
   const stoolCultureTest = singleTest && isStoolCultureTest(singleTest) ? singleTest : null;
   const urineReCultureSensitivityTest = singleTest && isUrineReCultureSensitivityTest(singleTest) && !String(singleTest.report_body || "").trim() ? singleTest : null;
-  const cultureFormat = urineCulture.matches(singleTest) && urineCulture.formatOf(singleTest.parameters);
+  const cultureProfile = urineCulture.forTest(singleTest);
+  const cultureFormat = cultureProfile?.formatOf(singleTest.parameters);
   const malariaParasiteIdentificationTest = singleTest && isMalariaParasiteIdentificationTest(singleTest) ? singleTest : null;
   const mycobacteriumCombinedPanelTest = singleTest && isMycobacteriumCombinedPanelTest(singleTest) ? singleTest : null;
   const ovaAndParasiteTest = singleTest && isOvaAndParasiteTest(singleTest) ? singleTest : null;
@@ -22634,7 +22692,12 @@ function buildReportHtml(reportData) {
 
   const testTitle = reportData.tests.length > 0 
     ? reportData.tests.map(t => {
-        if (cultureFormat) return urineCulture.templates[cultureFormat].title;
+        if (sputumDays) return "REPORT";
+        if (cultureFormat) {
+          const title = cultureProfile.key === "sputum" && getAdditionalProfileReportKind(t) === "sputum-culture-non-afb"
+            ? "Sputum Culture (Non AFB)" : escapeHtml(cultureProfile.templates[cultureFormat].title);
+          return reportData.isPreview ? title + " — " + cultureFormat + " sample" : title;
+        }
         if (getCombinationDefinition(t)) return escapeHtml(t.name);
         if (getCellReportDefinition(t)) return escapeHtml(t.name);
         const name = t.name.toUpperCase();
@@ -23421,7 +23484,18 @@ function buildReportHtml(reportData) {
           text-decoration: underline;
         }
         
+        table.results-table.daily-sputum { width: 92%; margin: 32px auto 54px; table-layout: fixed; }
+        table.results-table.daily-sputum :is(th, td) { border: 0; padding: 10px 4px; font-size: 16px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+        table.results-table.daily-sputum th { width: 32%; text-decoration: underline; }
+        table.results-table.daily-sputum td:first-child { width: 20%; }
+        table.results-table.daily-sputum td:nth-child(3) { width: 5%; }
+        .single-analyte-notes.daily-sputum-notes { font-size: 14px; }
         .cs-findings { margin: 14px 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+        .cs-growth-details { width: 100%; table-layout: fixed; border-collapse: collapse; }
+        .cs-growth-details tr { break-inside: avoid; }
+        .cs-growth-details th, .cs-growth-details td { text-align: left; vertical-align: top; padding: 3px 0; }
+        .cs-growth-details th { width: 21%; padding-right: 12px; }
+        .cs-growth-details th::after { content: ":"; float: right; }
         .cs-detail { display: grid; grid-template-columns: 21% 1fr; gap: 12px; margin-bottom: 6px; }
         .cs-detail > b:first-child::after { content: ":"; float: right; }
         .cs-impression { text-align: center; margin: 20px auto; max-width: 92%; font-size: 18px; }
@@ -23429,6 +23503,8 @@ function buildReportHtml(reportData) {
         .cs-sensitivity th { border-block: 1px solid; padding: 5px; text-align: left; }
         .cs-sensitivity td { padding: 2px 5px; border-bottom: 1px solid #ddd; }
         .cs-sensitivity :is(th,td):nth-child(even) { width: 15%; text-align: center; font-weight: bold; }
+        .cs-sensitivity.sputum-sensitivity :is(th,td):nth-child(even) { width: 45%; }
+        .sputum-sensitivity td { padding: 6px 5px; }
         .cs-sensitivity :is(th,td):nth-child(3) { border-left: 1px solid #aaa; padding-left: 12px; }
         .cs-note { text-align: center; font-size: 13px; font-weight: 600; margin: 10px 0; }
         table.results-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
@@ -23629,7 +23705,6 @@ function buildReportHtml(reportData) {
         .blood-group-table { margin-bottom: 7px; }
         .blood-group-table td { font-size: 10px; line-height: 1.1; padding: 3px; }
         .blood-group-table th { font-size: 10.5px; line-height: 1.08; padding: 3px; }
-        .blood-group-sample-row td { padding-top: 4px !important; padding-bottom: 4px !important; }
         .blood-group-section td { font-weight: bold; text-transform: uppercase; padding-top: 5px !important; padding-bottom: 2px !important; }
         .blood-group-method { font-size: 8px; line-height: 1; color: #333; font-weight: normal; margin-top: 1px; }
         .blood-group-notes { font-size: 10px; line-height: 1.12; margin: 5px 5px 3px; }
@@ -24308,7 +24383,7 @@ function buildReportHtml(reportData) {
 
         <div class="test-title">${testTitle}</div>
 
-        ${cultureFormat ? buildUrineCultureBody(singleTest, cultureFormat) : !reportData._renderUnfilteredTemplate && !(reportData.tests.length === 1 && isUrineRoutineTest(reportData.tests[0]) && !String(reportData.tests[0].report_body || "").trim()) && !(reportData.tests.length === 1 && getCbcVariant(reportData.tests[0].name) === 'standard' && !String(reportData.tests[0].report_body || '').trim()) && reportData.tests.some(test => (test.parameters || []).some(parameter => parameter.include_in_report === 0 || parameter.include_in_report === false)) ? buildSelectedParameterReportBody(reportData.tests) + buildSelectedParameterDescriptions(reportData) : urineReCultureSensitivityTest ? buildUrineReCultureSensitivityReportBody(urineReCultureSensitivityTest) : gndCultureTest ? buildGndCultureReportBody(gndCultureTest) : cDiffToxinTest ? buildClostridioidesDifficileToxinReportBody(cDiffToxinTest) : totalCholesterolTest ? buildTotalCholesterolReportBody(totalCholesterolTest) : urineChloride24HourTest ? build24HourUrineChlorideReportBody(urineChloride24HourTest) : serumChlorideTest ? buildSerumChlorideReportBody(serumChlorideTest) : randomUrineChlorideTest ? buildRandomUrineChlorideReportBody(randomUrineChlorideTest) : chlamydiaAntigenTest ? buildChlamydiaAntigenReportBody(chlamydiaAntigenTest) : chlamydiaAntibodyIggIgmTest ? buildChlamydiaAntibodyIggIgmReportBody(chlamydiaAntibodyIggIgmTest) : chikungunyaIgmTest ? buildChikungunyaIgmReportBody(chikungunyaIgmTest) : chikungunyaIggTest ? buildChikungunyaIggReportBody(chikungunyaIggTest) : cervicalSwabAfbStainTest ? buildCervicalSwabAfbStainReportBody(cervicalSwabAfbStainTest) : cervicalSwabGramStainTest ? buildCervicalSwabGramStainReportBody(cervicalSwabGramStainTest) : cervicalPapSmearTest ? buildCervicalPapSmearReportBody(cervicalPapSmearTest) : bronchialPapTest ? buildBronchialPapCytologyReportBody(bronchialPapTest) : beta2GlycoproteinPanelTest ? buildBeta2GlycoproteinPanelReportBody(beta2GlycoproteinPanelTest) : toxoplasmaAntibodiesPanelTest ? buildToxoplasmaAntibodiesPanelReportBody(toxoplasmaAntibodiesPanelTest) : torchProfileTest ? buildTorchProfileReportBody(torchProfileTest) : tnfAlphaTest ? buildTnfAlphaReportBody(tnfAlphaTest) : rheumatoidFactorTest ? buildRheumatoidFactorReportBody(rheumatoidFactorTest) : asoTiterTest ? buildAsoTiterReportBody(asoTiterTest) : hsCrpTest ? buildHsCrpReportBody(hsCrpTest) : typhidotTest ? buildTyphidotReportBody(typhidotTest) : vdrlTest ? buildVdrlReportBody(vdrlTest) : havIggTest ? buildHavIggReportBody(havIggTest) : havIgmTest ? buildHavIgmReportBody(havIgmTest) : hcvRapidScreeningTest ? buildHcvRapidScreeningReportBody(hcvRapidScreeningTest) : rtPcrTest ? buildRtPcrReportBody(rtPcrTest) : tpmtTest ? buildTpmtGenotypingReportBody(tpmtTest) : cysticFibrosisNewbornTest ? buildCysticFibrosisNewbornScreenReportBody(cysticFibrosisNewbornTest) : kftTest ? buildKftReportBody(kftTest) : factorIiTest ? buildFactorIiReportBody(factorIiTest) : karyotypeTest ? buildKaryotypeReportBody(karyotypeTest) : lipidProfileTest ? buildLipidProfileReportBody(lipidProfileTest) : lftTest ? buildLftReportBody(lftTest) : hba1cTest ? buildHba1cReportBody(hba1cTest) : vitaminDTest ? buildVitaminDReportBody(vitaminDTest) : vitaminCTest ? buildVitaminCReportBody(vitaminCTest) : vitaminB12Test ? buildVitaminB12ReportBody(vitaminB12Test) : randomBloodSugarTest ? buildRandomBloodSugarReportBody(randomBloodSugarTest) : fastingBloodSugarTest ? buildFastingBloodSugarTest(fastingBloodSugarTest) : bTypeNatriureticPeptideTest ? buildBTypeNatriureticPeptideReportBody(bTypeNatriureticPeptideTest) : creatineKinaseTest ? buildCreatineKinaseReportBody(creatineKinaseTest) : beta2MicroglobulinTest ? buildBeta2MicroglobulinReportBody(beta2MicroglobulinTest) : altSgptTest ? buildAltSgptReportBody(altSgptTest) : dnphTest ? buildDnphReportBody(dnphTest) : diabeticProfileTest ? buildDiabeticProfileReportBody(diabeticProfileTest) : extendedDiabeticProfileTest ? buildDiabeticProfileReportBody(extendedDiabeticProfileTest, { extended: true }) : diabeticRenalProfileTest ? buildDiabeticRenalProfileReportBody(diabeticRenalProfileTest) : earSwabGramStainTest ? buildEarSwabGramStainReportBody(earSwabGramStainTest) : earSwabAfbStainTest ? buildEarSwabAfbStainReportBody(earSwabAfbStainTest) : fshPrlTest ? buildFshPrlReportBody(fshPrlTest) : fshLhPrlTest ? buildFshPrlReportBody(fshLhPrlTest, { includeLh: true }) : factorIiMutationTest ? buildFactorIiMutationReportBody(factorIiMutationTest) : factorViiiImmunodepletedTest ? buildFactorViiiImmunodepletedReportBody(factorViiiImmunodepletedTest) : femaleInfertilityProfileTest ? buildFemaleInfertilityProfileReportBody(femaleInfertilityProfileTest) : fernTest ? buildFernTestReportBody(fernTest) : wuchereriaBancroftiAntigenTest ? buildWuchereriaBancroftiAntigenReportBody(wuchereriaBancroftiAntigenTest) : filariaAntigenTest ? buildFilariaAntigenReportBody(filariaAntigenTest) : fluidAspirationCytologyTest ? buildFluidAspirationCytologyReportBody(fluidAspirationCytologyTest) : foetalHaemoglobinByHplcTest ? buildFoetalHaemoglobinByHplcReportBody(foetalHaemoglobinByHplcTest) : foetalHaemoglobinTest ? buildFoetalHaemoglobinReportBody(foetalHaemoglobinTest) : freeBetaHcgTest ? buildFreeBetaHcgReportBody(freeBetaHcgTest) : freeCholesterolTest ? buildFreeCholesterolReportBody(freeCholesterolTest) : freeEstradiolTest ? buildFreeEstradiolReportBody(freeEstradiolTest) : freePsaTest ? buildFreePsaReportBody(freePsaTest) : freeTestosteroneTest ? buildFreeTestosteroneReportBody(freeTestosteroneTest) : gad65AntibodyTest ? buildGad65AntibodyReportBody(gad65AntibodyTest) : gh90MinutesAfterGlucoseTest ? buildGh90MinutesAfterGlucoseReportBody(gh90MinutesAfterGlucoseTest) : ghFastingGlucoseTest ? buildGhFastingGlucoseReportBody(ghFastingGlucoseTest) : growthHormoneTest ? buildGrowthHormoneReportBody(growthHormoneTest) : glucoseToleranceTest ? buildGlucoseToleranceTestReportBody(glucoseToleranceTest) : gastrinLevelTest ? buildGastrinLevelReportBody(gastrinLevelTest) : fungusCultureTest ? buildFungusCultureReportBody(fungusCultureTest) : fungusCultureSensitivityTest ? buildFungusCultureSensitivityReportBody(fungusCultureSensitivityTest) : prealbuminTest ? buildPrealbuminReportBody(prealbuminTest) : haptoglobinTest ? buildHaptoglobinReportBody(haptoglobinTest) : gramStainBacterialVaginosisTest ? buildGramStainBacterialVaginosisReportBody(gramStainBacterialVaginosisTest) : aldolaseTest ? buildAldolaseReportBody(aldolaseTest) : urineProteinCreatinineRatioTest ? buildUrineProteinCreatinineRatioReportBody(urineProteinCreatinineRatioTest) : albuminCreatinineRatioTest ? buildAlbuminCreatinineRatioReportBody(albuminCreatinineRatioTest) : postPrandialBloodSugarTest ? buildPostPrandialBloodSugarReportBody(postPrandialBloodSugarTest) : tacrolimusTest ? buildTacrolimusReportBody(tacrolimusTest) : phosphorusTest ? buildPhosphorusReportBody(phosphorusTest) : alkalinePhosphataseTest ? buildAlkalinePhosphataseReportBody(alkalinePhosphataseTest) : clotRetractionTest ? buildClotRetractionReportBody(clotRetractionTest) : vitaminETest ? buildVitaminETest(vitaminETest) : vitaminB9Test ? buildVitaminB9ReportBody(vitaminB9Test) : vitaminKTest ? buildVitaminKReportBody(vitaminKTest) : ldlCholesterolTest ? buildLdlCholesterolReportBody(ldlCholesterolTest) : hdlCholesterolTest ? buildHdlCholesterolReportBody(hdlCholesterolTest) : indirectBilirubinTest ? buildIndirectBilirubinReportBody(indirectBilirubinTest) : calciumTest ? buildCalciumReportBody(calciumTest) : ferritinTest ? buildFerritinReportBody(ferritinTest) : cPeptideTest ? buildCPeptideReportBody(cPeptideTest) : vldlCholesterolTest ? buildVldlCholesterolReportBody(vldlCholesterolTest) : comprehensiveMetabolicPanelTest ? buildComprehensiveMetabolicPanelReportBody(comprehensiveMetabolicPanelTest) : electrolyteProfileTest ? buildElectrolyteProfileTest(electrolyteProfileTest) : potassiumTest ? buildPotassiumReportBody(potassiumTest) : astSgotTest ? buildAstSgotReportBody(astSgotTest) : globulinTest ? buildGlobulinReportBody(globulinTest) : albuminTest ? buildAlbuminReportBody(albuminTest) : digoxinTest ? buildDigoxinReportBody(digoxinTest) : randomUrineCopperTest ? buildRandomUrineCopperReportBody(randomUrineCopperTest) : bunTest ? buildBunReportBody(bunTest) : cbcTest ? buildCbcReportBody(cbcTest, cbcVariant) : bloodGroupTest ? buildBloodGroupReportBody(bloodGroupTest) : dDimerTest ? buildDDimerReportBody(dDimerTest) : sickleCellMutationTest ? buildSickleCellMutationAnalysisReportBody(sickleCellMutationTest) : rbcTest ? buildRbcReportBody(rbcTest) : plateletTest ? buildPlateletReportBody(plateletTest) : tlcTest ? buildTlcReportBody(tlcTest) : absoluteCountTest ? buildAbsoluteCountReportBody(absoluteCountTest, absoluteCountTemplate) : mchcTest ? buildMchcReportBody(mchcTest) : mchTest ? buildMchReportBody(mchTest) : mcvTest ? buildMcvReportBody(mcvTest) : mpvTest ? buildMpvReportBody(mpvTest) : hctPcvTest ? buildHctPcvReportBody(hctPcvTest) : esrTest ? buildEsrReportBody(esrTest) : pdwTest ? buildPdwReportBody(pdwTest) : hemoglobinTest ? buildHemoglobinReportBody(hemoglobinTest, reportData.patient.gender) : ptTest ? buildProthrombinTimeReportBody(ptTest) : apttTest ? buildApttReportBody(apttTest) : dlcTest ? buildDlcReportBody(dlcTest) : indirectCoombsTest ? buildIndirectCoombsReportBody(indirectCoombsTest) : directCoombsTest ? buildDirectCoombsReportBody(directCoombsTest) : fibrinogenTest ? buildFibrinogenReportBody(fibrinogenTest) : reticulocyteTest ? buildReticulocyteReportBody(reticulocyteTest) : clottingTimeTest ? buildClottingTimeReportBody(clottingTimeTest) : bleedingTimeTest ? buildBleedingTimeReportBody(bleedingTimeTest) : coagulationProfileTest ? buildCoagulationProfileReportBody(coagulationProfileTest) : factorVTest ? buildFactorVReportBody(factorVTest) : factorViiTest ? buildFactorViiReportBody(factorViiTest) : factorIxTest ? buildFactorIxTest(factorIxTest) : factorXTest ? buildFactorXTest(factorXTest) : factorXiTest ? buildFactorXiReportBody(factorXiTest) : factorViiiTest ? buildFactorViiiReportBody(factorViiiTest) : peripheralSmearTest ? buildPeripheralBloodSmearReportBody(peripheralSmearTest) : factorXiiTest ? buildFactorXiiReportBody(factorXiiTest) : factorXiiiTest ? buildFactorXiiiTest(factorXiiiTest) : `
+        ${sputumDays ? buildDailySputumAfbBody(singleTest, sputumDays, reportData) : cultureFormat ? buildCultureSensitivityBody(singleTest, cultureFormat, cultureProfile) : !reportData._renderUnfilteredTemplate && !usesScreeningTable(singleTest) && !(reportData.tests.length === 1 && isUrineRoutineTest(reportData.tests[0]) && !String(reportData.tests[0].report_body || "").trim()) && !(reportData.tests.length === 1 && getCbcVariant(reportData.tests[0].name) === 'standard' && !String(reportData.tests[0].report_body || '').trim()) && reportData.tests.some(test => (test.parameters || []).some(parameter => parameter.include_in_report === 0 || parameter.include_in_report === false)) ? buildSelectedParameterReportBody(reportData.tests) + buildSelectedParameterDescriptions(reportData) : urineReCultureSensitivityTest ? buildUrineReCultureSensitivityReportBody(urineReCultureSensitivityTest) : gndCultureTest ? buildGndCultureReportBody(gndCultureTest) : cDiffToxinTest ? buildClostridioidesDifficileToxinReportBody(cDiffToxinTest) : totalCholesterolTest ? buildTotalCholesterolReportBody(totalCholesterolTest) : urineChloride24HourTest ? build24HourUrineChlorideReportBody(urineChloride24HourTest) : serumChlorideTest ? buildSerumChlorideReportBody(serumChlorideTest) : randomUrineChlorideTest ? buildRandomUrineChlorideReportBody(randomUrineChlorideTest) : chlamydiaAntigenTest ? buildChlamydiaAntigenReportBody(chlamydiaAntigenTest) : chlamydiaAntibodyIggIgmTest ? buildChlamydiaAntibodyIggIgmReportBody(chlamydiaAntibodyIggIgmTest) : chikungunyaIgmTest ? buildChikungunyaIgmReportBody(chikungunyaIgmTest) : chikungunyaIggTest ? buildChikungunyaIggReportBody(chikungunyaIggTest) : cervicalSwabAfbStainTest ? buildCervicalSwabAfbStainReportBody(cervicalSwabAfbStainTest) : cervicalSwabGramStainTest ? buildCervicalSwabGramStainReportBody(cervicalSwabGramStainTest) : cervicalPapSmearTest ? buildCervicalPapSmearReportBody(cervicalPapSmearTest) : bronchialPapTest ? buildBronchialPapCytologyReportBody(bronchialPapTest) : beta2GlycoproteinPanelTest ? buildBeta2GlycoproteinPanelReportBody(beta2GlycoproteinPanelTest) : toxoplasmaAntibodiesPanelTest ? buildToxoplasmaAntibodiesPanelReportBody(toxoplasmaAntibodiesPanelTest) : torchProfileTest ? buildTorchProfileReportBody(torchProfileTest) : tnfAlphaTest ? buildTnfAlphaReportBody(tnfAlphaTest) : rheumatoidFactorTest ? buildRheumatoidFactorReportBody(rheumatoidFactorTest) : asoTiterTest ? buildAsoTiterReportBody(asoTiterTest) : hsCrpTest ? buildHsCrpReportBody(hsCrpTest) : typhidotTest ? buildTyphidotReportBody(typhidotTest) : vdrlTest ? buildVdrlReportBody(vdrlTest) : havIggTest ? buildHavIggReportBody(havIggTest) : havIgmTest ? buildHavIgmReportBody(havIgmTest) : hcvRapidScreeningTest ? buildHcvRapidScreeningReportBody(hcvRapidScreeningTest) : rtPcrTest ? buildRtPcrReportBody(rtPcrTest) : tpmtTest ? buildTpmtGenotypingReportBody(tpmtTest) : cysticFibrosisNewbornTest ? buildCysticFibrosisNewbornScreenReportBody(cysticFibrosisNewbornTest) : kftTest ? buildKftReportBody(kftTest) : factorIiTest ? buildFactorIiReportBody(factorIiTest) : karyotypeTest ? buildKaryotypeReportBody(karyotypeTest) : lipidProfileTest ? buildLipidProfileReportBody(lipidProfileTest) : lftTest ? buildLftReportBody(lftTest) : hba1cTest ? buildHba1cReportBody(hba1cTest) : vitaminDTest ? buildVitaminDReportBody(vitaminDTest) : vitaminCTest ? buildVitaminCReportBody(vitaminCTest) : vitaminB12Test ? buildVitaminB12ReportBody(vitaminB12Test) : randomBloodSugarTest ? buildRandomBloodSugarReportBody(randomBloodSugarTest) : fastingBloodSugarTest ? buildFastingBloodSugarTest(fastingBloodSugarTest) : bTypeNatriureticPeptideTest ? buildBTypeNatriureticPeptideReportBody(bTypeNatriureticPeptideTest) : creatineKinaseTest ? buildCreatineKinaseReportBody(creatineKinaseTest) : beta2MicroglobulinTest ? buildBeta2MicroglobulinReportBody(beta2MicroglobulinTest) : altSgptTest ? buildAltSgptReportBody(altSgptTest) : dnphTest ? buildDnphReportBody(dnphTest) : diabeticProfileTest ? buildDiabeticProfileReportBody(diabeticProfileTest) : extendedDiabeticProfileTest ? buildDiabeticProfileReportBody(extendedDiabeticProfileTest, { extended: true }) : diabeticRenalProfileTest ? buildDiabeticRenalProfileReportBody(diabeticRenalProfileTest) : earSwabGramStainTest ? buildEarSwabGramStainReportBody(earSwabGramStainTest) : earSwabAfbStainTest ? buildEarSwabAfbStainReportBody(earSwabAfbStainTest) : fshPrlTest ? buildFshPrlReportBody(fshPrlTest) : fshLhPrlTest ? buildFshPrlReportBody(fshLhPrlTest, { includeLh: true }) : factorIiMutationTest ? buildFactorIiMutationReportBody(factorIiMutationTest) : factorViiiImmunodepletedTest ? buildFactorViiiImmunodepletedReportBody(factorViiiImmunodepletedTest) : femaleInfertilityProfileTest ? buildFemaleInfertilityProfileReportBody(femaleInfertilityProfileTest) : fernTest ? buildFernTestReportBody(fernTest) : wuchereriaBancroftiAntigenTest ? buildWuchereriaBancroftiAntigenReportBody(wuchereriaBancroftiAntigenTest) : filariaAntigenTest ? buildFilariaAntigenReportBody(filariaAntigenTest) : fluidAspirationCytologyTest ? buildFluidAspirationCytologyReportBody(fluidAspirationCytologyTest) : foetalHaemoglobinByHplcTest ? buildFoetalHaemoglobinByHplcReportBody(foetalHaemoglobinByHplcTest) : foetalHaemoglobinTest ? buildFoetalHaemoglobinReportBody(foetalHaemoglobinTest) : freeBetaHcgTest ? buildFreeBetaHcgReportBody(freeBetaHcgTest) : freeCholesterolTest ? buildFreeCholesterolReportBody(freeCholesterolTest) : freeEstradiolTest ? buildFreeEstradiolReportBody(freeEstradiolTest) : freePsaTest ? buildFreePsaReportBody(freePsaTest) : freeTestosteroneTest ? buildFreeTestosteroneReportBody(freeTestosteroneTest) : gad65AntibodyTest ? buildGad65AntibodyReportBody(gad65AntibodyTest) : gh90MinutesAfterGlucoseTest ? buildGh90MinutesAfterGlucoseReportBody(gh90MinutesAfterGlucoseTest) : ghFastingGlucoseTest ? buildGhFastingGlucoseReportBody(ghFastingGlucoseTest) : growthHormoneTest ? buildGrowthHormoneReportBody(growthHormoneTest) : glucoseToleranceTest ? buildGlucoseToleranceTestReportBody(glucoseToleranceTest) : gastrinLevelTest ? buildGastrinLevelReportBody(gastrinLevelTest) : fungusCultureTest ? buildFungusCultureReportBody(fungusCultureTest) : fungusCultureSensitivityTest ? buildFungusCultureSensitivityReportBody(fungusCultureSensitivityTest) : prealbuminTest ? buildPrealbuminReportBody(prealbuminTest) : haptoglobinTest ? buildHaptoglobinReportBody(haptoglobinTest) : gramStainBacterialVaginosisTest ? buildGramStainBacterialVaginosisReportBody(gramStainBacterialVaginosisTest) : aldolaseTest ? buildAldolaseReportBody(aldolaseTest) : urineProteinCreatinineRatioTest ? buildUrineProteinCreatinineRatioReportBody(urineProteinCreatinineRatioTest) : albuminCreatinineRatioTest ? buildAlbuminCreatinineRatioReportBody(albuminCreatinineRatioTest) : postPrandialBloodSugarTest ? buildPostPrandialBloodSugarReportBody(postPrandialBloodSugarTest) : tacrolimusTest ? buildTacrolimusReportBody(tacrolimusTest) : phosphorusTest ? buildPhosphorusReportBody(phosphorusTest) : alkalinePhosphataseTest ? buildAlkalinePhosphataseReportBody(alkalinePhosphataseTest) : clotRetractionTest ? buildClotRetractionReportBody(clotRetractionTest) : vitaminETest ? buildVitaminETest(vitaminETest) : vitaminB9Test ? buildVitaminB9ReportBody(vitaminB9Test) : vitaminKTest ? buildVitaminKReportBody(vitaminKTest) : ldlCholesterolTest ? buildLdlCholesterolReportBody(ldlCholesterolTest) : hdlCholesterolTest ? buildHdlCholesterolReportBody(hdlCholesterolTest) : indirectBilirubinTest ? buildIndirectBilirubinReportBody(indirectBilirubinTest) : calciumTest ? buildCalciumReportBody(calciumTest) : ferritinTest ? buildFerritinReportBody(ferritinTest) : cPeptideTest ? buildCPeptideReportBody(cPeptideTest) : vldlCholesterolTest ? buildVldlCholesterolReportBody(vldlCholesterolTest) : comprehensiveMetabolicPanelTest ? buildComprehensiveMetabolicPanelReportBody(comprehensiveMetabolicPanelTest) : electrolyteProfileTest ? buildElectrolyteProfileTest(electrolyteProfileTest) : potassiumTest ? buildPotassiumReportBody(potassiumTest) : astSgotTest ? buildAstSgotReportBody(astSgotTest) : globulinTest ? buildGlobulinReportBody(globulinTest) : albuminTest ? buildAlbuminReportBody(albuminTest) : digoxinTest ? buildDigoxinReportBody(digoxinTest) : randomUrineCopperTest ? buildRandomUrineCopperReportBody(randomUrineCopperTest) : bunTest ? buildBunReportBody(bunTest) : cbcTest ? buildCbcReportBody(cbcTest, cbcVariant) : bloodGroupTest ? buildBloodGroupReportBody(bloodGroupTest) : dDimerTest ? buildDDimerReportBody(dDimerTest) : sickleCellMutationTest ? buildSickleCellMutationAnalysisReportBody(sickleCellMutationTest) : rbcTest ? buildRbcReportBody(rbcTest) : plateletTest ? buildPlateletReportBody(plateletTest) : tlcTest ? buildTlcReportBody(tlcTest) : absoluteCountTest ? buildAbsoluteCountReportBody(absoluteCountTest, absoluteCountTemplate) : mchcTest ? buildMchcReportBody(mchcTest) : mchTest ? buildMchReportBody(mchTest) : mcvTest ? buildMcvReportBody(mcvTest) : mpvTest ? buildMpvReportBody(mpvTest) : hctPcvTest ? buildHctPcvReportBody(hctPcvTest) : esrTest ? buildEsrReportBody(esrTest) : pdwTest ? buildPdwReportBody(pdwTest) : hemoglobinTest ? buildHemoglobinReportBody(hemoglobinTest, reportData.patient.gender) : ptTest ? buildProthrombinTimeReportBody(ptTest) : apttTest ? buildApttReportBody(apttTest) : dlcTest ? buildDlcReportBody(dlcTest) : indirectCoombsTest ? buildIndirectCoombsReportBody(indirectCoombsTest) : directCoombsTest ? buildDirectCoombsReportBody(directCoombsTest) : fibrinogenTest ? buildFibrinogenReportBody(fibrinogenTest) : reticulocyteTest ? buildReticulocyteReportBody(reticulocyteTest) : clottingTimeTest ? buildClottingTimeReportBody(clottingTimeTest) : bleedingTimeTest ? buildBleedingTimeReportBody(bleedingTimeTest) : coagulationProfileTest ? buildCoagulationProfileReportBody(coagulationProfileTest) : factorVTest ? buildFactorVReportBody(factorVTest) : factorViiTest ? buildFactorViiReportBody(factorViiTest) : factorIxTest ? buildFactorIxTest(factorIxTest) : factorXTest ? buildFactorXTest(factorXTest) : factorXiTest ? buildFactorXiReportBody(factorXiTest) : factorViiiTest ? buildFactorViiiReportBody(factorViiiTest) : peripheralSmearTest ? buildPeripheralBloodSmearReportBody(peripheralSmearTest) : factorXiiTest ? buildFactorXiiReportBody(factorXiiTest) : factorXiiiTest ? buildFactorXiiiTest(factorXiiiTest) : `
         <table class="results-table">
           <thead>
             <tr>

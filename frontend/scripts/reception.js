@@ -2599,9 +2599,9 @@ async function loadResultsVisit(visitId) {
     if (request !== resultsVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`results-parameters-${test.id}`);
-    if (attachUrineCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && test.status !== "reported")) continue;
+    if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && test.status !== "reported")) continue;
     holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
-      .map((parameter) => renderResultParameterField(parameter, test.results || []))
+      .map((parameter) => renderResultParameterField(parameter, test.results || [], test.sputum_dates))
       .join("");
 
     if (!hasPermission("enter_blood_results") || test.status === "reported") {
@@ -2646,7 +2646,7 @@ async function loadResultsVisit(visitId) {
 }
 
 async function saveResultsForm(form) {
-  validateUrineCultureEntry(form);
+  validateCultureEntry(form);
   const visitId = form.dataset.visitId || activeResultsVisitId;
   const snapshot = resultFormSnapshot(form);
   const payload = {
@@ -2671,7 +2671,7 @@ async function saveResultsForm(form) {
     method: "POST",
     body: JSON.stringify(payload),
   });
-  markUrineCultureSaved(form, payload.parameters);
+  markCultureSaved(form, payload.parameters);
   markAdditionalReportDataSaved(form);
   form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
   form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });

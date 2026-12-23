@@ -16,7 +16,32 @@ test('standalone Urine C/S formats do not change other tests or infer findings f
   assert.equal(new Set(cs.columns.flat()).size, 37);
 });
 
-test('Urine C/S saves, reopens, switches formats and finalizes without mixing results', async () => {
+function assertGrowthDetails(html, count) {
+  const table = html.match(/<table class="cs-findings cs-growth-details"[^>]*>([\s\S]*?)<\/table>/)?.[1];
+  assert.ok(table, 'Growth report has a separate findings table');
+  const rows = [...table.matchAll(/<tr><th scope="row">([^<]+)<\/th><td>([\s\S]*?)<\/td><\/tr>/g)];
+  assert.deepEqual(rows.map(row => row[1]), ['Specimen', 'Impression', 'Colony Count']);
+  assert.ok(!rows[1][2].includes(count));
+  assert.equal(rows[2][2].replace(/<[^>]+>/g, ''), count);
+}
+
+test('Growth prints a ticked count on its own row even with a long impression and legacy field casing', () => {
+  const count = { parameter_name: 'Colony count ', value: '>10^5 CFU/mL', include_in_report: 1, value_bold: 1 };
+  const parameters = [
+    { parameter_name: cs.marker, value: 'Growth' },
+    { parameter_name: 'Specimen', value: 'Urine' },
+    { parameter_name: 'Organism Isolated', value: 'Sample organism' },
+    { parameter_name: 'Culture Method', value: 'Long description '.repeat(15) },
+    count,
+  ];
+  const render = readOnlyView => buildReportHtml({ patient: {}, visit: {}, report: {}, readOnlyView,
+    tests: [{ name: 'Urine Culture', parameters }] });
+  for (const readOnlyView of [true, false]) assertGrowthDetails(render(readOnlyView), '&gt;10^5 CFU/mL');
+  count.include_in_report = 0;
+  assert.doesNotMatch(render(false), /Colony Count|10\^5 CFU/);
+});
+
+test('Urine and sputum C/S save, reopen, switch formats and finalize without mixing results', async () => {
   await connection.switchDatabasePath(':memory:');
   let server;
   try {
@@ -57,7 +82,7 @@ test('Urine C/S saves, reopens, switches formats and finalizes without mixing re
     const html = buildReportHtml({ patient: {}, visit, report: {}, tests: [{ name: 'Urine Culture', parameters: results }] });
     assert.match(html, /data-report-content="urine-cs-growth"/);
     assert.match(html, /Test &lt;isolate&gt;/);
-    assert.match(html, /12,345/);
+    assertGrowthDetails(html, '12,345');
     assert.match(html, /Amikacin \(AK\)<\/td><td>HS/);
     assert.match(html, /Meropenem \(MP\)<\/td><td>MS/);
     assert.doesNotMatch(html, /Cefixime \(SF\)|Unused statement|<isolate>|No significant growth/);
@@ -69,7 +94,16 @@ test('Urine C/S saves, reopens, switches formats and finalizes without mixing re
     const final = buildReportHtml(bundle);
     assert.match(final, /data-report-content="urine-cs-no-growth"/);
     assert.ok(final.includes(cs.templates['No growth'].text.Impression));
-    assert.doesNotMatch(final, /Amikacin|Previous result|Test &lt;isolate|Colony count is/);
+    assert.doesNotMatch(final, /Amikacin|Previous result|Test &lt;isolate|Colony Count/);
+
+    const growthVisit = (await request('/patients', { name: 'Growth sample', age: 32, gender: 'Female',
+      createVisit: true, tests: [{ id: row.id }], paymentMode: 'cash' }, 201)).visit;
+    const growthUrl = '/visits/' + growthVisit.id;
+    const growthTest = (await request(growthUrl)).tests[0];
+    await request(growthUrl + '/results', { visitTestId: growthTest.id, parameters: results });
+    await request(growthUrl + '/finalize-report', {});
+    const savedGrowth = await getReportBundle(growthVisit.id);
+    assertGrowthDetails(buildReportHtml(savedGrowth), '12,345');
 
     const combined = await get("SELECT * FROM tests WHERE code='URINERECS' AND active=1 LIMIT 1");
     const booking = await request('/patients', { name:'Combined test', age:32, gender:'Female',
@@ -112,6 +146,45 @@ test('Urine C/S saves, reopens, switches formats and finalizes without mixing re
     assert.equal(both.split('Unique combined note').length,2);
     const suggestions = await request('/visits/urine-result-suggestions/' + combined.id);
     assert.deepEqual(suggestions.suggestions.colour, ['Routine finding']);
+    assert.equal(cs.forTest({ name: 'Sputum AFB (1 day)' }), null);
+    for (const code of ['SPUTUMCS', 'SPUTUMNONAFB']) {
+      const sputum = await get('SELECT id, name FROM tests WHERE code = ? AND active = 1', [code]);
+      assert.equal(cs.forTest(sputum), cs.sputum);
+      const { visit } = await request('/patients', { name:'Sample', age:32, gender:'Female',
+        createVisit:true, tests:[{ id:sputum.id }], paymentMode:'cash' }, 201);
+      const path = '/visits/' + visit.id;
+      const visitTestId = (await request(path)).tests[0].id;
+      const submit = (values, status) => request(path + '/results', {
+        visitTestId, parameters:Object.entries(values).map(([parameter_name, value]) =>
+          ({ parameter_name, value, include_in_report:parameter_name !== 'Sensitivity 4', value_bold:parameter_name === 'Sensitivity 2' }))
+      }, status);
+      await submit({ [cs.marker]:'Growth', 'Organism Isolated':'Wrong specimen' }, 400);
+      await submit({ [cs.sputum.marker]:'Growth' }, 400);
+      await submit({ [cs.sputum.marker]:'Growth', Specimen:'Sputum', 'Organism Isolated':'Test <isolate>', 'Colony Count':'12,345',
+        'Antibiotic 1':'Test A', 'Sensitivity 1':'Value A', 'Antibiotic 2':'MissingResult', 'Sensitivity 2':' ',
+        'Sensitivity 3':'MissingDrug', 'Antibiotic 4':'HiddenName', 'Sensitivity 4':'HiddenResult',
+        'Antibiotic 5':'Test B', 'Sensitivity 5':'Value B' });
+      const saved = (await request(path)).tests[0].results;
+      assert.equal(cs.sputum.formatOf(saved), 'Growth');
+      assert.ok(saved.some(p => p.value === 'MissingResult') && saved.some(p => p.value === 'MissingDrug'));
+      const checkGrowth = html => {
+        assertGrowthDetails(html, '12,345');
+        assert.ok(html.includes('data-report-content="sputum-cs-growth"') && html.includes('Test &lt;isolate&gt;'));
+        assert.ok(html.includes('Test A</td><td>Value A') && html.includes('Test B</td><td>Value B'));
+        assert.ok(!/MissingResult|MissingDrug|HiddenName|HiddenResult|Amikacin|Sputum C\/S format/.test(html));
+      };
+      checkGrowth(render({ ...sputum, parameters:saved }));
+      if (code === 'SPUTUMNONAFB') {
+        await submit({ [cs.sputum.marker]:'No growth', Specimen:'Sputum', Impression:'Sample statement' });
+      }
+      await request(path + '/finalize-report', {});
+      const completed = buildReportHtml(await getReportBundle(visit.id));
+      if (code === 'SPUTUMCS') checkGrowth(completed);
+      else {
+        assert.ok(completed.includes('data-report-content="sputum-cs-no-growth"') && completed.includes('Sample statement'));
+        assert.ok(!/Test A|Value B|Colony Count|<table class="cs-sensitivity/.test(completed));
+      }
+    }
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     await connection.closeDatabase();
