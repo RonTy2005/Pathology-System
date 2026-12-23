@@ -6,7 +6,7 @@ const { switchDatabasePath, getDatabasePath } = require("./connection");
 const { hashPassword } = require("../services/authService");
 const { DEFAULT_BUSINESS_NAME, DEFAULT_SUPERADMIN_USERNAME, DEFAULT_SUPERADMIN_PASSWORD, PERMISSIONS, ROLES, ROLE_ACCESS_CONTROL_DEFAULTS, ROLE_PERMISSION_DEFAULTS } = require("../config/constants");
 const { PATHOLOGY_REPORT_CATALOG } = require("./pathologyReportCatalog");
-const { CBC_COMMON_PARAMETERS, CBC_REPORT_TESTS } = require("../config/cbc");
+const { CBC_COMMON_PARAMETERS, CBC_REPORT_TESTS, CBC_STANDARD_ESR_PARAMETER, getCbcVariant } = require("../config/cbc");
 const { createPatientPortalToken } = require("../utils/patientPortal");
 const { getCanonicalSchemaTargetForLegacyTest, getFallbackReportParameters } = require("../services/reportSchemaService");
 const { repairKnownCombinationSchemas } = require("../services/reportCombinationRepair");
@@ -11619,6 +11619,26 @@ async function seedCbcReportTests() {
   }
 }
 
+async function addStandardCbcEsrEntry() {
+  const tests = await all("SELECT id, name, report_body FROM tests WHERE LOWER(name) LIKE '%complete blood count%' OR LOWER(code) = 'cbc'");
+  const aliases = new Set([CBC_STANDARD_ESR_PARAMETER.parameterName, CBC_STANDARD_ESR_PARAMETER.label, ...CBC_STANDARD_ESR_PARAMETER.aliases].map(normalizeCbcParameterName));
+  await transaction(async () => {
+    for (const test of tests) {
+      if (getCbcVariant(test.name) !== 'standard' || String(test.report_body || '').trim()) continue;
+      const parameters = await all('SELECT parameter_name FROM test_parameters WHERE test_id = ?', [test.id]);
+      if (parameters.some(row => aliases.has(normalizeCbcParameterName(row.parameter_name)))) continue;
+      const oldNames = await all('SELECT DISTINCT r.parameter_name FROM results r JOIN visit_tests vt ON vt.id = r.visit_test_id WHERE vt.test_id = ?', [test.id]);
+      const priorEsrNames = [...new Set(oldNames.map(row => String(row.parameter_name || '').trim()).filter(name => aliases.has(normalizeCbcParameterName(name))))];
+      // Multiple historical aliases need a lab review rather than a schema
+      // change that could hide a previously entered result on the next save.
+      if (priorEsrNames.length > 1) continue;
+      const last = await get('SELECT COALESCE(MAX(display_order), 0) AS position FROM test_parameters WHERE test_id = ?', [test.id]);
+      await run("INSERT INTO test_parameters (test_id, parameter_name, unit, normal_range, entry_mode, display_order) VALUES (?, ?, ?, '', 'manual', ?)",
+        [test.id, priorEsrNames[0] || CBC_STANDARD_ESR_PARAMETER.parameterName, CBC_STANDARD_ESR_PARAMETER.unit, Number(last.position) + 1]);
+    }
+  });
+}
+
 async function configureDefaultCalculatedParameters() {
   const definitions = [
     {
@@ -14134,6 +14154,7 @@ async function initializeDatabase() {
     await applyOneTimeMigration("bill-collection-permission-v1", grantLegacyDueCollectionPermission);
     await applyOneTimeMigration("blood-result-entry-permission-v1", grantLegacyBloodResultEntryPermission);
   }
+  await applyOneTimeMigration('standard-cbc-esr-entry-v1', addStandardCbcEsrEntry);
   await applyOneTimeMigration('numeric-result-limits-v1', seedNumericBoldLimits);
 }
 

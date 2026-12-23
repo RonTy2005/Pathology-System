@@ -366,7 +366,7 @@ async function getDetailedDoctorCommissions(dateFilter) {
     } catch (e) {}
 
     const rule = getCommissionRule(rules, row);
-    const price = row.custom_test_price || row.catalogPrice || 0;
+    const price = row.custom_test_price ?? row.catalogPrice ?? 0;
     const ratio = row.visitSubtotal > 0 ? row.visitTotal / row.visitSubtotal : 1;
     const netPrice = price * ratio;
 
@@ -457,7 +457,7 @@ async function getDetailedDoctorVisitCommissions(dateFilter, doctorId = null) {
 
     const v = visitsMap[row.visitId];
     const rule = getCommissionRule(v.rules, row);
-    const price = row.custom_test_price || row.catalogPrice || 0;
+    const price = row.custom_test_price ?? row.catalogPrice ?? 0;
     const ratio = v.subtotal > 0 ? v.total / v.subtotal : 1;
     const netPrice = price * ratio;
 

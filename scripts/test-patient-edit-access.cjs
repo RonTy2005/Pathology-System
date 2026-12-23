@@ -17,7 +17,7 @@ test("patient-detail access reveals the patient-management workspace", () => {
   const scope = vm.createContext({});
   vm.runInContext(definition, scope);
   assert.equal(scope.getRoleHome("na", { permissions: [], accessControls: { edit_patient_details: true } }), "reception.html#patient-management");
-  assert.match(reception, /href === "#patient-management" && \(hasPermission\("manage_patients"\) \|\| hasPermission\("manage_billing"\) \|\| canEditPatients\)/);
+  assert.match(reception, /href === "#patient-management" && \(hasPermission\("manage_patients"\) \|\| hasPermission\("manage_billing"\) \|\| hasPermission\("edit_patient_entries"\) \|\| canEditPatients\)/);
   assert.match(reception, /"#patient-management" && canEditPatients/);
   assert.match(reception, /if \(!canManagePatientVisits\) \{/);
   assert.doesNotMatch(reception, /hasPermission\("manage_patients"\)[\s\S]{0,180}\["na", "blood_sample_technician"/);
@@ -25,9 +25,9 @@ test("patient-detail access reveals the patient-management workspace", () => {
   assert.match(admin, /href="#window-patient-management" id="adminPatientManagementLink"/);
   assert.match(admin, /id="window-patient-management"/);
   assert.match(admin, /id="adminPatientManagementFrame"[^>]*data-src="reception\.html\?workspace=patient-management#patient-management"/);
-  assert.match(adminLogic, /if \(hash === "#window-patient-management"\) \{[\s\S]*?frame\.src = frame\.dataset\.src;/);
-  assert.match(reception, /embeddedPatientManagement[\s\S]*?classList\.add\("patient-management-embed"\)/);
-  assert.match(reception, /if \(embeddedPatientManagement\) return href === "#patient-management"/);
+  assert.match(adminLogic, /target\.querySelector\("iframe\[data-src\]"\)[\s\S]*?frame\.src = frame\.dataset\.src;/);
+  assert.match(reception, /if \(embeddedSection\) document\.documentElement\.classList\.add\("patient-management-embed"\)/);
+  assert.match(reception, /if \(embeddedSection && href !== embeddedSection\) return false/);
   assert.match(styles, /html\.patient-management-embed \.app-shell \.sidebar,[\s\S]*?display: none !important;/);
   assert.match(form, /id="patientVisitEditFields"/);
   assert.match(form, /id="savePatientEditBtn"/);

@@ -41,6 +41,7 @@ const VISIT_STATUS = {
 
 const PERMISSIONS = {
   MANAGE_PATIENTS: "manage_patients",
+  EDIT_PATIENT_ENTRIES: "edit_patient_entries",
   MANAGE_BILLING: "manage_billing",
   COLLECT_DUE_PAYMENTS: "collect_due_payments",
   DELETE_PATIENTS: "delete_patients",

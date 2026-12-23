@@ -110,6 +110,11 @@ async function expandTestBundleConfigs(testConfigs = []) {
     if (!Number.isInteger(selectedTestId) || selectedTestId <= 0) continue;
 
     const components = await getBundleComponentTests(selectedTestId);
+    if (components.length && config.visitPrice != null) {
+      const error = new Error("Set the price on each individual profile test.");
+      error.statusCode = 400;
+      throw error;
+    }
     const testIds = components.length
       ? components.map((component) => component.id)
       : [selectedTestId];

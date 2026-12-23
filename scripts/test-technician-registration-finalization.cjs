@@ -48,7 +48,7 @@ test('technician registration survives a denied finalization and remains searcha
     const registered=await request(secondToken,'POST','/api/patients',{name:'Fictional Registration',age:30,gender:'Male',phone:'',createVisit:true,tests:[{id:testRow.id}],paymentMode:'cash'});
     assert.equal(registered.status,201);const created=await registered.json();
     const own=await (await request(secondToken,'GET','/api/visits?query=Fictional%20Registration')).json();
-    assert.equal(own.visits.length,0,'registration technician is not the assigned result technician');
+    assert.equal(own.visits.length,1,'a technician with blood-result permission can find pathology visits assigned to another technician');
     const all=await (await request(secondToken,'GET','/api/visits?all=1&query=Fictional%20Registration')).json();
     assert.equal(all.visits[0].id,created.visit.id,'registration view can show the saved visit');
     const assigned=await get('SELECT id,assigned_to FROM visit_tests WHERE visit_id=?',[created.visit.id]);assert.equal(assigned.assigned_to,first.id);
@@ -56,7 +56,7 @@ test('technician registration survives a denied finalization and remains searcha
     assert.equal(saved.status,200);
     const denied=await request(firstToken,'POST',`/api/visits/${created.visit.id}/finalize-report`,{});assert.equal(denied.status,403);
     assert.equal((await get('SELECT COUNT(*) AS n FROM patients WHERE id=?',[created.patient.id])).n,1,'denial does not delete the patient');
-    assert.equal((await get('SELECT value FROM results WHERE visit_test_id=?',[assigned.id])).value,'A','saved results survive denial');
+    assert.equal((await get("SELECT value FROM results WHERE visit_test_id=? AND parameter_name='ABO Group'",[assigned.id])).value,'A','saved results survive denial');
     const grant=await request(adminToken,'PATCH',`/api/users/${first.id}`,{permissions:[...resultPermissions,PERMISSIONS.FINALIZE_REPORTS]});assert.equal(grant.status,200);
     assert.ok((await getSession(firstToken)).user.permissions.includes(PERMISSIONS.FINALIZE_REPORTS));
     const finalized=await request(firstToken,'POST',`/api/visits/${created.visit.id}/finalize-report`,{});

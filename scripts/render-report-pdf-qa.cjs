@@ -12,6 +12,8 @@ async function main() {
   await app.whenReady();
   const anemiaPreview = process.argv.includes("--anemia-preview");
   const urinePreview = process.argv.includes("--urine-preview");
+  const cbcPreview = process.argv.includes("--cbc-preview");
+  const csFormat = process.argv.includes('--cs-growth') ? 'Growth' : process.argv.includes('--cs-no-growth') ? 'No growth' : null;
   const compactUrineCheck = urinePreview && process.argv.includes("--compact-check");
   const plainPrint = process.argv.includes("--plain");
   const pad = svgDataUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="794" height="1123" viewBox="0 0 794 1123">
@@ -52,7 +54,21 @@ async function main() {
     ["Screening Findings", "Normal", "", ""],
     ["Comments", "Normal", "", ""],
   ].map(([parameter_name, value, unit, normal_range]) => ({ parameter_name, value, unit, normal_range }));
-  const tests = urinePreview
+  const cs = require('../frontend/scripts/urineCulture');
+  const csValues = csFormat && { ...cs.templates[csFormat].text, [cs.marker]: csFormat,
+    'Organism Isolated': 'Sample organism', 'Colony Count': '12,345', 'Amikacin (AK)': 'HS', 'Meropenem (MP)': 'R' };
+  const combined = urinePreview && csFormat;
+  const tests = csFormat && !combined
+    ? [{ name: 'Urine Culture', sample_type: 'Urine', parameters: cs.schema(csFormat).map(row => ({ ...row, value: csValues[row.parameter_name] || '' })) }]
+    : cbcPreview
+    ? [{ name: 'CBC (Complete Blood Count)', sample_type: 'Whole Blood', parameters: [
+      ['Hb(Haemoglobin)', '10.6'], ['Erythrocytes', '3.53'], ['Leukocytes', '6600'], ['Neutrophils', '61'],
+      ['Lymphocytes', '33'], ['Monocytes', '2'], ['Eosinophils', '4'], ['Basophils', '0'],
+      ['PCV (Packed Cell Volume)', '31.8'], ['MCV (Mean Corpuscular Volume)', '90'], ['MCH (Mean Corpuscular Haemoglobin)', '30'],
+      ['MCHC (Mean Corpuscular Hb. Concentration)', '33.3'], ['RDW', '12'], ['Platelet Count', '1.89'],
+      ['ESR, 1st hour (Westergren method)', '29'],
+    ].map(([parameter_name, value]) => ({ parameter_name, value })) }]
+    : urinePreview
     ? [{ name: 'Urine RE', sample_type: 'Urine', parameters: [
       ['Volume Received', '38', 'mL'], ['Colour', 'Light straw', ''], ['Appearance / Clarity', 'Clear', ''],
       ['Sediment', 'Nil', ''], ['Specific Gravity', '1.015', ''], ['pH', 'Acidic', ''],
@@ -99,6 +115,10 @@ async function main() {
           parameters: paginationParameters,
         },
       ];
+  if (combined) {
+    tests[0].name = 'Urine RE/CS';
+    tests[0].parameters.push(...cs.schema(csFormat).map(row => ({ ...row, value: csValues[row.parameter_name] || '' })));
+  }
   const html = buildReportHtml({
     patient: { id: "QA-001", name: "SAMPLE PATIENT", age: 35, gender: "Female" },
     visit: { bill_no: "QA-BILL-001", created_at: "2026-09-20T09:30:00Z" },
@@ -107,7 +127,7 @@ async function main() {
     tests,
     embeddedPreview: anemiaPreview,
     businessName: "We Care Diagnostics",
-    digitalReportUrl: "https://reports.wecarediagnostics.in/sample",
+    digitalReportUrl: csFormat ? "" : "https://reports.wecarediagnostics.in/sample",
     letterheadDataUrl: plainPrint ? null : pad,
     reportHeaderSpaceMm: compactUrineCheck ? 70 : 44,
     reportFooterSpaceMm: compactUrineCheck ? 30 : 20,
@@ -118,7 +138,7 @@ async function main() {
   });
 
   const outputDirectory = path.resolve(__dirname, "../tmp/pdfs");
-  const outputStem = urinePreview ? "urine-routine-qa" : plainPrint ? "report-without-letterhead-qa" : anemiaPreview ? "anemia-screening-pagination-qa" : "report-whatsapp-letterhead-qa";
+  const outputStem = csFormat ? (combined ? 'urine-re-cs-' : 'urine-cs-') + csFormat.toLowerCase().replace(' ', '-') : cbcPreview ? "cbc-layout-qa" : urinePreview ? "urine-routine-qa" : plainPrint ? "report-without-letterhead-qa" : anemiaPreview ? "anemia-screening-pagination-qa" : "report-whatsapp-letterhead-qa";
   const htmlPath = path.join(outputDirectory, `${outputStem}.html`);
   const pdfPath = path.join(outputDirectory, `${outputStem}.pdf`);
   await fs.mkdir(outputDirectory, { recursive: true });
@@ -140,8 +160,17 @@ async function main() {
       };
     })`);
     process.stdout.write(`${JSON.stringify(pageLayout)}\n`);
-    if (compactUrineCheck && (pageLayout.length !== 1 || pageLayout[0].scrollHeight > pageLayout[0].clientHeight)) {
+    if (combined && (pageLayout.length !== 2 || pageLayout.some(p => p.scrollHeight > p.clientHeight))) {
+      throw new Error('Urine RE/CS should fit on two A4 pages');
+    }
+    if (!combined && csFormat && (pageLayout.length !== 1 || pageLayout[0].scrollHeight > pageLayout[0].clientHeight)) {
+      throw new Error('Urine C/S ' + csFormat + ' should fit on one A4 page');
+    }
+    if (!combined && compactUrineCheck && (pageLayout.length !== 1 || pageLayout[0].scrollHeight > pageLayout[0].clientHeight)) {
       throw new Error('Routine urine report should fit on one page with a 70 mm header and 30 mm footer');
+    }
+    if (cbcPreview && (pageLayout.length !== 1 || pageLayout[0].scrollHeight > pageLayout[0].clientHeight)) {
+      throw new Error('The sample CBC should fit on one A4 page');
     }
     const pdf = await window.webContents.printToPDF(getPrintToPdfOptions());
     await fs.writeFile(pdfPath, pdf);

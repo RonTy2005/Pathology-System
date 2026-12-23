@@ -16,6 +16,7 @@
       <nav class="sidebar-nav">
         <a href="#window-overview" class="active">Overview</a>
         <details class="admin-nav-group"><summary data-short="P" title="Patients">Patients</summary><div class="admin-nav-group-links">
+          <a href="#window-new-visit" id="adminNewPatientLink" hidden>New Patient</a>
           <a href="#window-patient-management" id="adminPatientManagementLink" hidden>Patient Management</a>
           <a href="#window-daily-patient-review" hidden>Daily Patient Review</a>
           <a href="#window-track-patient" hidden>Track Patient</a>
@@ -1130,6 +1131,17 @@
             <div id="trackActivityResults" class="list" aria-live="polite"></div><button id="trackActivityMore" class="secondary-btn" type="button" hidden>Load more activity</button>
           </section>
 
+          <section class="panel task-window" id="window-new-visit" hidden>
+            <div class="window-header">
+              <div>
+                <div class="eyebrow">Patients</div>
+                <h2>New Patient</h2>
+              </div>
+              <button class="ghost-btn window-close" data-close-window="#window-new-visit" type="button">Close</button>
+            </div>
+            <iframe id="adminNewPatientFrame" class="patient-management-frame" title="New Patient" data-src="reception.html?workspace=new-visit#new-visit"></iframe>
+          </section>
+
           <section class="panel task-window" id="window-patient-management" hidden>
             <div class="window-header">
               <div>
@@ -1227,6 +1239,7 @@
   </div>
 
   <script src="scripts/reportEligibility.js"></script>
+  <script src="scripts/catalogueSearch.js"></script>
   <script src="scripts/common.js"></script>
   <script src="scripts/diagnostic-modalities.js"></script>
   <script src="scripts/id-card.js"></script>

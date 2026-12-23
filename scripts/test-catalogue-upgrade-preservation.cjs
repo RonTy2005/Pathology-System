@@ -86,3 +86,25 @@ test('urine routine optional fields survive catalogue restoration on an existing
     assert.deepEqual(fields.slice(-4).map(field => field.parameter_name), ['Sediment', 'Phosphate', 'Acetone', 'Micro Organism']);
   } finally { await connection.closeDatabase(); }
 });
+
+test('standard CBC gains one ESR entry without changing lab settings or historical results', async () => {
+  await connection.switchDatabasePath(':memory:');
+  try {
+    const { initializeDatabase } = require('../src/db/init');
+    await initializeDatabase();
+    const cbc = await get("SELECT id FROM tests WHERE code = 'CBC' LIMIT 1");
+    assert.ok(cbc);
+    await run("DELETE FROM app_migrations WHERE name = 'standard-cbc-esr-entry-v1'");
+    await run("DELETE FROM test_parameters WHERE test_id = ? AND LOWER(parameter_name) LIKE 'esr%'", [cbc.id]);
+    await run("UPDATE tests SET price = 881, report_body = '' WHERE id = ?", [cbc.id]);
+    await run("UPDATE test_parameters SET normal_range = 'Local reference', unit = 'local unit' WHERE test_id = ? AND parameter_name = 'Hb(Haemoglobin)'", [cbc.id]);
+    const before = await all('SELECT parameter_name, normal_range, unit, display_order FROM test_parameters WHERE test_id = ? ORDER BY id', [cbc.id]);
+    await initializeDatabase();
+    const fields = await all('SELECT parameter_name, normal_range, unit, display_order FROM test_parameters WHERE test_id = ? ORDER BY id', [cbc.id]);
+    assert.deepEqual(fields.slice(0, before.length), before);
+    assert.deepEqual(fields.at(-1), { parameter_name: 'ESR, 1st hour (Westergren method)', normal_range: '', unit: 'mm/hr', display_order: 15 });
+    assert.equal((await get('SELECT price FROM tests WHERE id = ?', [cbc.id])).price, 881);
+    await initializeDatabase();
+    assert.deepEqual(await all('SELECT parameter_name, normal_range, unit, display_order FROM test_parameters WHERE test_id = ? ORDER BY id', [cbc.id]), fields);
+  } finally { await connection.closeDatabase(); }
+});

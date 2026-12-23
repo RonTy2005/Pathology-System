@@ -1,4 +1,7 @@
 const { get, run } = require("../db/helpers");
+const { expandTestBundleConfigs } = require("./testBundleService");
+const { getAssignedTechnicianId } = require("./testAssignmentService");
+const { logAction } = require("./logService");
 
 function createValidationError(message) {
   const error = new Error(message);
@@ -85,7 +88,113 @@ async function materializeRegistrationTests(testConfigs = []) {
   return { testConfigs: resolvedConfigs, createdTests };
 }
 
+function validateVisitPrice(price) {
+  if (typeof price !== "number" || normalizeNewTestPrice(price) === null || billAmount(price) !== price) {
+    throw createValidationError("Enter a bill price between Rs. 0 and Rs. 1,000,000 with up to two decimal places.");
+  }
+  return price;
+}
+
+async function resolveRegistrationTests(configs, existingIds = []) {
+  const { testConfigs, createdTests } = await materializeRegistrationTests(configs);
+  const expanded = await expandTestBundleConfigs(testConfigs);
+  const tests = [];
+  for (const config of expanded) {
+    if (existingIds.includes(config.id)) continue;
+    const test = await get("SELECT * FROM tests WHERE id = ? AND active = 1", [config.id]);
+    if (!test) throw createValidationError("A selected test is no longer available. Please select it again.");
+    const base = Number(test.price);
+    const price = config.visitPrice === undefined ? base : validateVisitPrice(config.visitPrice);
+    tests.push({ ...test, price, cataloguePrice: base, isOutside: !!config.isOutside, externalLabName: config.externalLabName || null });
+  }
+  return { tests, createdTests };
+}
+
+async function insertRegistrationTests(visitId, tests, userId, offset = 0) {
+  const increases = [];
+  const decreases = [];
+  for (const [index, test] of tests.entries()) {
+    const assigned = await getAssignedTechnicianId(test, offset + index);
+    // Freeze the billed rate even when it currently matches the catalogue.
+    await run(
+      `INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name, custom_test_price)
+       VALUES (?, ?, ?, 'pending', ?, ?, ?)`,
+      [visitId, test.id, assigned, test.isOutside ? 1 : 0, test.externalLabName, test.price]
+    );
+    if (test.price !== test.cataloguePrice) {
+      const changes = test.price > test.cataloguePrice ? increases : decreases;
+      changes.push({ testId: test.id, name: test.name, cataloguePrice: test.cataloguePrice, billPrice: test.price });
+    }
+  }
+  if (increases.length) {
+    await logAction({ userId, action: "visit_test_price_increased", entityType: "visit", entityId: visitId, meta: { increases } });
+  }
+  if (decreases.length) {
+    await logAction({ userId, action: "visit_test_price_decreased", entityType: "visit", entityId: visitId, meta: { decreases } });
+  }
+}
+
+// Run inside the same transaction as the visit total update.
+async function updateVisitPrices(visitId, changes, userId) {
+  const recorded = [];
+  const seen = new Set();
+  for (const change of changes) {
+    const lineId = change?.visitTestId;
+    if (!Number.isSafeInteger(lineId) || lineId <= 0 || seen.has(lineId)) {
+      throw createValidationError("Invalid or repeated bill item.");
+    }
+    seen.add(lineId);
+    const price = validateVisitPrice(change.visitPrice);
+    const line = await get(
+      `SELECT vt.test_id, COALESCE(vt.custom_test_name, t.name) AS name,
+              COALESCE(vt.custom_test_price, t.price) AS price
+       FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id
+       WHERE vt.visit_id = ? AND vt.id = ?`, [visitId, lineId]);
+    if (!line) throw createValidationError("This test is no longer on the selected bill. Reopen the bill.");
+    if (price === line.price) continue;
+    await run("UPDATE visit_tests SET custom_test_price = ? WHERE visit_id = ? AND id = ?", [price, visitId, lineId]);
+    recorded.push({ visitTestId: lineId, testId: line.test_id, name: line.name, previousPrice: line.price, billPrice: price });
+  }
+  if (recorded.length) {
+    await logAction({ userId, action: "visit_test_price_updated", entityType: "visit", entityId: visitId, meta: { changes: recorded } });
+  }
+  return recorded.length;
+}
+
+function billAmount(value) {
+  return Math.round(value * 100) / 100;
+}
+
+function parseCollectionFee(value) {
+  if (value == null || value === "") return 0;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0
+      || value > 1000000000 || billAmount(value) !== value) {
+    throw createValidationError("Enter a non-negative collection charge with up to two decimal places.");
+  }
+  return value;
+}
+
+// Resolve against the selected bill inside the transaction that saves its totals.
+async function resolveVisitCollectionFee(visit, value, userId) {
+  const previousFee = Number(visit.collection_fee || 0);
+  const collectionFee = value === undefined ? previousFee : parseCollectionFee(value);
+  const feeChanged = collectionFee !== previousFee;
+  if (feeChanged) {
+    await logAction({
+      userId, action: "visit_collection_fee_updated", entityType: "visit", entityId: visit.id,
+      meta: { previousFee, collectionFee },
+    });
+  }
+  return { collectionFee, feeChanged };
+}
+
 module.exports = {
+  resolveVisitCollectionFee,
+  parseCollectionFee,
+  resolveRegistrationTests,
+  insertRegistrationTests,
+  updateVisitPrices,
+  billAmount,
   findOrCreateRegistrationTest,
   materializeRegistrationTests,
   normalizeNewTestName,

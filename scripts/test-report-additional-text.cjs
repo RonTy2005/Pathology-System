@@ -158,12 +158,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     const receptionist = { ...user, role: ROLES.RECEPTIONIST };
     const otherTechView = await request('get', '/:id', {}, { ...user, id: 8 });
     assert.equal(otherTechView.statusCode, 200);
-    assert.deepEqual(otherTechView.body.tests, []);
-    assert.deepEqual(otherTechView.body.otherAssignedPathologyTests, [
-      { name: 'Total Protein', technician_name: 'Test Technician' },
-      { name: 'Urine Acetone', technician_name: 'Test Technician' },
-    ]);
-    assert.equal(JSON.stringify(otherTechView.body.otherAssignedPathologyTests).includes('results'), false);
+    assert.deepEqual(otherTechView.body.tests.map(test => test.id).sort(), [1, 2]);
     assert.equal((await request('post', '/:id/results', payload, receptionist)).statusCode, 200, 'a receptionist with blood result permission can save');
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, payload.additionalReportText);
     assert.equal((await get('SELECT additional_report_rows_json FROM visit_tests WHERE id = 1')).additional_report_rows_json, JSON.stringify(additionalRows));
@@ -219,14 +214,17 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
       permissions: [PERMISSIONS.ENTER_RESULTS, PERMISSIONS.FINALIZE_REPORTS],
     });
     assert.equal(legacyPermissionDenied.statusCode, 403);
-    const unassigned = await request('post', '/:id/results', payload, { ...user, id: 8 });
-    assert.equal(unassigned.statusCode, 403);
     await run("INSERT INTO tests (id, name, code, category, sample_type) VALUES (3, 'FBS & PPBS (Fasting & Postprandial Blood Sugar)', 'FBS_PPBS', 'Biochemistry', 'Plasma')");
     await run("INSERT INTO visit_tests (id, visit_id, test_id, assigned_to, status) VALUES (3, 1, 3, 8, 'pending')");
     await run("INSERT INTO test_parameters (test_id,parameter_name,unit,normal_range,entry_mode,display_order) VALUES (3,'Glucose, Fasting, Plasma','mg/dL','70 - 100','manual',1), (3,'Glucose, Post Prandial, 2 Hours, Plasma','mg/dL','100 - 140','manual',2)");
+    await run("INSERT INTO tests (id, name, code, category) VALUES (4, 'USG Whole Abdomen', 'USG', 'Radiology')");
+    await run("INSERT INTO visit_tests (id, visit_id, test_id, assigned_to, status) VALUES (4, 1, 4, 8, 'pending')");
     const firstTech = await request('get', '/:id');
-    assert.equal(firstTech.body.tests.some(test => test.id === 3), false);
-    assert.deepEqual(firstTech.body.otherAssignedPathologyTests, [{ name: 'FBS & PPBS (Fasting & Postprandial Blood Sugar)', technician_name: 'Other Technician' }]);
+    assert.equal(firstTech.body.tests.some(test => test.id === 1), true);
+    assert.equal(firstTech.body.tests.some(test => test.id === 3), true, 'both pathology tests are visible even with different assignments');
+    assert.equal(firstTech.body.tests.some(test => test.id === 4), false, 'another technician’s imaging test remains restricted');
+    const noBloodPermission = await request('get', '/:id', {}, { ...user, permissions: [PERMISSIONS.VIEW_REPORTS] });
+    assert.equal(noBloodPermission.body.tests.some(test => test.id === 3), false);
     const glucoseBefore = (await getReportBundle(1)).tests.find(test => test.test_id === 3);
     assert.deepEqual(glucoseBefore.parameters, [], 'a billed test can appear on the report before results are entered');
     const secondTech = await request('get', '/:id', {}, { ...user, id: 8 });
@@ -235,7 +233,10 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
       { parameter_name: 'Glucose, Fasting, Plasma', value: '89' },
       { parameter_name: 'Glucose, Post Prandial, 2 Hours, Plasma', value: '125' },
     ] };
-    assert.equal((await request('post', '/:id/results', glucosePayload, { ...user, id: 8 })).statusCode, 200);
+    assert.equal((await request('post', '/:id/results', glucosePayload, { ...user, permissions: [PERMISSIONS.VIEW_REPORTS] })).statusCode, 403);
+    assert.equal((await request('post', '/:id/results', glucosePayload, user)).statusCode, 200, 'a user with blood result permission can save both glucose values');
+    assert.equal((await get('SELECT entered_by FROM results WHERE visit_test_id = 3 LIMIT 1')).entered_by, 7, 'the actual person entering the result is retained');
+    assert.equal((await get('SELECT assigned_to FROM visit_tests WHERE id = 3')).assigned_to, 8, 'result entry does not silently change the assignment');
     const glucoseAfter = (await getReportBundle(1)).tests.find(test => test.test_id === 3);
     const glucoseHtml = buildReportHtml({ ...sampleReport(glucoseAfter), tests: [glucoseAfter] });
     assert.match(glucoseHtml, />89<\/span>/);

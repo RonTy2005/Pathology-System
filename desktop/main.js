@@ -164,11 +164,15 @@ async function checkForDesktopUpdate({ interactive = false } = {}) {
 }
 
 function createApplicationMenu() {
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
+  const menu = Menu.buildFromTemplate([
     {
       label: "File",
       submenu: [
-        { label: "Check for updates", click: () => { void checkForDesktopUpdate({ interactive: true }); } },
+        {
+          label: "Check for updates",
+          accelerator: "Ctrl+Shift+U",
+          click: () => { void checkForDesktopUpdate({ interactive: true }); },
+        },
         { type: "separator" },
         { role: "close" },
       ],
@@ -185,7 +189,13 @@ function createApplicationMenu() {
       label: "Window",
       submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "close" }],
     },
-  ]));
+  ]);
+  Menu.setApplicationMenu(menu);
+  // Bind the File menu directly to the current window as well, including
+  // the Electron 22 client and server used by the Windows 7 installers.
+  mainWindow.setMenu(menu);
+  mainWindow.setAutoHideMenuBar(false);
+  mainWindow.setMenuBarVisibility(true);
 }
 
 function scheduleAutomaticUpdateCheck(delay = INITIAL_UPDATE_CHECK_DELAY_MS) {
@@ -470,8 +480,8 @@ ipcMain.on("lab-lms:request-repaint", (event) => {
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
   const startupRegistration = ensureAutomaticStartup({ app, shell, appMode });
   serverAvailabilityGuard.start();
-  createApplicationMenu();
   createMainWindow();
+  createApplicationMenu();
   await mainWindow.loadFile(path.join(__dirname, appMode === "server" ? "server-starting.html" : "connecting.html"));
   // A local startup screen must be visible even if an older graphics driver
   // never delivers Electron's ready-to-show event.

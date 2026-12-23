@@ -1280,6 +1280,37 @@ html.patient-management-embed #patient-management {
   background: rgba(255, 255, 255, 0.95);
 }
 
+.test-price-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.test-price-summary {
+  display: grid;
+  flex: 1 1 150px;
+  overflow-wrap: anywhere;
+}
+
+.visit-test-price {
+  display: grid;
+  gap: 3px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.test-chip .visit-test-price input {
+  width: 116px;
+  padding: 6px 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.test-chip .visit-test-price input:invalid {
+  border-color: var(--danger);
+}
+
 .test-chip button {
   padding: 8px 10px;
   border-radius: 10px;
@@ -1338,6 +1369,15 @@ html.patient-management-embed #patient-management {
   gap: 12px;
   align-items: center;
 }
+.result-parameter[hidden] { display: none !important; }
+.urine-cs-panel .result-parameter small { display: none; }
+.urine-cs-panel > .result-parameter { grid-template-columns: 20px minmax(100px, 1fr) minmax(0, 2fr); }
+.urine-cs-panel textarea { resize: vertical; }
+.urine-cs-panel [data-parameter-name="Impression"] textarea { min-height: 110px !important; }
+.urine-cs-drugs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr)); gap: 0 18px; }
+.app-shell .urine-cs-drugs .result-parameter { grid-template-columns: 18px minmax(0, 1fr) 78px; gap: 7px; padding: 5px 0; border-bottom: 1px solid #e1ecea; font-size: .86rem; }
+.app-shell .urine-cs-drugs .result-parameter > input[data-value-bold] { grid-column: 3; padding: 7px; text-align: center; }
+.result-section-heading { margin-top: 8px; color: #244b45; font-weight: 700; font-size: .82rem; text-decoration: underline; }
 .urine-result-suggestions { position: absolute; z-index: 30; top: 100%; right: 0; width: min(280px, 100%); max-height: 200px; overflow-y: auto; padding: 5px; border: 1px solid #b9dcd5; border-radius: 8px; background: #fff; box-shadow: 0 6px 16px rgba(13, 73, 68, .15); }
 .urine-result-suggestions[hidden] { display: none; }
 .urine-result-suggestion { display: block; width: 100%; padding: 7px 9px; border: 0; border-radius: 5px; background: transparent; color: #163f3a; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }

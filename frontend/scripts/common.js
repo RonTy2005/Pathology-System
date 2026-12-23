@@ -151,7 +151,9 @@ function bindEntryFieldKeyboardNavigation(root = document) {
     const scope = resultDetails?.closest('article') || resultDetails || target.closest('form') || target.closest('article, section');
     if (!scope) return;
     const fields = Array.from(scope.querySelectorAll('input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), textarea, select'))
-      .filter(field => !field.disabled && !field.readOnly && !field.closest('[hidden], [inert]') && field.getClientRects().length);
+      .filter(field => !field.disabled && !field.readOnly && !field.matches('[data-visit-price]')
+        && (!['collectionFee', 'editCollectionFee'].includes(field.id) || field === target)
+        && !field.closest('[hidden], [inert]') && field.getClientRects().length);
     const index = fields.indexOf(target);
     const next = event.key === 'Tab'
       ? fields.filter(field => Boolean(field.compareDocumentPosition(target) & 4)).pop()
@@ -169,7 +171,7 @@ function armNextReportEntry(container) {
     container.dataset.nextReportEntryBound = 'true';
     container.addEventListener('keydown', event => {
       if (event.target !== container || event.key !== 'Enter' || event.repeat || event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
-      const field = Array.from(container.querySelectorAll('[data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea'))
+      const field = Array.from(container.querySelectorAll('[data-urine-cs-format], [data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea'))
         .find(input => !input.disabled && !input.readOnly && input.getClientRects().length);
       if (!field) return;
       event.preventDefault();
@@ -883,6 +885,7 @@ function getRoleHome(role, user) {
     case "receptionist": return "reception.html";
     case "na":
       if (hasPermission("manage_patients")) return "reception.html#new-visit";
+      if (hasPermission("edit_patient_entries")) return "reception.html#patient-management";
       if (hasPermission("manage_billing")) return "reception.html#billing";
       if (hasPermission("collect_due_payments")) return "reception.html#due-collection";
       if (hasPermission("enter_blood_results")) return "reception.html#results-entry";
@@ -896,6 +899,7 @@ function getRoleHome(role, user) {
       if (hasPermission("enter_blood_results")) return "reception.html#results-entry";
       if (hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports") || hasPermission("share_whatsapp_pdf")) return "reception.html#reports";
       if (hasPermission("manage_patients")) return "reception.html#new-visit";
+      if (hasPermission("edit_patient_entries")) return "reception.html#patient-management";
       if (hasPermission("manage_users")) return "admin.html#window-employee-management";
       if (hasPermission("assign_collection_cases")) return "collection-requests.html";
       return "profile.html";
@@ -1840,9 +1844,68 @@ async function savePendingResultAdditionalText(container, saveForm, visitId = nu
   }
 }
 
-function renderOtherAssignedPathologyTests(tests = []) {
-  if (!Array.isArray(tests) || !tests.length) return '';
-  return `<div class="inline-note" role="status">Other tests are assigned to another technician: ${tests.map(test => `${escapeResultFieldHtml(test.name || 'Test')} — ${escapeResultFieldHtml(test.technician_name || 'assigned technician')}`).join('; ')}. Only the assigned technician can enter those results.</div>`;
+function prepareResultEntryParameters(test, savedResults = []) {
+  const parameters = Array.isArray(test?.parameters) ? test.parameters : [];
+  const cbcName = normalizeCalculationParameterName(test?.name);
+  if (['cbc', 'completebloodcount', 'cbccompletebloodcount', 'completebloodcountcbc'].includes(cbcName) && !String(test?.report_body || '').trim()) {
+    const groups = [
+      ['Hb(Haemoglobin)', 'Hemoglobin (Hb)', 'hemoglobin', 'haemoglobin', 'hb'], ['Erythrocytes', 'Total RBC Count', 'RBC Count'],
+      ['Leukocytes', 'Leucocytes', 'Total WBC Count', 'TLC', 'Total Leucocyte Count', 'Total Leukocyte Count'],
+      ['Neutrophils', 'Neutrophil'], ['Lymphocytes', 'Lymphocyte'], ['Monocytes', 'Monocyte'], ['Eosinophils', 'Eosinophil'], ['Basophils', 'Basophil'],
+      ['PCV (Packed Cell Volume)', 'PCV', 'Packed Cell Volume', 'Hematocrit'], ['MCV (Mean Corpuscular Volume)', 'MCV', 'Mean Corpuscular Volume'],
+      ['MCH (Mean Corpuscular Haemoglobin)', 'MCH', 'Mean Corpuscular Haemoglobin', 'Mean Corpuscular Hemoglobin'],
+      ['MCHC (Mean Corpuscular Hb. Concentration)', 'MCHC', 'Mean Corpuscular Hb Concentration'], ['RDW', 'Red Cell Distribution Width'],
+      ['Platelet Count', 'Platelets'],
+    ].map(group => new Set(group.map(normalizeCalculationParameterName)));
+    const esr = new Set(['ESR, 1st hour (Westergren method)', 'ESR', 'erythrocyte sedimentation rate', '1st Hr. (Westegren Method)', '1st Hour (Westegren Method)', '1st hour (Westergren method)', 'ESR, 1st hour', 'ESR Westergren', 'ESR (Westergren)'].map(normalizeCalculationParameterName));
+    const remaining = parameters.slice(), ordered = [], shownSections = new Set();
+    for (const [groupIndex, aliases] of groups.entries()) {
+      const index = remaining.findIndex(parameter => aliases.has(normalizeCalculationParameterName(parameter.parameter_name)));
+      if (index >= 0) {
+        const parameter = remaining.splice(index, 1)[0];
+        const section = groupIndex < 3 ? 'TOTAL COUNT' : groupIndex < 8 ? 'DIFFERENTIAL COUNT' : groupIndex < 13 ? 'RED BLOOD CELL INDICES' : 'PLATELET COUNT';
+        ordered.push(shownSections.has(section) ? parameter : { ...parameter, cbcSection: section });
+        shownSections.add(section);
+      }
+    }
+    const last = [], extras = [];
+    for (const parameter of remaining) {
+      if (esr.has(normalizeCalculationParameterName(parameter.parameter_name))) last.push({ ...parameter, cbcSection: 'ESR (ERYTHROCYTE SEDIMENTATION RATE)' });
+      else extras.push(parameter);
+    }
+    return [...ordered, ...extras, ...last];
+  }
+  const names = ['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'];
+  if (!names.includes(normalizeCalculationParameterName(test?.name))) return parameters;
+  const groups = [
+    ['Volume Received', 'Quantity', 'Sample Volume', 'Volume'], ['Colour', 'Color', 'Urine Colour', 'Urine Color'],
+    ['Appearance / Clarity', 'Appearance', 'Clarity', 'Transparency'], ['Sediment'], ['Specific Gravity', 'Urine Specific Gravity', 'Sp Gravity'],
+    ['pH', 'Urine pH', 'Reaction'], ['Glucose', 'Sugar', 'Urine Glucose', 'Urine Sugar'], ['Protein / Albumin', 'Protein', 'Albumin', 'Urine Protein', 'Urine Albumin'],
+    ['Phosphate'], ['Blood / Haemoglobin', 'Blood', 'Haemoglobin', 'Hemoglobin', 'Occult Blood'], ['Bile Salts, if performed', 'Bile Salts'],
+    ['Bilirubin / Bile Pigments', 'Bilirubin', 'Bile Pigments', 'Bile Pigment'], ['Urobilinogen'], ['Ketones', 'Ketone', 'Ketone Bodies'], ['Acetone'],
+    ['RBC', 'R.B.C.', 'Red Blood Cells', 'Erythrocytes'], ['WBC / Pus Cells', 'WBC', 'Pus Cells', 'White Blood Cells', 'Leucocytes', 'Leukocytes'],
+    ['Epithelial Cells', 'Epithelial Cell'], ['Casts', 'Cast'], ['Crystals', 'Crystal'], ['Micro Organism', 'Microorganism', 'Micro-organism'],
+    ['Other Microscopic Findings', 'Other Sediment Findings', 'Others'],
+  ].map(group => new Set(group.map(normalizeCalculationParameterName)));
+  const optional = new Set([
+    'Specimen / Collection Type', 'Specimen', 'Collection Type', 'Collection Date / Time', 'Collection Date', 'Collection Time', 'Method / Analyzer', 'Method', 'Analyzer',
+    'Microscopy Preparation / Method', 'Microscopy Method', 'Preparation', 'Nitrite', 'Nitrites', 'Leukocyte Esterase', 'Leucocyte Esterase',
+    'Bacteria', 'Yeast / Fungal Elements', 'Yeast', 'Fungal Elements', 'Parasites / Trichomonas, if examined', 'Parasites', 'Trichomonas', 'Mucus', 'Mucus Threads',
+    'Laboratory Interpretation', 'Interpretation', 'Impression', 'Comments / Limitations', 'Comments', 'Comment', 'Remarks',
+  ].map(normalizeCalculationParameterName));
+  const remaining = parameters.slice();
+  const ordered = [];
+  for (const aliases of groups) {
+    const index = remaining.findIndex(parameter => aliases.has(normalizeCalculationParameterName(parameter.parameter_name)));
+    if (index >= 0) ordered.push(remaining.splice(index, 1)[0]);
+  }
+  for (const parameter of remaining) {
+    const key = normalizeCalculationParameterName(parameter.parameter_name);
+    const prior = savedResults.find(result => normalizeCalculationParameterName(result.parameter_name) === key);
+    const hideUrineEntry = optional.has(key) && !String(prior?.value ?? '').trim();
+    ordered.push(hideUrineEntry ? { ...parameter, hideUrineEntry: true } : parameter);
+  }
+  return ordered;
 }
 
 function renderResultParameterField(parameter, savedResults = []) {
@@ -1870,7 +1933,7 @@ function renderResultParameterField(parameter, savedResults = []) {
   const manualOverride = entryMode === "calculated" && savedResult?.entry_mode === "manual";
   const attributes = `data-parameter-row data-parameter-name="${escapeResultFieldHtml(parameterName)}" data-unit="${escapeResultFieldHtml(parameter.unit || "")}" data-range="${escapeResultFieldHtml(parameter.normal_range || "")}" data-bold-lower="${escapeResultFieldHtml(parameter.bold_lower_limit ?? '')}" data-bold-upper="${escapeResultFieldHtml(parameter.bold_upper_limit ?? '')}" data-entry-mode="${entryMode}" data-manual-override="${manualOverride ? "true" : "false"}" data-calculation-formula="${escapeResultFieldHtml(parameter.calculation_formula || "")}" data-calculation-precision="${escapeResultFieldHtml(parameter.calculation_precision ?? 2)}"`;
   const headerStyle = "grid-column: 1 / -1; background: #f8fafc; padding: 10px; border-radius: 4px; font-weight: bold; margin-top: 10px; border-bottom: 2px solid #ddd;";
-  const isLongText = parameterName.toLowerCase().includes("peripheral smear")
+  const isLongText = parameter.multiline === true || parameterName.toLowerCase().includes("peripheral smear")
     || [
       "clinical data",
       "clinical details",
@@ -1894,7 +1957,8 @@ function renderResultParameterField(parameter, savedResults = []) {
     ].includes(parameterName.toLowerCase());
 
   return `
-    <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} style="${isHeader ? headerStyle : ""}">
+    ${parameter.cbcSection ? `<div class="result-section-heading">${escapeResultFieldHtml(parameter.cbcSection)}</div>` : ''}
+    <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} ${parameter.hideUrineEntry ? 'hidden' : ''} style="${isHeader ? headerStyle : ""}">
       <span>${escapeResultFieldHtml(parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
         ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
@@ -1902,6 +1966,103 @@ function renderResultParameterField(parameter, savedResults = []) {
       <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(parameterName)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
     </div>
   `;
+}
+
+function attachUrineCultureEntry(holder, test, catalogue, canEdit) {
+  const cs = window.UrineCulture;
+  const combined = cs?.matchesCombined(test);
+  if ((!combined && !cs?.matches(test)) || test.is_outside) return false;
+  const saved = test.results || [];
+  const savedFormat = cs.formatOf(saved);
+  if (combined && !Array.isArray(test.routine_parameters)) return false;
+  // Keep old free-text reports editable in their original layout.
+  const legacy = !savedFormat && saved.some(row => String(row.value ?? '').trim());
+  if (!savedFormat && !canEdit) return false;
+  holder.innerHTML = `
+    ${combined ? '<div class="result-section-heading">Urine RE · Routine examination</div><div class="stack" data-routine-fields></div><div class="result-section-heading">Urine C/S · Culture and sensitivity</div>' : ''}
+    <label class="stack">Urine C/S report format
+      <select data-urine-cs-format ${canEdit ? '' : 'disabled'}>
+        <option value="" ${legacy ? '' : 'disabled'}>${legacy ? 'Existing report' : 'Choose a format'}</option>
+        <option>Growth</option><option>No growth</option>
+      </select>
+    </label>
+    ${legacy ? '<small data-legacy-culture-warning hidden>Saving a new format replaces the existing report values. Review the original before saving.</small>' : ''}
+    <div data-culture-fields class="stack"></div>`;
+  if (combined) {
+    // Keep RE outside the replaceable C/S panel so switching formats keeps the draft.
+    const routine = holder.querySelector('[data-routine-fields]');
+    const re = { id: test.test_id, name: 'Urine RE', parameters: test.routine_parameters };
+    routine.innerHTML = prepareResultEntryParameters(re, saved)
+      .map(parameter => renderResultParameterField(parameter, saved)).join('');
+    if (!canEdit) routine.querySelectorAll('input, textarea').forEach(input => { input.disabled = true; });
+    attachParameterCalculations(routine);
+    attachUrineResultSuggestions(routine, re, canEdit);
+    attachResultDefaults(routine, re.parameters, canEdit);
+  }
+  const select = holder.querySelector('[data-urine-cs-format]');
+  const area = holder.querySelector('[data-culture-fields]');
+  const drafts = new Map();
+  function render(format) {
+    // Only the active panel participates in save, keyboard navigation and printing.
+    if (legacy) holder.querySelector('[data-legacy-culture-warning]').hidden = !format;
+    area.replaceChildren();
+    if (drafts.has(format)) return area.append(drafts.get(format));
+    if (!format && !legacy) return;
+    const panel = document.createElement('div');
+    panel.className = 'stack urine-cs-panel';
+    if (!format) {
+      const parameters = catalogue?.parameters?.length ? catalogue.parameters : saved;
+      panel.innerHTML = parameters.map(p => renderResultParameterField(p, saved)).join('');
+    } else {
+      const template = cs.templates[format];
+      const values = savedFormat === format ? saved : Object.entries(template.text)
+        .map(([parameter_name, value]) => ({ parameter_name, value }));
+      const field = name => renderResultParameterField({ parameter_name: name, multiline: name === 'Culture Method' }, values);
+      panel.innerHTML = template.fields.map(field).join('');
+      if (format === 'Growth') {
+        const listId = holder.id + '-sensitivity';
+        panel.insertAdjacentHTML('beforeend', `
+          <div class="result-section-heading">Antibiotic sensitivity</div>
+          <small>${cs.legend}</small>
+          <datalist id="${listId}"><option value="HS"></option><option value="MS"></option><option value="R"></option></datalist>
+          <div class="urine-cs-drugs">${cs.columns.map(column => '<div>' + column.map(field).join('') + '</div>').join('')}</div>`);
+        panel.querySelectorAll('.urine-cs-drugs [data-value-bold]').forEach(input => {
+          input.setAttribute('list', listId);
+          input.placeholder = '—';
+          input.autocomplete = 'off';
+        });
+      }
+      // Store the choice alongside the results, after the user-editable fields.
+      panel.insertAdjacentHTML('beforeend', `<div hidden data-parameter-row data-parameter-name="${cs.marker}"><input type="hidden" value="${format}"></div>`);
+    }
+    panel.querySelectorAll('[data-parameter-row]').forEach(row => {
+      const input = row.querySelector('[data-value-bold]');
+      if (input) input.setAttribute('aria-label', row.dataset.parameterName);
+    });
+    if (!canEdit) panel.querySelectorAll('input, textarea').forEach(input => { input.disabled = true; });
+    area.append(panel);
+    drafts.set(format, panel);
+    attachParameterCalculations(panel);
+  }
+  select.value = savedFormat || '';
+  render(select.value);
+  select.addEventListener('change', () => render(select.value));
+  return true;
+}
+
+function markUrineCultureSaved(form, parameters) {
+  const warning = form.querySelector('[data-legacy-culture-warning]');
+  if (!warning || !window.UrineCulture.formatOf(parameters)) return;
+  const select = form.querySelector('[data-urine-cs-format]');
+  select.options[0].disabled = true;
+  warning.textContent = 'The original report has been replaced. Only the selected format will be saved.';
+}
+
+function validateUrineCultureEntry(form) {
+  const choice = form.querySelector('[data-urine-cs-format]');
+  if (choice && !choice.value && !form.querySelector('[data-legacy-culture-warning]')) {
+    throw new Error('Choose Growth or No growth for Urine C/S before saving.');
+  }
 }
 
 function attachUrineResultSuggestions(holder, test, canEdit) {
@@ -1988,7 +2149,7 @@ function attachResultDefaults(holder, parameters, canEdit) {
     holder.querySelectorAll('[data-parameter-row]').forEach(row => {
       const input = row.querySelector('input:not([type=checkbox]), textarea');
       const value = defaults.get(normalizeCalculationParameterName(row.dataset.parameterName));
-      if (!input || input.disabled || input.value.trim() || value === undefined || row.dataset.entryMode === 'calculated') return;
+      if (!input || row.hidden || input.disabled || input.value.trim() || value === undefined || row.dataset.entryMode === 'calculated') return;
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       const marker = document.createElement('small');
@@ -2281,11 +2442,12 @@ function focusNextResultAfterSave(form, container, finalizeButton) {
   if (!form.isConnected || !container.contains(form)) return;
   const forms = Array.from(container.querySelectorAll('form[data-result-form]'));
   const index = forms.indexOf(form);
-  const later = forms.slice(index + 1).find(candidate => candidate.dataset.keyboardSaved !== 'true' && candidate.querySelector('button[type="submit"]:not([disabled])') && candidate.querySelector('[data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])'));
+  const entrySelector = '[data-urine-cs-format]:not([disabled]), [data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])';
+  const later = forms.slice(index + 1).find(candidate => candidate.dataset.keyboardSaved !== 'true' && candidate.querySelector('button[type="submit"]:not([disabled])') && candidate.querySelector(entrySelector));
   const dirty = forms.find(candidate => candidate !== form && candidate.dataset.keyboardSavedSnapshot !== resultFormSnapshot(candidate) && candidate.querySelector('button[type="submit"]:not([disabled])'));
   const next = later || dirty;
   if (next) {
-    const field = next.querySelector('[data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])');
+    const field = next.querySelector(entrySelector);
     field?.focus(); field?.select?.();
     return;
   }

@@ -5,6 +5,8 @@ const { allowAnyPermission, allowPermissions, allowRoles, hasPermission } = requ
 const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES, VISIT_STATUS } = require("../config/constants");
 const { logAction } = require("../services/logService");
 const { buildReportHtml } = require("../utils/reportFormatter");
+const urineCulture = require("../../frontend/scripts/urineCulture");
+const { getCombinedRoutineParameters } = require("../services/combinedUrineService");
 const { buildBillHtml } = require("../utils/billFormatter");
 const { buildBarcodeDataUrl, buildImagingTextReportHtml } = require("../utils/imagingTextReportFormatter");
 const { getBusinessSettings } = require("../services/businessSettingsService");
@@ -13,9 +15,9 @@ const { sanitizeStoredReport, MAX_LENGTH: MAX_IMAGING_REPORT_LENGTH } = require(
 const { listImagingReportDoctors, parseImagingReportDoctors, resolveImagingReportDoctors } = require('../services/imagingReportDoctor');
 const { buildQrCodeDataUrl } = require("../utils/qrCode");
 const { applyCalculatedParameters, normalizeParameterName, isOutsideBoldLimits } = require("../utils/resultCalculations");
-const { expandTestBundleConfigs, expandBundleReportTests } = require("../services/testBundleService");
-const { materializeRegistrationTests } = require("../services/registrationTestService");
-const { getAssignedTechnicianId, getAllowedModalities, getImagingDepartmentForStudy } = require("../services/testAssignmentService");
+const { expandBundleReportTests } = require("../services/testBundleService");
+const { resolveRegistrationTests, insertRegistrationTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee } = require("../services/registrationTestService");
+const { getAllowedModalities, getImagingDepartmentForStudy } = require("../services/testAssignmentService");
 const { MODALITIES } = require("../../frontend/scripts/diagnostic-modalities");
 const { isPathologyTest, isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 
@@ -893,14 +895,17 @@ async function getVisitDetails(visitId, user = null) {
 
   const params = [visitId];
 
-  if (user && TECHNICIAN_ROLES.includes(user.role)) {
+  if (user && TECHNICIAN_ROLES.includes(user.role) && !hasPermission(user, PERMISSIONS.ENTER_BLOOD_RESULTS)) {
     testQuery += " AND (vt.assigned_to = ? OR vt.assigned_to IS NULL)";
     params.push(user.id);
   }
 
   testQuery += " ORDER BY name ASC";
 
-  const tests = await all(testQuery, params);
+  let tests = await all(testQuery, params);
+  if (user && TECHNICIAN_ROLES.includes(user.role) && hasPermission(user, PERMISSIONS.ENTER_BLOOD_RESULTS)) {
+    tests = tests.filter(test => !test.assigned_to || Number(test.assigned_to) === Number(user.id) || isPathologyTest(test.name, test.category));
+  }
 
   for (const test of tests) {
     test.results = await all(
@@ -910,23 +915,13 @@ async function getVisitDetails(visitId, user = null) {
        ORDER BY id ASC`,
       [test.id]
     );
+    if (urineCulture.matchesCombined(test) && !test.is_outside
+        && (!test.results.length || urineCulture.formatOf(test.results))) {
+      test.routine_parameters = await getCombinedRoutineParameters(test.results);
+    }
   }
 
-  let otherAssignedPathologyTests = [];
-  if (user?.role === ROLES.BLOOD_SAMPLE_TECHNICIAN && hasPermission(user, PERMISSIONS.ENTER_BLOOD_RESULTS)) {
-    const otherTests = await all(
-      `SELECT COALESCE(vt.custom_test_name, t.name) AS name, t.category, u.full_name AS technician_name
-       FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id
-       LEFT JOIN users u ON u.id = vt.assigned_to
-       WHERE vt.visit_id = ? AND vt.assigned_to IS NOT NULL AND vt.assigned_to <> ?
-       ORDER BY vt.id`,
-      [visitId, user.id],
-    );
-    otherAssignedPathologyTests = otherTests.filter(test => isPathologyTest(test.name, test.category))
-      .map(({ name, technician_name }) => ({ name, technician_name }));
-  }
-
-  return { visit, tests, otherAssignedPathologyTests };
+  return { visit, tests };
 }
 
 async function getReportBundle(visitId, reader = null) {
@@ -1083,7 +1078,7 @@ visitRouter.get("/", async (req, res, next) => {
       params.push(dateTo);
     }
 
-    if (TECHNICIAN_ROLES.includes(req.user.role) && !req.query.all) {
+    if (TECHNICIAN_ROLES.includes(req.user.role) && !hasPermission(req.user, PERMISSIONS.ENTER_BLOOD_RESULTS) && !req.query.all) {
       sql += " AND EXISTS (SELECT 1 FROM visit_tests own_vt WHERE own_vt.visit_id = v.id AND (own_vt.assigned_to = ? OR own_vt.assigned_to IS NULL))";
       params.push(req.user.id);
     }
@@ -1226,26 +1221,83 @@ visitRouter.get("/patient/:patientId", async (req, res, next) => {
   }
 });
 
-visitRouter.delete(
-  "/:id/tests/:visitTestId",
-  allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST),
+visitRouter.post(
+  "/:id/tests",
+  allowPermissions(PERMISSIONS.EDIT_PATIENT_ENTRIES),
   async (req, res, next) => {
     try {
+      const { tests, testIds = [], priceChanges = [], collectionFee: requestedFee } = req.body || {};
+      const additions = tests ?? (Array.isArray(testIds) && testIds.map(id => ({ id })));
+      if (!Array.isArray(additions) || !Array.isArray(priceChanges) || additions.length > 100
+          || (!additions.length && !priceChanges.length && requestedFee === undefined)
+          || additions.some(t => !Number.isSafeInteger(Number(t?.id)) || Number(t.id) <= 0)) {
+        return res.status(400).json({ message: 'Select valid tests to add or update.' });
+      }
+      // Entry editors may select catalogue tests, visit prices and the collection charge.
+      // Never pass through catalogue creation, payment or referral fields.
+      const configs = additions.map(t => ({ id: Number(t.id), visitPrice: t.visitPrice }));
+      const updated = await transaction(async () => {
+        const visit = await get('SELECT * FROM visits WHERE id = ?', [req.params.id]);
+        if (!visit) throw httpError('Visit not found', 404);
+        const { collectionFee, feeChanged } = await resolveVisitCollectionFee(visit, requestedFee, req.user.id);
+        const repriced = await updateVisitPrices(visit.id, priceChanges, req.user.id);
+        // A price or collection charge edit only needs the saved bill, even if a
+        // test has since been retired from the catalogue.
+        let toAdd = [];
+        if (configs.length) {
+          const existing = await all('SELECT test_id FROM visit_tests WHERE visit_id = ?', [visit.id]);
+          ({ tests: toAdd } = await resolveRegistrationTests(configs, existing.map(row => row.test_id)));
+          if (toAdd.length) await insertRegistrationTests(visit.id, toAdd, req.user.id, existing.length);
+        }
+        const added = toAdd.length;
+        if (!added && !repriced && !feeChanged) return { visit, added, repriced };
+        const sum = await get('SELECT COALESCE(SUM(COALESCE(vt.custom_test_price, t.price)), 0) AS subtotal FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id WHERE vt.visit_id = ?', [visit.id]);
+        const subtotal = billAmount(Number(sum.subtotal || 0));
+        const total = Math.max(0, billAmount(subtotal + collectionFee - Number(visit.discount || 0)));
+        const paid = Number(visit.amount_paid || 0);
+        const due = Math.max(0, billAmount(total - paid));
+        const paymentStatus = due <= 0.005 ? 'paid' : paid > 0 ? 'partial' : 'due';
+        await run('UPDATE visits SET subtotal = ?, collection_fee = ?, total = ?, amount_due = ?, payment_status = ?, status = CASE WHEN ? > 0 THEN ? ELSE status END WHERE id = ?', [subtotal, collectionFee, total, due, paymentStatus, added, VISIT_STATUS.IN_PROGRESS, visit.id]);
+        if (added) await logAction({ userId: req.user.id, action: 'patient_tests_updated', entityType: 'visit', entityId: visit.id, meta: { addedTestCount: added, addedTestIds: toAdd.map(t => t.id) } });
+        return { visit: await get('SELECT * FROM visits WHERE id = ?', [visit.id]), added, repriced, feeChanged };
+      });
+      if (updated.added || updated.repriced || updated.feeChanged) require('../services/cloudSyncNotifier').notifyCloudSync();
+      res.json(updated);
+    } catch (error) { next(error); }
+  },
+);
+
+visitRouter.delete(
+  "/:id/tests/:visitTestId",
+  async (req, res, next) => {
+    try {
+      const legacyRole = [ROLES.ADMIN, ROLES.SUPERADMIN, ROLES.RECEPTIONIST].includes(req.user.role);
+      const legacyAccess = legacyRole && (hasPermission(req.user, PERMISSIONS.MANAGE_PATIENTS) || !hasPermission(req.user, PERMISSIONS.EDIT_PATIENT_ENTRIES));
+      if (!legacyAccess && !hasPermission(req.user, PERMISSIONS.EDIT_PATIENT_ENTRIES)) return res.status(403).json({ message: 'Permission denied to edit patient entries' });
+      const removed = await transaction(async () => {
       const visit = await get("SELECT * FROM visits WHERE id = ?", [req.params.id]);
-      if (!visit) return res.status(404).json({ message: "Visit not found" });
+      if (!visit) throw httpError('Visit not found', 404);
 
       const visitTest = await get(
         "SELECT * FROM visit_tests WHERE id = ? AND visit_id = ?",
         [req.params.visitTestId, req.params.id]
       );
-      if (!visitTest) return res.status(404).json({ message: "Test not found on this visit" });
+      if (!visitTest) throw httpError('Test not found on this visit', 404);
 
       const remaining = await get(
         "SELECT COUNT(*) AS count FROM visit_tests WHERE visit_id = ? AND id != ?",
         [req.params.id, req.params.visitTestId]
       );
       if (!remaining.count) {
-        return res.status(400).json({ message: "Cannot remove the last test from a visit" });
+        throw httpError('Cannot remove the last test from a visit', 400);
+      }
+
+      if (!legacyAccess) {
+        const saved = await get('SELECT 1 AS found FROM results WHERE visit_test_id = ? LIMIT 1', [visitTest.id]);
+        if (saved) throw httpError('This test has saved results. Ask an administrator to review it before removal.', 409);
+        const remainingSum = await get('SELECT COALESCE(SUM(COALESCE(vt.custom_test_price, t.price)), 0) AS subtotal FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id WHERE vt.visit_id = ? AND vt.id != ?', [visit.id, visitTest.id]);
+        const remainingTotal = Math.max(0, Number(remainingSum.subtotal || 0) + Number(visit.collection_fee || 0) - Number(visit.discount || 0));
+        if (Number(visit.amount_paid || 0) > remainingTotal + 0.005) throw httpError('Removing this test would make the bill overpaid. Ask billing staff to review it.', 409);
       }
 
       await run("DELETE FROM visit_tests WHERE id = ?", [req.params.visitTestId]);
@@ -1257,11 +1309,11 @@ visitRouter.delete(
          WHERE vt.visit_id = ?`,
         [req.params.id]
       );
-      const newSubtotal = sum.subtotal;
-      const newTotal = Math.max(0, newSubtotal + Number(visit.collection_fee || 0) - Number(visit.discount || 0));
+      const newSubtotal = billAmount(sum.subtotal);
+      const newTotal = Math.max(0, billAmount(newSubtotal + Number(visit.collection_fee || 0) - Number(visit.discount || 0)));
       // Cap amount_paid at new total — overpayment is returned as cash by receptionist
       const newPaid = Math.min(Number(visit.amount_paid || 0), newTotal);
-      const newDue = Math.max(0, newTotal - newPaid);
+      const newDue = Math.max(0, billAmount(newTotal - newPaid));
       const paymentStatus = newDue === 0 ? "paid" : newPaid > 0 ? "partial" : "due";
 
       await run(
@@ -1285,7 +1337,10 @@ visitRouter.delete(
         [req.params.id]
       );
 
-      res.json({ visit: updatedVisit, tests: remainingTests });
+      return { visit: updatedVisit, tests: remainingTests };
+      });
+      require('../services/cloudSyncNotifier').notifyCloudSync();
+      res.json(removed);
     } catch (error) {
       next(error);
     }
@@ -1596,7 +1651,7 @@ visitRouter.get("/:id", async (req, res, next) => {
     }
 
     if (TECHNICIAN_ROLES.includes(req.user.role)) {
-      if (!data.tests.length && !data.otherAssignedPathologyTests.length) {
+      if (!data.tests.length) {
         return res.status(403).json({ message: "Permission denied" });
       }
     }
@@ -1633,36 +1688,8 @@ visitRouter.post(
       return res.status(400).json({ message: "Invalid payment mode" });
     }
 
-    const tests = [];
+    const collectionFee = parseCollectionFee(req.body.collectionFee);
     const requestedTestConfigs = Array.isArray(req.body.tests) ? req.body.tests : (testIds || []).map(id => ({ id }));
-    const materializedTests = await materializeRegistrationTests(requestedTestConfigs);
-    const testConfigs = await expandTestBundleConfigs(materializedTests.testConfigs);
-    
-    for (const config of testConfigs) {
-      if (config.isCustom) {
-        tests.push({
-          id: null,
-          name: config.customName,
-          price: config.customPrice || 0,
-          isOutside: true,
-          externalLabName: config.externalLabName || null,
-          isCustom: true
-        });
-      } else {
-        const test = await get("SELECT * FROM tests WHERE id = ? AND active = 1", [config.id]);
-        if (test) {
-          tests.push({
-            ...test,
-            isOutside: !!config.isOutside,
-            externalLabName: config.externalLabName || null
-          });
-        }
-      }
-    }
-
-    if (!tests.length) {
-      return res.status(400).json({ message: "Select at least one test" });
-    }
 
     let associateRecord = null;
     if (sampleSource === "associate") {
@@ -1676,25 +1703,28 @@ visitRouter.post(
     }
 
     const visit = await transaction(async () => {
+    const { tests, createdTests } = await resolveRegistrationTests(requestedTestConfigs);
+    if (!tests.length) throw httpError("Select at least one test", 400);
     const patientId = await createPatientIfNeeded(patient, registrationTime);
-    const subtotal = tests.reduce((sum, test) => sum + Number(test.price), 0);
-    const total = Math.max(0, subtotal - Number(discount || 0));
-    const due = Math.max(0, total - Number(amountPaid || 0));
+    const subtotal = billAmount(tests.reduce((sum, test) => sum + test.price, 0));
+    const total = Math.max(0, billAmount(subtotal + collectionFee - Number(discount || 0)));
+    const due = Math.max(0, billAmount(total - Number(amountPaid || 0)));
     const paymentStatus = due === 0 ? "paid" : amountPaid > 0 ? "partial" : "due";
     const created = await run(
       `
       INSERT INTO visits (
-        bill_no, patient_id, doctor_id, subtotal, discount, total, amount_paid,
+        bill_no, patient_id, doctor_id, subtotal, collection_fee, discount, total, amount_paid,
         amount_due, payment_mode, payment_status, associate_id, associate_label, sample_source,
         status, created_by, created_at, patient_portal_token
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?)
       `,
       [
         await nextDailySequenceId("BILL", "visits", "bill_no"),
         patientId,
         doctorId || null,
         subtotal,
+        collectionFee,
         discount || 0,
         total,
         amountPaid || 0,
@@ -1711,15 +1741,7 @@ visitRouter.post(
       ]
     );
 
-    for (let index = 0; index < tests.length; index += 1) {
-      const test = tests[index];
-      const assigned = await getAssignedTechnicianId(test, index);
-      await run(
-        `INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name, custom_test_name, custom_test_price)
-         VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
-        [created.id, test.id, assigned, test.isOutside ? 1 : 0, test.externalLabName, test.isCustom ? test.name : null, test.isCustom ? test.price : null]
-      );
-    }
+    await insertRegistrationTests(created.id, tests, req.user.id);
 
     await logAction({
       userId: req.user.id,
@@ -1729,7 +1751,8 @@ visitRouter.post(
       meta: {
         patient: patient.name,
         tests: tests.map((test) => test.name),
-        newlyAddedCatalogueTests: materializedTests.createdTests.map((test) => test.name),
+        newlyAddedCatalogueTests: createdTests.map((test) => test.name),
+        collectionFee,
         sampleSource,
         associate: associateRecord?.name || "Direct at lab",
         enteredRegistrationTime: registrationTime ? new Date(registrationTime).toISOString() : null,
@@ -1754,7 +1777,7 @@ visitRouter.get(
       const testId = Number(req.params.testId);
       if (!Number.isInteger(testId) || testId <= 0) return res.status(400).json({ message: "A valid catalogue test is required" });
       const test = await get('SELECT name FROM tests WHERE id = ?', [testId]);
-      if (!test || !['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'].includes(normalizeParameterName(test.name))) {
+      if (!test || (!urineCulture.matchesCombined(test) && !['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'].includes(normalizeParameterName(test.name)))) {
         return res.status(404).json({ message: 'Urine routine test not found' });
       }
       const rows = await all(`SELECT r.parameter_name, r.value, MAX(r.id) AS latest_id FROM results r
@@ -1866,10 +1889,6 @@ visitRouter.post(
       return res.status(400).json({ message: "Results can only be entered here for pathology tests" });
     }
 
-    if (TECHNICIAN_ROLES.includes(req.user.role) && visitTest.assigned_to && visitTest.assigned_to !== req.user.id) {
-      return res.status(403).json({ message: "This test is not assigned to you" });
-    }
-
     const report = await get("SELECT * FROM reports WHERE visit_id = ?", [req.params.id]);
     if (report?.finalized) {
       const reportAction = await getReportUserAction(report.id, req.user.id);
@@ -1890,7 +1909,8 @@ visitRouter.post(
       : [];
     // A client that has not updated yet does not send the inclusion field.
     // Keep the saved choice when that client edits a result.
-    const priorResults = await all('SELECT parameter_name, include_in_report, value_bold FROM results WHERE visit_test_id = ?', [visitTestId]);
+    const combined = urineCulture.matchesCombined(visitTest) && !visitTest.is_outside;
+    const priorResults = await all(`SELECT parameter_name, include_in_report, value_bold${combined ? ', unit, normal_range, reference_value_customized' : ''} FROM results WHERE visit_test_id = ?`, [visitTestId]);
     const priorInclusion = new Map(priorResults.map(row => [normalizeParameterName(row.parameter_name), row]));
     const submittedParameters = parameters.map(parameter => {
       const saved = priorInclusion.get(normalizeParameterName(parameter.parameter_name));
@@ -1901,8 +1921,29 @@ visitRouter.post(
         value_bold: Object.prototype.hasOwnProperty.call(parameter, 'value_bold') ? parameter.value_bold : saved.value_bold,
       };
     });
-    const resolvedParameters = applyCalculatedParameters(catalogParameters, submittedParameters);
-    const limitByName = new Map(catalogParameters.map(p => [normalizeParameterName(p.parameter_name), p]));
+    // The two C/S layouts have different fields. Resolve only the selected
+    // layout, without replacing the lab's catalogue or old free-text reports.
+    const cultureFormat = (combined || urineCulture.matches(visitTest)) && urineCulture.formatOf(submittedParameters);
+    if (!cultureFormat && (submittedParameters.some(p => p.parameter_name === urineCulture.marker)
+      || priorResults.some(p => p.parameter_name === urineCulture.marker))) {
+      return res.status(400).json({ message: "Reopen the Urine C/S report and choose a valid format before saving." });
+    }
+    if (combined && !priorResults.length && !cultureFormat) {
+      return res.status(400).json({ message: "Choose Growth or No growth for the combined Urine RE/CS report." });
+    }
+    const schema = cultureFormat ? urineCulture.schema(cultureFormat) : catalogParameters;
+    if (combined && cultureFormat) {
+      schema.unshift(...await getCombinedRoutineParameters(priorResults));
+    }
+    const resolvedParameters = applyCalculatedParameters(schema, submittedParameters);
+    if (cultureFormat) {
+      const required = cultureFormat === "Growth" ? "Organism Isolated" : "Impression";
+      const finding = resolvedParameters.find(p => p.parameter_name === required);
+      if (!finding?.value || !finding.include_in_report) {
+        return res.status(400).json({ message: `Enter and include ${required} for the Urine C/S report.` });
+      }
+    }
+    const limitByName = new Map((combined && cultureFormat ? schema : catalogParameters).map(p => [normalizeParameterName(p.parameter_name), p]));
     for (const parameter of resolvedParameters) {
       const limits = limitByName.get(normalizeParameterName(parameter.parameter_name));
       parameter.auto_bold = limits && isOutsideBoldLimits(parameter.value, limits.bold_lower_limit, limits.bold_upper_limit) ? 1 : 0;

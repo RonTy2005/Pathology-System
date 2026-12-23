@@ -115,13 +115,40 @@ test("a resumed computer installs an overdue downloaded update immediately", asy
   assert.deepEqual(f.updater.quitAndInstallCalls, [[true, true]]);
 });
 
-test("the File menu provides an on-demand update check without changing the workspace", () => {
+test("the File menu and shortcut invoke the installed Windows updater on the main window", async () => {
   const mainSource = fs.readFileSync(path.resolve(__dirname, "../desktop/main.js"), "utf8");
-  assert.match(mainSource, /function createApplicationMenu\(\)/);
-  assert.match(mainSource, /label: "File"[\s\S]*?label: "Check for updates"/);
-  assert.match(mainSource, /checkForDesktopUpdate\(\{ interactive: true \}\)/);
-  assert.match(mainSource, /LabShield is up to date/);
-  assert.match(mainSource, /createApplicationMenu\(\);\s*\n\s*createMainWindow\(\);/);
+  assert.match(mainSource, /createMainWindow\(\);\s*createApplicationMenu\(\);\s*await mainWindow\.loadFile/);
+  const functions = mainSource.slice(mainSource.indexOf("async function showUpdateCheckResult"),
+    mainSource.indexOf("function scheduleAutomaticUpdateCheck"));
+  let appMenu, windowMenu, autoHide = true, visible = false, checks = 0, prompt;
+  const mainWindow = {
+    setMenu(menu) { windowMenu = menu; },
+    setAutoHideMenuBar(value) { autoHide = value; },
+    setMenuBarVisibility(value) { visible = value; },
+    isDestroyed: () => false,
+  };
+  require("node:vm").runInNewContext(functions + "\ncreateApplicationMenu();", {
+    mainWindow,
+    Menu: { buildFromTemplate: items => items, setApplicationMenu(menu) { appMenu = menu; } },
+    process: { platform: "win32" },
+    app: { isPackaged: true, getVersion: () => "1.1.60" },
+    net: { isOnline: () => true },
+    updateCheckInProgress: false,
+    autoUpdater: { async checkForUpdates() { checks++; return { updateInfo: { version: "1.1.60" } }; } },
+    dialog: { showMessageBox(parent, options) { prompt = { parent, options }; } },
+  });
+  assert.equal(windowMenu, appMenu);
+  assert.equal(autoHide, false);
+  assert.equal(visible, true);
+  const file = windowMenu.find(item => item.label === "File");
+  const check = file.submenu[0];
+  assert.equal(check.label, "Check for updates");
+  assert.equal(check.accelerator, "Ctrl+Shift+U");
+  check.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checks, 1);
+  assert.equal(prompt.parent, mainWindow);
+  assert.equal(prompt.options.title, "LabShield is up to date");
 });
 
 test("temporary client health-check failures do not replace or reload the current workspace", () => {

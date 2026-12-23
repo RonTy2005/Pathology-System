@@ -4,10 +4,8 @@ const { nextDailyPatientCode, nextDailySequenceId } = require("../db/sequences")
 const { allowPermissions, allowRoles, hasPermission } = require("../middleware/auth");
 const { logAction } = require("../services/logService");
 const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES } = require("../config/constants");
-const { expandTestBundleConfigs } = require("../services/testBundleService");
-const { materializeRegistrationTests } = require("../services/registrationTestService");
+const { resolveRegistrationTests, insertRegistrationTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee } = require("../services/registrationTestService");
 const { createPatientPortalToken } = require("../utils/patientPortal");
-const { getAssignedTechnicianId } = require("../services/testAssignmentService");
 
 const patientRouter = express.Router();
 
@@ -49,49 +47,26 @@ async function savePatient({ name, age, gender, phone }, registrationTime) {
   return get("SELECT * FROM patients WHERE id = ?", [created.id]);
 }
 
-async function createRegistrationVisit({ patientId, tests: testConfigs, user, amountPaid = 0, discount = 0, paymentMode = "cash", doctorId = null, associateId = null, associateName = null, sampleSource = "lab" }, registrationTime) {
-  const tests = [];
-  const materializedTests = await materializeRegistrationTests(testConfigs);
-  const expandedTestConfigs = await expandTestBundleConfigs(materializedTests.testConfigs);
-  for (const config of expandedTestConfigs) {
-    if (config.isCustom) {
-      tests.push({
-        id: null,
-        name: config.customName,
-        price: config.customPrice || 0,
-        isOutside: true,
-        externalLabName: config.externalLabName || null,
-        isCustom: true
-      });
-    } else {
-      const test = await get("SELECT * FROM tests WHERE id = ? AND active = 1", [config.id]);
-      if (test) {
-        tests.push({
-          ...test,
-          isOutside: !!config.isOutside,
-          externalLabName: config.externalLabName || null
-        });
-      }
-    }
-  }
-
-  const subtotal = tests.reduce((sum, test) => sum + Number(test.price), 0);
-  const total = Math.max(0, subtotal - Number(discount || 0));
-  const due = Math.max(0, total - Number(amountPaid || 0));
+async function createRegistrationVisit({ patientId, tests: testConfigs, user, amountPaid = 0, discount = 0, collectionFee = 0, paymentMode = "cash", doctorId = null, associateId = null, associateName = null, sampleSource = "lab" }, registrationTime) {
+  const { tests } = await resolveRegistrationTests(testConfigs);
+  const subtotal = billAmount(tests.reduce((sum, test) => sum + test.price, 0));
+  const total = Math.max(0, billAmount(subtotal + collectionFee - Number(discount || 0)));
+  const due = Math.max(0, billAmount(total - Number(amountPaid || 0)));
   const paymentStatus = due === 0 ? "paid" : amountPaid > 0 ? "partial" : "due";
 
   const created = await run(
     `INSERT INTO visits (
-      bill_no, patient_id, doctor_id, subtotal, discount, total, amount_paid,
+      bill_no, patient_id, doctor_id, subtotal, collection_fee, discount, total, amount_paid,
       amount_due, payment_mode, payment_status, associate_id, associate_label,
       sample_source, status, created_by, created_at, patient_portal_token
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'registered', ?, COALESCE(?, CURRENT_TIMESTAMP), ?)`,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'registered', ?, COALESCE(?, CURRENT_TIMESTAMP), ?)`,
     [
       await nextDailySequenceId("REG", "visits", "bill_no"),
       patientId, 
       doctorId,
-      subtotal, 
+      subtotal,
+      collectionFee,
       Number(discount || 0), 
       total, 
       Number(amountPaid || 0), 
@@ -107,15 +82,7 @@ async function createRegistrationVisit({ patientId, tests: testConfigs, user, am
     ]
   );
 
-  for (let index = 0; index < tests.length; index += 1) {
-    const test = tests[index];
-    const assigned = await getAssignedTechnicianId(test, index);
-    await run(
-      `INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name, custom_test_name, custom_test_price)
-       VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
-      [created.id, test.id, assigned, test.isOutside ? 1 : 0, test.externalLabName, test.isCustom ? test.name : null, test.isCustom ? test.price : null]
-    );
-  }
+  await insertRegistrationTests(created.id, tests, user.id);
 
   return get(
     `SELECT
@@ -133,7 +100,7 @@ async function createRegistrationVisit({ patientId, tests: testConfigs, user, am
   );
 }
 
-patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIAN_ROLES), async (req, res, next) => {
+patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIAN_ROLES), allowPermissions(PERMISSIONS.MANAGE_PATIENTS), async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
     const age = req.body.age === "" || req.body.age == null ? null : Number(req.body.age);
@@ -141,6 +108,7 @@ patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIA
     const phone = String(req.body.phone || "").trim();
     const testConfigs = Array.isArray(req.body.tests) ? req.body.tests : (req.body.testIds || []).map(id => ({ id }));
     const registrationTime = req.body.registrationTime;
+    const collectionFee = parseCollectionFee(req.body.collectionFee);
 
     if (!name) {
       return res.status(400).json({ message: "Patient name is required" });
@@ -150,19 +118,20 @@ patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIA
       return res.status(400).json({ message: "Enter a valid patient age" });
     }
 
-    if (testConfigs.length && !PAYMENT_MODES.includes(req.body.paymentMode || "cash")) {
+    if ((testConfigs.length || collectionFee) && !PAYMENT_MODES.includes(req.body.paymentMode || "cash")) {
       return res.status(400).json({ message: "Invalid payment mode" });
     }
 
     const result = await transaction(async () => {
       const patient = await savePatient({ name, age, gender, phone }, registrationTime);
-      const shouldCreateVisit = Boolean(req.body.createVisit) || testConfigs.length > 0;
+      const shouldCreateVisit = Boolean(req.body.createVisit) || testConfigs.length > 0 || collectionFee > 0;
       const visit = shouldCreateVisit
         ? await createRegistrationVisit({ 
             patientId: patient.id, 
             tests: testConfigs, 
             user: req.user,
             amountPaid: req.body.amountPaid,
+            collectionFee,
             discount: req.body.discount,
             paymentMode: req.body.paymentMode,
             doctorId: req.body.doctorId,
@@ -186,6 +155,7 @@ patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIA
           patient: patient.name,
           patientCode: patient.patient_code,
           visitId: visit?.id || null,
+          collectionFee,
           enteredRegistrationTime: registrationTime ? new Date(registrationTime).toISOString() : null,
         },
       });
@@ -403,7 +373,16 @@ patientRouter.patch("/:id", async (req, res, next) => {
 
     const testConfigs = Array.isArray(req.body.tests) ? req.body.tests : (req.body.testIds || []).map(id => ({ id }));
 
-    if (!canEditDetails && !testConfigs.length) {
+    const priceChanges = req.body.priceChanges ?? [];
+    const editsCharges = priceChanges.length || req.body.collectionFee !== undefined;
+    if (!Array.isArray(priceChanges) || (editsCharges && !req.body.visitId)) {
+      return res.status(400).json({ message: "Select a bill before editing prices." });
+    }
+    if (editsCharges && !hasPermission(req.user, PERMISSIONS.MANAGE_BILLING)
+        && !hasPermission(req.user, PERMISSIONS.EDIT_PATIENT_ENTRIES)) {
+      return res.status(403).json({ message: "Billing or Edit patient entries permission is required to edit existing prices." });
+    }
+    if (!canEditDetails && !testConfigs.length && !editsCharges) {
       return res.status(403).json({ message: "Patient editing is disabled for this user" });
     }
 
@@ -414,12 +393,12 @@ patientRouter.patch("/:id", async (req, res, next) => {
       doctorId, associateId, associateName, sampleSource,
     } = req.body;
 
-    if (testConfigs.length && !PAYMENT_MODES.includes(paymentMode)) {
+    if ((testConfigs.length || editsCharges) && !PAYMENT_MODES.includes(paymentMode)) {
       return res.status(400).json({ message: "Invalid payment mode" });
     }
 
     const result = await transaction(async () => {
-    if (req.user.accessControls?.[ACCESS_CONTROLS.EDIT_PATIENT_DETAILS]) {
+    if (canEditDetails && name !== undefined) {
       await run(
         `UPDATE patients SET name = ?, age = ?, gender = ?, phone = ? WHERE id = ?`,
         [name, age, gender, phone, id]
@@ -433,15 +412,22 @@ patientRouter.patch("/:id", async (req, res, next) => {
       throw error;
     }
 
-    // Always work on the latest existing visit
-    const latestVisit = await get(
-      "SELECT * FROM visits WHERE patient_id = ? ORDER BY created_at DESC LIMIT 1",
-      [id]
-    );
+    // The bill editor can be opened on a specific earlier visit.
+    const selectedVisitId = req.body.visitId;
+    const latestVisit = selectedVisitId != null
+      ? await get("SELECT * FROM visits WHERE patient_id = ? AND id = ?", [id, selectedVisitId])
+      : await get("SELECT * FROM visits WHERE patient_id = ? ORDER BY datetime(created_at) DESC, id DESC LIMIT 1", [id]);
+    if (selectedVisitId != null && !latestVisit) {
+      const error = new Error("Selected bill not found for this patient.");
+      error.statusCode = 404;
+      throw error;
+    }
 
     let visit = null;
 
     if (latestVisit) {
+      const { collectionFee } = await resolveVisitCollectionFee(latestVisit, req.body.collectionFee, req.user.id);
+      if (priceChanges.length) await updateVisitPrices(latestVisit.id, priceChanges, req.user.id);
       // Add any new tests that are not already on this visit
       let toAdd = [];
       if (testConfigs.length) {
@@ -450,31 +436,8 @@ patientRouter.patch("/:id", async (req, res, next) => {
           [latestVisit.id]
         )).map(r => r.test_id);
 
-        const materializedTests = await materializeRegistrationTests(testConfigs);
-        const expandedTestConfigs = await expandTestBundleConfigs(materializedTests.testConfigs);
-        toAdd = expandedTestConfigs.filter(t => t.isCustom || !existingTestIds.includes(t.id));
-        if (toAdd.length) {
-          const base = existingTestIds.length;
-          for (let i = 0; i < toAdd.length; i++) {
-            const config = toAdd[i];
-            if (config.isCustom) {
-              const assigned = null;
-              await run(
-                "INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name, custom_test_name, custom_test_price) VALUES (?, NULL, ?, 'pending', 1, ?, ?, ?)",
-                [latestVisit.id, assigned, config.externalLabName || null, config.customName, config.customPrice]
-              );
-            } else {
-              const test = await get("SELECT * FROM tests WHERE id = ? AND active = 1", [config.id]);
-              if (test) {
-                const assigned = await getAssignedTechnicianId({ ...test, isOutside: config.isOutside }, base + i);
-                await run(
-                  "INSERT INTO visit_tests (visit_id, test_id, assigned_to, status, is_outside, external_lab_name) VALUES (?, ?, ?, 'pending', ?, ?)",
-                  [latestVisit.id, test.id, assigned, config.isOutside ? 1 : 0, config.externalLabName || null]
-                );
-              }
-            }
-          }
-        }
+        ({ tests: toAdd } = await resolveRegistrationTests(testConfigs, existingTestIds));
+        await insertRegistrationTests(latestVisit.id, toAdd, req.user.id, existingTestIds.length);
       }
 
       // Recalculate billing from all current tests on the visit
@@ -484,28 +447,31 @@ patientRouter.patch("/:id", async (req, res, next) => {
          WHERE vt.visit_id = ?`,
         [latestVisit.id]
       );
-      const newSubtotal = sum.subtotal;
-      const discountVal = Number(discount || 0);
-      const newTotal = Math.max(0, newSubtotal - discountVal);
-      // If overpaid, cap amount_paid at new total (receptionist returns excess as expense)
-      const newPaid = Math.min(Number(amountPaid || 0), newTotal);
-      const newDue = Math.max(0, newTotal - newPaid);
+      const newSubtotal = billAmount(sum.subtotal);
+      const discountVal = Number(req.body.discount ?? latestVisit.discount ?? 0);
+      const newTotal = Math.max(0, billAmount(newSubtotal + collectionFee - discountVal));
+      // A price reduction is not a refund. Keep the actual payment on a repriced bill.
+      const paid = Number(req.body.amountPaid ?? latestVisit.amount_paid ?? 0);
+      const newPaid = editsCharges || paid === latestVisit.amount_paid ? paid : Math.min(paid, newTotal);
+      const newDue = Math.max(0, billAmount(newTotal - newPaid));
       const paymentStatus = newDue === 0 ? "paid" : newPaid > 0 ? "partial" : "due";
 
       const statusUpdate = toAdd.length > 0 ? ", status = 'pending'" : "";
 
       await run(
         `UPDATE visits
-         SET subtotal = ?, discount = ?, total = ?, amount_paid = ?, amount_due = ?,
+         SET subtotal = ?, collection_fee = ?, discount = ?, total = ?, amount_paid = ?, amount_due = ?,
              payment_mode = ?, payment_status = ?,
              doctor_id = ?, associate_id = ?, associate_label = ?, sample_source = ?
              ${statusUpdate}
          WHERE id = ?`,
         [
-          newSubtotal, discountVal, newTotal, newPaid, newDue,
-          paymentMode, paymentStatus,
-          doctorId || null, associateId || null, associateName || "Direct at lab",
-          sampleSource || "lab", latestVisit.id,
+          newSubtotal, collectionFee, discountVal, newTotal, newPaid, newDue,
+          req.body.paymentMode ?? latestVisit.payment_mode ?? "cash", paymentStatus,
+          doctorId === undefined ? latestVisit.doctor_id : doctorId || null,
+          associateId === undefined ? latestVisit.associate_id : associateId || null,
+          associateName ?? latestVisit.associate_label ?? "Direct at lab",
+          sampleSource ?? latestVisit.sample_source ?? "lab", latestVisit.id,
         ]
       );
 
@@ -538,6 +504,7 @@ patientRouter.patch("/:id", async (req, res, next) => {
       return { patient, visit };
     });
 
+    if (result.visit && editsCharges) require('../services/cloudSyncNotifier').notifyCloudSync();
     res.json(result);
   } catch (error) {
     next(error);

@@ -124,12 +124,13 @@ function applyCalculatedParameters(catalogParameters = [], submittedParameters =
     // A technician can deliberately correct a calculated value.  Store that
     // correction as manual so future saves and report rendering preserve it.
     const manualOverride = entryMode === "calculated" && submitted?.manualOverride === true;
+    const referenceCustomized = parameter.reference_value_customized === 1 || parameter.reference_value_customized === true;
     return {
       parameter_name: parameterName,
       value: entryMode === "manual" || manualOverride ? (submitted?.value || "") : "",
       unit: String(parameter.unit || submitted?.unit || "").trim(),
-      normal_range: String(parameter.normal_range || submitted?.normalRange || "").trim(),
-      reference_value_customized: parameter.reference_value_customized === 1 || parameter.reference_value_customized === true,
+      normal_range: String(parameter.normal_range || (referenceCustomized ? "" : submitted?.normalRange) || "").trim(),
+      reference_value_customized: referenceCustomized,
       include_in_report: submitted?.includeInReport === false ? 0 : 1,
       ...(submitted?.valueBold === undefined ? {} : { value_bold: submitted.valueBold ? 1 : 0 }),
       entry_mode: manualOverride ? "manual" : entryMode,

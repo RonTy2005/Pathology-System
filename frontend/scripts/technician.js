@@ -3,9 +3,11 @@ protectPage(["blood_sample_technician", "usg_technician", "mri_technician", "ct_
 const receptionLink = document.getElementById("receptionLink");
 const canOpenDueCollection = hasPermission("collect_due_payments");
 const canOpenReports = hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports");
-if (hasPermission("manage_patients") || canOpenDueCollection || canOpenReports || hasAccessControl("edit_patient_details")) {
+if (hasPermission("manage_patients") || hasPermission("edit_patient_entries") || canOpenDueCollection || canOpenReports || hasAccessControl("edit_patient_details")) {
   receptionLink.href = hasPermission("manage_patients")
     ? "reception.html#new-visit"
+    : hasPermission("edit_patient_entries")
+      ? "reception.html#patient-management"
     : canOpenDueCollection
       ? "reception.html#due-collection"
       : canOpenReports
@@ -149,6 +151,7 @@ async function loadPatientVisits(search = "", dateFrom = "", dateTo = "") {
 }
 
 async function saveResultForm(form) {
+  validateUrineCultureEntry(form);
   const visitId = form.dataset.visitId || activeVisitId;
   const snapshot = resultFormSnapshot(form);
   const payload = {
@@ -173,6 +176,7 @@ async function saveResultForm(form) {
     method: "POST",
     body: JSON.stringify(payload),
   });
+  markUrineCultureSaved(form, payload.parameters);
   markAdditionalReportDataSaved(form);
   form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
   form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
@@ -199,16 +203,15 @@ async function loadVisit(visitId) {
   const user = getUser();
 
   const pathologyTests = data.tests.filter(t => isPathologyTest(t.name, t.category));
-  const otherAssignedNotice = renderOtherAssignedPathologyTests(data.otherAssignedPathologyTests);
 
   if (pathologyTests.length === 0) {
-    visitDetails.innerHTML = otherAssignedNotice || `<div class="empty-state">No pathology tests found.</div>`;
+    visitDetails.innerHTML = `<div class="empty-state">No pathology tests found.</div>`;
     return;
   }
 
   renderReportDateControls(document.getElementById('assignedReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
-  visitDetails.innerHTML = otherAssignedNotice + pathologyTests
+  visitDetails.innerHTML = pathologyTests
     .map(
       (test) => `
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">
@@ -230,7 +233,8 @@ async function loadVisit(visitId) {
     if (request !== assignedVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`parameters-${test.id}`);
-    holder.innerHTML = (matched?.parameters || [])
+    if (attachUrineCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
+    holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
       .map((parameter) => renderResultParameterField(parameter, test.results || []))
       .join("");
 
@@ -298,16 +302,15 @@ async function loadPatientVisit(visitId) {
   const user = getUser();
 
   const pathologyTests = data.tests.filter(t => isPathologyTest(t.name, t.category));
-  const otherAssignedNotice = renderOtherAssignedPathologyTests(data.otherAssignedPathologyTests);
 
   if (pathologyTests.length === 0) {
-    patientVisitDetails.innerHTML = otherAssignedNotice || `<div class="empty-state">No pathology tests found.</div>`;
+    patientVisitDetails.innerHTML = `<div class="empty-state">No pathology tests found.</div>`;
     return;
   }
 
   renderReportDateControls(document.getElementById('searchReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
-  patientVisitDetails.innerHTML = otherAssignedNotice + pathologyTests
+  patientVisitDetails.innerHTML = pathologyTests
     .map(
       (test) => `
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">
@@ -329,7 +332,8 @@ async function loadPatientVisit(visitId) {
     if (request !== patientVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`patient-parameters-${test.id}`);
-    holder.innerHTML = (matched?.parameters || [])
+    if (attachUrineCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
+    holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
       .map((parameter) => renderResultParameterField(parameter, test.results || []))
       .join("");
 

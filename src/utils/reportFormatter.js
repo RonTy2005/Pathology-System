@@ -1,5 +1,6 @@
 const { getCbcHeading, getCbcParameters, getCbcVariant } = require("../config/cbc");
 const { supplementReportHtml } = require("../services/reportContentService");
+const urineCulture = require("../../frontend/scripts/urineCulture");
 const { appendAdditionalReportText, joinAdditionalReportTexts } = require("./reportAdditionalText");
 const { buildQrCodeDataUrl } = require("./qrCode");
 const { getCombinationDefinition } = require("../services/reportCombinationRepair");
@@ -40,6 +41,14 @@ function isCustomizedReferenceValue(parameter) {
     || parameter?.reference_value_customized === true
     || parameter?.referenceValueCustomized === 1
     || parameter?.referenceValueCustomized === true;
+}
+
+// An explicitly cleared reference is a lab setting. Only untouched fields
+// may inherit the template interval (some older templates also use "N/A").
+function reportReference(parameter, fallback, missingMarker) {
+  const range = String(parameter?.normal_range ?? "").trim();
+  if (isCustomizedReferenceValue(parameter)) return range;
+  return !range || range === missingMarker ? fallback : range;
 }
 
 function referenceResultKey(value, rangeStr) {
@@ -1273,14 +1282,7 @@ function isUrineCultureTest(test) {
 }
 
 function isUrineReCultureSensitivityTest(test) {
-  const name = normalizeParameterName(test?.name);
-  const code = normalizeParameterName(test?.code);
-  return code === "urinerecs" || [
-    "urinerecs",
-    "urinerecsroutineexaminationcultureandsensitivity",
-    "urineroutineexaminationcultureandsensitivity",
-    "urinecultureandsensitivitywithroutineexamination",
-  ].includes(name);
+  return urineCulture.matchesCombined(test);
 }
 
 function isMalariaParasiteIdentificationTest(test) {
@@ -3863,7 +3865,7 @@ function buildRbcReportBody(test) {
     const name = normalizeParameterName(parameter.parameter_name);
     return name === "totalrbccount" || name === "erythrocytes" || name === "rbccount";
   });
-  const normalRange = rbcResult?.normal_range || "4.5 - 5.5";
+  const normalRange = reportReference(rbcResult, "4.5 - 5.5");
   const unit = rbcResult?.unit || "mill/cumm";
   const value = rbcResult?.value || "-";
   const status = getCbcStatus(rbcResult?.value, normalRange);
@@ -3929,7 +3931,7 @@ function buildPlateletReportBody(test) {
   const plateletResult = (test.parameters || []).find(parameter =>
     normalizeParameterName(parameter.parameter_name) === "plateletcount"
   );
-  const normalRange = plateletResult?.normal_range || "150000 - 410000";
+  const normalRange = reportReference(plateletResult, "150000 - 410000");
   const unit = plateletResult?.unit || "cumm";
   const value = plateletResult?.value || "-";
   const status = getCbcStatus(plateletResult?.value, normalRange);
@@ -4017,25 +4019,25 @@ function buildImmaturePlateletFractionReportBody(test) {
         <tr>
           <td><strong>Immature Platelet Fraction (IPF)</strong></td>
           <td>${escapeHtml(getValue(ipfAliases))}</td>
-          <td>${escapeHtml(findReportParameter(test, ipfAliases)?.normal_range || "Laboratory-validated, analyzer-specific reference interval")}</td>
+          <td>${escapeHtml(reportReference(findReportParameter(test, ipfAliases), "Laboratory-validated, analyzer-specific reference interval"))}</td>
           <td>${escapeHtml(getUnit(ipfAliases, "%"))}</td>
         </tr>
         <tr>
           <td>Absolute Immature Platelet Count, if reported</td>
           <td>${escapeHtml(getValue(aipfAliases))}</td>
-          <td>${escapeHtml(findReportParameter(test, aipfAliases)?.normal_range || "-")}</td>
+          <td>${escapeHtml(reportReference(findReportParameter(test, aipfAliases), "-"))}</td>
           <td>${escapeHtml(getUnit(aipfAliases, "cells/µL"))}</td>
         </tr>
         <tr>
           <td>Platelet Count, Concurrent</td>
           <td>${escapeHtml(getValue(plateletAliases))}</td>
-          <td>${escapeHtml(findReportParameter(test, plateletAliases)?.normal_range || "Laboratory-validated interval")}</td>
+          <td>${escapeHtml(reportReference(findReportParameter(test, plateletAliases), "Laboratory-validated interval"))}</td>
           <td>${escapeHtml(getUnit(plateletAliases, "cells/µL"))}</td>
         </tr>
         <tr>
           <td>Mean Platelet Volume (MPV), if reported</td>
           <td>${escapeHtml(getValue(mpvAliases))}</td>
-          <td>${escapeHtml(findReportParameter(test, mpvAliases)?.normal_range || "Laboratory-validated interval")}</td>
+          <td>${escapeHtml(reportReference(findReportParameter(test, mpvAliases), "Laboratory-validated interval"))}</td>
           <td>${escapeHtml(getUnit(mpvAliases, "fL"))}</td>
         </tr>
         <tr>
@@ -4076,7 +4078,7 @@ function buildTlcReportBody(test) {
       || name.includes("totalleucocytecount")
       || name.includes("totalleukocytecount");
   });
-  const normalRange = tlcResult?.normal_range || "4000 - 11000";
+  const normalRange = reportReference(tlcResult, "4000 - 11000");
   const unit = tlcResult?.unit || "cumm";
   const value = tlcResult?.value || "-";
   const status = getCbcStatus(tlcResult?.value, normalRange);
@@ -4140,7 +4142,7 @@ function buildAbsoluteCountReportBody(test, template) {
       parameterName === alias || parameterName.includes(alias) || alias.includes(parameterName)
     );
   });
-  const normalRange = result?.normal_range || template.normalRange;
+  const normalRange = reportReference(result, template.normalRange);
   const unit = result?.unit || template.unit;
   const value = result?.value || "-";
   const status = template.showStatus ? getCbcStatus(result?.value, normalRange) : null;
@@ -4259,7 +4261,7 @@ function buildDDimerReportBody(test) {
         <tr>
           <td><strong>D-DIMER, QUANTITATIVE</strong><div class="d-dimer-method">Immunotubidimetry</div></td>
           <td>${escapeHtml(result?.value || "-")}</td>
-          <td>${escapeHtml(result?.normal_range || "< 243.00")}</td>
+          <td>${escapeHtml(reportReference(result, "< 243.00"))}</td>
           <td>${escapeHtml(result?.unit || "mg/mL DDU")}</td>
         </tr>
       </tbody>
@@ -4338,7 +4340,7 @@ function buildMcvReportBody(test) {
     const name = normalizeParameterName(parameter.parameter_name);
     return name === "mcv" || name.includes("meancorpuscularvolume");
   });
-  const normalRange = mcvResult?.normal_range || "83.00 - 101.00";
+  const normalRange = reportReference(mcvResult, "83.00 - 101.00");
   const unit = mcvResult?.unit || "fL";
   const value = mcvResult?.value || "-";
   const status = getCbcStatus(mcvResult?.value, normalRange);
@@ -4397,7 +4399,7 @@ function buildMpvReportBody(test) {
     const name = normalizeParameterName(parameter.parameter_name);
     return name === "mpv" || name.includes("meanplateletvolume");
   }) || (test.parameters || [])[0];
-  const normalRange = mpvResult?.normal_range || "6.50 - 12.00";
+  const normalRange = reportReference(mpvResult, "6.50 - 12.00");
   const unit = mpvResult?.unit || "fL";
   const value = mpvResult?.value || "-";
   const status = getCbcStatus(mpvResult?.value, normalRange);
@@ -4440,7 +4442,7 @@ function buildHctPcvReportBody(test) {
     const name = normalizeParameterName(parameter.parameter_name);
     return name.includes("hematocrit") || name.includes("haematocrit") || name.includes("packedcellvolume");
   }) || parameters[0];
-  const normalRange = hctResult?.normal_range || "40 - 50";
+  const normalRange = reportReference(hctResult, "40 - 50");
   const unit = hctResult?.unit || "%";
   const value = hctResult?.value || "-";
   const status = getCbcStatus(hctResult?.value, normalRange);
@@ -4507,8 +4509,7 @@ function buildHemoglobinReportBody(test, patientGender) {
     return name === "hb" || name === "hemoglobinhb" || name === "haemoglobinhb" || name.includes("hemoglobin") || name.includes("haemoglobin");
   }) || (test.parameters || [])[0];
   const isFemale = String(patientGender || "").toLowerCase().startsWith("f");
-  const normalRange = String(hemoglobinResult?.normal_range || "").trim()
-    || (isFemale ? "12.0 - 15.5" : "13.5 - 17.5");
+  const normalRange = reportReference(hemoglobinResult, isFemale ? "12.0 - 15.5" : "13.5 - 17.5");
   const unit = hemoglobinResult?.unit || "g/dL";
   const value = hemoglobinResult?.value || "-";
   const status = getCbcStatus(hemoglobinResult?.value, normalRange, hemoglobinResult);
@@ -4569,7 +4570,7 @@ function buildEsrReportBody(test) {
     const name = normalizeParameterName(parameter.parameter_name);
     return name === "esr" || name.includes("erythrocytesedimentationrate");
   }) || (test.parameters || [])[0];
-  const normalRange = esrResult?.normal_range || "0 - 15";
+  const normalRange = reportReference(esrResult, "0 - 15");
   const unit = esrResult?.unit || "mm/hr";
   const value = esrResult?.value || "-";
 
@@ -4610,7 +4611,7 @@ function buildPdwReportBody(test) {
     const name = normalizeParameterName(parameter.parameter_name);
     return name === "pdw" || name.includes("plateletdistributionwidth");
   }) || (test.parameters || [])[0];
-  const normalRange = pdwResult?.normal_range || "9.00 - 17.00";
+  const normalRange = reportReference(pdwResult, "9.00 - 17.00");
   const unit = pdwResult?.unit || "%";
   const value = pdwResult?.value || "-";
   const status = getCbcStatus(pdwResult?.value, normalRange);
@@ -4675,7 +4676,7 @@ function buildMchReportBody(test) {
     const name = normalizeParameterName(parameter.parameter_name);
     return name === "mch" || name.includes("meancorpuscularhemoglobin") || name.includes("meancorpuscularhaemoglobin");
   });
-  const normalRange = mchResult?.normal_range || "27.0 - 32.0";
+  const normalRange = reportReference(mchResult, "27.0 - 32.0");
   const unit = mchResult?.unit || "pg";
   const value = mchResult?.value || "-";
   const status = getCbcStatus(mchResult?.value, normalRange);
@@ -4733,7 +4734,7 @@ function buildMchcReportBody(test) {
   const mchcResult = (test.parameters || []).find(parameter =>
     normalizeParameterName(parameter.parameter_name) === "mchc"
   );
-  const normalRange = mchcResult?.normal_range || "32.5 - 34.5";
+  const normalRange = reportReference(mchcResult, "32.5 - 34.5");
   const unit = mchcResult?.unit || "g/dL";
   const value = mchcResult?.value || "-";
   const status = getCbcStatus(mchcResult?.value, normalRange);
@@ -4811,7 +4812,7 @@ function buildProthrombinTimeReportBody(test) {
   const patientValue = findReportParameter(test, ["Patient value", "Patient Value", "Prothrombin Time"]);
   const prothrombinRatio = findReportParameter(test, ["Prothrombin Ratio (PR)", "Prothrombin Ratio", "PR"]);
   const inr = findReportParameter(test, ["International Normalized Ratio (INR)", "International Normalised Ratio (INR)", "INR"]);
-  const patientRange = patientValue?.normal_range || "9.60 - 11.70";
+  const patientRange = reportReference(patientValue, "9.60 - 11.70");
   const patientStatus = getCbcStatus(patientValue?.value, patientRange);
   const patientStatusText = patientStatus && patientStatus.label !== "Normal"
     ? ` <span class="pt-status ${patientStatus.className}">${patientStatus.label}</span>`
@@ -4852,7 +4853,7 @@ function buildProthrombinTimeReportBody(test) {
         <tr>
           <td>International Normalized Ratio (INR)</td>
           <td>${value(inr)}</td>
-          <td>${escapeHtml(inr?.normal_range || "0.90 - 1.10")}</td>
+          <td>${escapeHtml(reportReference(inr, "0.90 - 1.10"))}</td>
           <td>&nbsp;</td>
         </tr>
       </tbody>
@@ -4889,7 +4890,7 @@ function buildApttReportBody(test) {
 
   const patientValue = findReportParameter(test, ["Patient Value", "Patient value", "APTT Patient Value"]);
   const controlValue = findReportParameter(test, ["Control Value", "Control value", "APTT Control Value"]);
-  const normalRange = patientValue?.normal_range || "23.70 - 33.00";
+  const normalRange = reportReference(patientValue, "23.70 - 33.00");
   const status = getCbcStatus(patientValue?.value, normalRange);
   const statusText = status && status.label !== "Normal"
     ? ` <span class="aptt-status ${status.className}">${status.label}</span>`
@@ -4953,7 +4954,7 @@ function buildThrombinTimeReportBody(test) {
   const thrombinTime = findReportParameter(test, ["Thrombin Time (TT)", "Thrombin Time", "TT", "Thrombin Clotting Time", "Patient Value"]);
   const controlTime = findReportParameter(test, ["Control Time", "Control Value", "Normal Control"]);
   const comments = findReportParameter(test, ["Comments", "Comment", "Interpretation"]);
-  const referenceInterval = thrombinTime?.normal_range || "Laboratory-validated, method-specific reference interval";
+  const referenceInterval = reportReference(thrombinTime, "Laboratory-validated, method-specific reference interval");
   const status = getCbcStatus(thrombinTime?.value, referenceInterval);
   const statusText = status && status.label !== "Normal"
     ? ` <span class="aptt-status ${status.className}">${status.label}</span>`
@@ -5010,7 +5011,7 @@ function buildDlcReportBody(test) {
       <tr>
         <td>${definition.label}</td>
         <td>${escapeHtml(result?.value || "-")}</td>
-        <td>${escapeHtml(result?.normal_range || definition.normalRange)}</td>
+        <td>${escapeHtml(reportReference(result, definition.normalRange))}</td>
         <td>${escapeHtml(result?.unit || definition.unit)}</td>
       </tr>
     `;
@@ -5148,7 +5149,7 @@ function buildDirectCoombsReportBody(test) {
 function buildFibrinogenReportBody(test) {
   const result = findReportParameter(test, ["FIBRINOGEN, CLOTTING ACTIVITY", "Fibrinogen"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "200.00 - 400.00";
+  const normalRange = reportReference(result, "200.00 - 400.00");
   const unit = result?.unit || "mg/dL";
   const status = getCbcStatus(result?.value, normalRange);
   const statusText = status && status.label !== "Normal"
@@ -5197,7 +5198,7 @@ function buildFibrinogenReportBody(test) {
 function buildReticulocyteReportBody(test) {
   const result = findReportParameter(test, ["RETICULOCYTE COUNT", "Reticulocyte Count"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "0.5 - 2.5";
+  const normalRange = reportReference(result, "0.5 - 2.5");
   const unit = result?.unit || "%";
   const status = getCbcStatus(result?.value, normalRange);
   const statusText = status && status.label !== "Normal"
@@ -5255,7 +5256,7 @@ function buildReticulocyteReportBody(test) {
 function buildClottingTimeReportBody(test) {
   const result = findReportParameter(test, ["CLOTTING TIME (CT)", "Clotting Time", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "3 - 10";
+  const normalRange = reportReference(result, "3 - 10");
   const unit = result?.unit || "minutes";
   const status = getCbcStatus(result?.value, normalRange);
   const statusLabel = status?.label === "High"
@@ -5308,7 +5309,7 @@ function buildClottingTimeReportBody(test) {
 function buildBleedingTimeReportBody(test) {
   const result = findReportParameter(test, ["BLEEDING TIME (BT)", "Bleeding Time", "BT", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "2 - 7";
+  const normalRange = reportReference(result, "2 - 7");
   const unit = result?.unit || "minutes";
   const status = getCbcStatus(result?.value, normalRange);
   const statusLabel = status?.label === "High"
@@ -5392,7 +5393,7 @@ function buildCoagulationProfileReportBody(test) {
 
   const rows = definitions.map(definition => {
     const parameter = findReportParameter(test, definition.aliases);
-    const range = parameter?.normal_range || definition.range;
+    const range = reportReference(parameter, definition.range);
     const unit = parameter?.unit || definition.unit;
     const status = getCbcStatus(parameter?.value, range);
     const statusText = status && status.label !== "Normal"
@@ -5478,7 +5479,7 @@ function buildCoagulationProfileReportBody(test) {
 function buildFactorViiiReportBody(test) {
   const result = findReportParameter(test, ["FACTOR VIII, FUNCTIONAL / ACTIVITY (FVIII:C)", "Factor VIII Activity", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "50.00 - 150.00";
+  const normalRange = reportReference(result, "50.00 - 150.00");
   const unit = result?.unit || "%";
   const status = getCbcStatus(result?.value, normalRange);
   const statusText = status
@@ -5570,7 +5571,7 @@ function buildPeripheralBloodSmearReportBody(test) {
 function buildFactorViiReportBody(test) {
   const result = findReportParameter(test, ["FACTOR VII, FUNCTIONAL", "Factor VII Functional", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "70.00 - 120.00";
+  const normalRange = reportReference(result, "70.00 - 120.00");
   const unit = result?.unit || "%";
   const status = getCbcStatus(result?.value, normalRange);
   const statusText = status
@@ -5617,7 +5618,7 @@ function buildFactorViiReportBody(test) {
 function buildFactorVReportBody(test) {
   const result = findReportParameter(test, ["FACTOR V, FUNCTIONAL", "Factor V Functional", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "70.00 - 120.00";
+  const normalRange = reportReference(result, "70.00 - 120.00");
   const unit = result?.unit || "%";
   const status = getCbcStatus(result?.value, normalRange);
   const statusText = status
@@ -5664,7 +5665,7 @@ function buildFactorVReportBody(test) {
 function buildFactorIxReportBody(test) {
   const result = findReportParameter(test, ["FACTOR IX, FUNCTIONAL", "Factor IX Functional", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "70.00 - 120.00";
+  const normalRange = reportReference(result, "70.00 - 120.00");
   const unit = result?.unit || "%";
   const status = getCbcStatus(result?.value, normalRange);
   const statusText = status
@@ -5711,7 +5712,7 @@ function buildFactorIxReportBody(test) {
 function buildFactorXReportBody(test) {
   const result = findReportParameter(test, ["FACTOR X, FUNCTIONAL", "Factor X Functional", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "70.00 - 120.00";
+  const normalRange = reportReference(result, "70.00 - 120.00");
   const unit = result?.unit || "%";
   const status = getCbcStatus(result?.value, normalRange);
   const statusText = status
@@ -5769,7 +5770,7 @@ function getFactorXiStatus(value, normalRange) {
 function buildFactorXiReportBody(test) {
   const result = findReportParameter(test, ["FACTOR XI, FUNCTIONAL", "Factor XI Functional", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "70.00 - 120.00";
+  const normalRange = reportReference(result, "70.00 - 120.00");
   const unit = result?.unit || "%";
   const status = getFactorXiStatus(result?.value, normalRange);
   const statusText = status
@@ -5824,7 +5825,7 @@ function buildFactorXiReportBody(test) {
 function buildFactorXiiReportBody(test) {
   const result = findReportParameter(test, ["FACTOR XII, FUNCTIONAL", "Factor XII Functional", "Result"])
     || (test.parameters || [])[0];
-  const normalRange = result?.normal_range || "70.00 - 120.00";
+  const normalRange = reportReference(result, "70.00 - 120.00");
   const unit = result?.unit || "%";
   const status = getCbcStatus(result?.value, normalRange);
   const statusText = status
@@ -6137,7 +6138,7 @@ function buildKftReportBody(test) {
   const rows = parameters.map((definition) => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range || definition.range;
+    const range = reportReference(result, definition.range);
     const unit = result.unit || definition.unit;
     const { isAbnormal, colorClass } = checkResultRange(value, range);
     const statusLabel = isAbnormal ? (colorClass === "high-val" ? "High" : "Low") : "";
@@ -6174,7 +6175,7 @@ function buildFactorIiReportBody(test) {
   const result = findReportParameter(test, ["FACTOR II, FUNCTIONAL", "Result"])
     || (test.parameters || [])[0];
   const value = result?.value || "-";
-  const normalRange = result?.normal_range || "70.00 - 120.00";
+  const normalRange = reportReference(result, "70.00 - 120.00");
   const unit = result?.unit || "%";
   const status = getCbcStatus(value, normalRange);
   const statusText = status ? ` <span class="factor-ii-status ${status.className}">${status.label}</span>` : "";
@@ -6242,7 +6243,7 @@ function buildKaryotypeReportBody(test) {
     ["Limitations", limitations, "State assay-specific limitations"],
     ["Recommendations / Correlation", recommendations, "Clinical or genetic-counselling correlation, if indicated"],
   ];
-  return `<table class="results-table karyotype-results-table" data-report-content="karyotype"><thead><tr><th style="width:38%">Report element</th><th style="width:30%">Result</th><th style="width:32%">Reference / reporting note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>KARYOTYPE / CHROMOSOME ANALYSIS</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes karyotype-notes"><div class="report-note-heading">Reporting note :</div><ul><li>Chromosome findings should be reported using current International System for Human Cytogenomic Nomenclature (ISCN) conventions together with a plain-language interpretation.</li><li>A karyotype evaluates chromosome number and large structural changes at the resolution achieved by the assay. It does not exclude submicroscopic copy-number changes, single-gene variants, low-level mosaicism, or abnormalities not detectable in the tested cells.</li><li>Interpret the result in the clinical context, specimen type, culture quality, and indication. Genetic counselling and additional targeted testing may be appropriate when indicated.</li></ul></div>`;
+  return `<table class="results-table karyotype-results-table" data-report-content="karyotype"><thead><tr><th style="width:38%">Report element</th><th style="width:30%">Result</th><th style="width:32%">Reference / reporting note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>KARYOTYPE / CHROMOSOME ANALYSIS</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes karyotype-notes"><div class="report-note-heading">Reporting note :</div><ul><li>Chromosome findings should be reported using current International System for Human Cytogenomic Nomenclature (ISCN) conventions together with a plain-language interpretation.</li><li>A karyotype evaluates chromosome number and large structural changes at the resolution achieved by the assay. It does not exclude submicroscopic copy-number changes, single-gene variants, low-level mosaicism, or abnormalities not detectable in the tested cells.</li><li>Interpret the result in the clinical context, specimen type, culture quality, and indication. Genetic counselling and additional targeted testing may be appropriate when indicated.</li></ul></div>`;
 }
 
 function buildKaryotypingWithCBandingReportBody(test) {
@@ -6272,7 +6273,7 @@ function buildKaryotypingWithCBandingReportBody(test) {
     ["Limitations", limitations, "State assay-specific limitations"],
     ["Recommendations / Correlation", recommendations, "Clinical or genetic-counselling correlation, if indicated"],
   ];
-  return `<table class="results-table karyotype-c-banding-table" data-report-content="karyotype-c-banding"><thead><tr><th style="width:38%">Report element</th><th style="width:30%">Result</th><th style="width:32%">Reference / reporting note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>KARYOTYPING WITH C-BANDING</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes karyotype-notes"><div class="report-note-heading">Reporting note :</div><ul><li>C-banding highlights constitutive heterochromatin, particularly centromeric and pericentromeric regions. It is a targeted banding method and does not identify every chromosome or all chromosomal abnormalities.</li><li>Report cytogenetic findings using current ISCN nomenclature with a clear written interpretation. Describe heterochromatic variants according to the laboratory&rsquo;s validated policy.</li><li>Interpret C-banding findings with the specimen type, indication, concurrent chromosome analysis, and other targeted testing when clinically indicated.</li></ul></div>`;
+  return `<table class="results-table karyotype-c-banding-table" data-report-content="karyotype-c-banding"><thead><tr><th style="width:38%">Report element</th><th style="width:30%">Result</th><th style="width:32%">Reference / reporting note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>KARYOTYPING WITH C-BANDING</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes karyotype-notes"><div class="report-note-heading">Reporting note :</div><ul><li>C-banding highlights constitutive heterochromatin, particularly centromeric and pericentromeric regions. It is a targeted banding method and does not identify every chromosome or all chromosomal abnormalities.</li><li>Report cytogenetic findings using current ISCN nomenclature with a clear written interpretation. Describe heterochromatic variants according to the laboratory&rsquo;s validated policy.</li><li>Interpret C-banding findings with the specimen type, indication, concurrent chromosome analysis, and other targeted testing when clinically indicated.</li></ul></div>`;
 }
 
 function buildLipidProfileReportBody(test) {
@@ -6291,7 +6292,7 @@ function buildLipidProfileReportBody(test) {
   const rows = parameters.map((definition) => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range || definition.range;
+    const range = reportReference(result, definition.range);
     const unit = result.unit || definition.unit;
     const status = getLipidStatus(definition.type, value);
     const method = ["ldl", "vldl", "nonHdl"].includes(definition.type)
@@ -6316,8 +6317,7 @@ function buildLipidProfileReportBody(test) {
     ? (hdlValue / vldlValue).toFixed(2)
     : "";
   const hdlVldlRatioValue = calculatedHdlVldlRatio || String(storedRatio.value || "").trim() || "-";
-  const hdlVldlRatioRange = String(storedRatio.normal_range || "").trim()
-    || "Calculated: HDL Cholesterol / VLDL Cholesterol";
+  const hdlVldlRatioRange = reportReference(storedRatio, "Calculated: HDL Cholesterol / VLDL Cholesterol");
 
   return `
     <table class="results-table lipid-profile-table">
@@ -6410,7 +6410,7 @@ function buildLipidComprehensiveProfileReportBody(test) {
     ["Method / analyzer", field(["Method / Analyzer", "Method"])],
     ["Comments", field(["Comments", "Comment", "Remarks"])],
   ].filter(([, parameter]) => value(parameter));
-  const row = ([label, parameter, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || "Laboratory-validated reference interval")}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`;
+  const row = ([label, parameter, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated reference interval"))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`;
   return `<table class="results-table lipid-comprehensive-profile-table" data-report-content="lipid-comprehensive-profile"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LIPID COMPREHENSIVE PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Report fasting status where supplied</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>STANDARD LIPID MEASURES</strong></td></tr>${standardRows.map(row).join("")}${optionalRows.length ? `<tr class="thyroid-antibodies-section"><td colspan="4"><strong>ADDITIONAL LIPOPROTEIN MEASURES</strong></td></tr>${optionalRows.map(row).join("")}` : ""}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lipid-comprehensive-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A lipid profile includes total cholesterol, HDL cholesterol, LDL cholesterol, and triglycerides; non-HDL cholesterol is calculated as total cholesterol minus HDL cholesterol when reported.</li><li>Interpret results with overall cardiovascular risk, including age, blood pressure, diabetes, smoking, family history, medicines, and the laboratory&rsquo;s validated reference intervals.</li><li>Fasting status may affect triglycerides and calculated lipid measures. When triglycerides are markedly elevated, calculated LDL cholesterol may be unreliable; use the laboratory&rsquo;s validated method and comments.</li></ul></div>`;
 }
 
@@ -6435,7 +6435,7 @@ function buildLipoproteinReportBody(test) {
     ["Clinical indication / relevant history, if provided", history, "Clinical correlation required"],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation"],
   ];
-  return `<table class="results-table lipoprotein-table" data-report-content="lipoprotein"><thead><tr><th style="width:40%">Report element</th><th style="width:34%">Result</th><th style="width:26%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>LIPOPROTEIN TEST</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td>State the exact lipoprotein analyte in the report</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lipoprotein-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>The title &ldquo;Lipoprotein&rdquo; alone does not identify a specific analyte. State whether the assay measures lipoprotein(a), an apolipoprotein, a lipoprotein fraction, or another validated target.</li><li>Do not apply lipoprotein(a), ApoB, LDL, HDL, or lipid-profile decision limits unless that exact analyte and assay are documented.</li><li>Interpret the result with the laboratory&rsquo;s validated method, reference interval or decision limit, and the patient&rsquo;s overall cardiovascular risk assessment.</li></ul></div>`;
+  return `<table class="results-table lipoprotein-table" data-report-content="lipoprotein"><thead><tr><th style="width:40%">Report element</th><th style="width:34%">Result</th><th style="width:26%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>LIPOPROTEIN TEST</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td>State the exact lipoprotein analyte in the report</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lipoprotein-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>The title &ldquo;Lipoprotein&rdquo; alone does not identify a specific analyte. State whether the assay measures lipoprotein(a), an apolipoprotein, a lipoprotein fraction, or another validated target.</li><li>Do not apply lipoprotein(a), ApoB, LDL, HDL, or lipid-profile decision limits unless that exact analyte and assay are documented.</li><li>Interpret the result with the laboratory&rsquo;s validated method, reference interval or decision limit, and the patient&rsquo;s overall cardiovascular risk assessment.</li></ul></div>`;
 }
 
 function buildLipoproteinProfileReportBody(test) {
@@ -6456,7 +6456,7 @@ function buildLipoproteinProfileReportBody(test) {
     ["Method / analyzer", field(["Method / Analyzer", "Method"])],
     ["Comments", field(["Comments", "Comment", "Remarks"])],
   ].filter(([, parameter]) => value(parameter));
-  return `<table class="results-table lipoprotein-profile-table" data-report-content="lipoprotein-profile"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LIPOPROTEIN PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Report fasting status where supplied</td></tr>${rows.map(([label, parameter, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || "Laboratory-validated reference interval")}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lipoprotein-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A standard lipoprotein profile includes total cholesterol, HDL cholesterol, LDL cholesterol, and triglycerides. Non-HDL cholesterol is calculated as total cholesterol minus HDL cholesterol when reported.</li><li>Interpret the profile with the laboratory&rsquo;s validated reference intervals, fasting status, clinical history, and overall cardiovascular risk assessment.</li><li>Calculated LDL cholesterol can be affected by triglyceride concentration and the calculation method. Use the laboratory&rsquo;s validated reporting method and comments.</li></ul></div>`;
+  return `<table class="results-table lipoprotein-profile-table" data-report-content="lipoprotein-profile"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LIPOPROTEIN PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Report fasting status where supplied</td></tr>${rows.map(([label, parameter, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated reference interval"))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lipoprotein-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A standard lipoprotein profile includes total cholesterol, HDL cholesterol, LDL cholesterol, and triglycerides. Non-HDL cholesterol is calculated as total cholesterol minus HDL cholesterol when reported.</li><li>Interpret the profile with the laboratory&rsquo;s validated reference intervals, fasting status, clinical history, and overall cardiovascular risk assessment.</li><li>Calculated LDL cholesterol can be affected by triglyceride concentration and the calculation method. Use the laboratory&rsquo;s validated reporting method and comments.</li></ul></div>`;
 }
 
 function buildLithiumReportBody(test) {
@@ -6482,7 +6482,7 @@ function buildLithiumReportBody(test) {
     ["Method / analyzer", method, "State the validated method", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table lithium-table" data-report-content="lithium"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LITHIUM THERAPEUTIC DRUG MONITORING</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Interpret only with documented dose timing</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lithium-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Lithium concentration depends on the interval since the last dose. A standardized trough sample, commonly collected 8-12 hours after the last dose, supports comparison with the laboratory&rsquo;s therapeutic interval.</li><li>Do not interpret a lithium result in isolation. Dose history, renal function, hydration or salt balance, concurrent medicines, and symptoms can materially affect clinical interpretation.</li><li>Use the laboratory&rsquo;s validated therapeutic and critical limits and follow local critical-result procedures where applicable.</li></ul></div>`;
+  return `<table class="results-table lithium-table" data-report-content="lithium"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LITHIUM THERAPEUTIC DRUG MONITORING</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Interpret only with documented dose timing</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lithium-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Lithium concentration depends on the interval since the last dose. A standardized trough sample, commonly collected 8-12 hours after the last dose, supports comparison with the laboratory&rsquo;s therapeutic interval.</li><li>Do not interpret a lithium result in isolation. Dose history, renal function, hydration or salt balance, concurrent medicines, and symptoms can materially affect clinical interpretation.</li><li>Use the laboratory&rsquo;s validated therapeutic and critical limits and follow local critical-result procedures where applicable.</li></ul></div>`;
 }
 
 function buildLupusAnticoagulantReportBody(test) {
@@ -6510,7 +6510,7 @@ function buildLupusAnticoagulantReportBody(test) {
     ["Method / analyzer", method, "State the validated method", ""],
     ["Comments / limitations", comments, "Document assay limitations or interference", ""],
   ];
-  return `<table class="results-table lupus-anticoagulant-table" data-report-content="lupus-anticoagulant"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LUPUS ANTICOAGULANT EVALUATION</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Citrated Plasma")}</td><td colspan="2">Use platelet-poor citrated plasma per validated procedure</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lupus-anticoagulant-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>No single coagulation assay can identify or exclude all lupus anticoagulants. Interpret the final result using the laboratory&rsquo;s validated multi-assay algorithm and integrated screen, mix, and phospholipid-confirmation findings.</li><li>Anticoagulant therapy, heparin contamination, factor deficiencies, specific factor inhibitors, inflammation, and pre-analytical factors can affect testing. Relevant treatment and sample context should be documented.</li><li>A laboratory lupus-anticoagulant result requires clinical correlation and does not by itself establish antiphospholipid syndrome or predict an individual clinical complication.</li></ul></div>`;
+  return `<table class="results-table lupus-anticoagulant-table" data-report-content="lupus-anticoagulant"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LUPUS ANTICOAGULANT EVALUATION</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Citrated Plasma")}</td><td colspan="2">Use platelet-poor citrated plasma per validated procedure</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lupus-anticoagulant-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>No single coagulation assay can identify or exclude all lupus anticoagulants. Interpret the final result using the laboratory&rsquo;s validated multi-assay algorithm and integrated screen, mix, and phospholipid-confirmation findings.</li><li>Anticoagulant therapy, heparin contamination, factor deficiencies, specific factor inhibitors, inflammation, and pre-analytical factors can affect testing. Relevant treatment and sample context should be documented.</li><li>A laboratory lupus-anticoagulant result requires clinical correlation and does not by itself establish antiphospholipid syndrome or predict an individual clinical complication.</li></ul></div>`;
 }
 
 function buildMdmaScreenReportBody(test) {
@@ -6531,7 +6531,7 @@ function buildMdmaScreenReportBody(test) {
     ["Confirmation test / result, if performed", confirmation, "Use a specific confirmatory method where indicated", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table mdma-screen-table" data-report-content="mdma-screen"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MDMA (ECSTASY) SCREEN</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Urine")}</td><td colspan="2">Screening result; confirm unexpected or consequential findings as appropriate</td></tr>${rows.map(([label, parameter, note, unit], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes mdma-screen-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A screening result is presumptive unless the laboratory&rsquo;s validated method is itself definitive. Confirm unexpected, disputed, or clinically consequential findings using a specific confirmatory method such as LC-MS/MS where appropriate.</li><li>MDMA is metabolized to MDA. Detection depends on the assay, cutoff, specimen collection timing, dose, frequency of use, urine dilution, and individual metabolism.</li><li>Do not infer impairment, dose, or timing of use from a screening result alone. Interpret with clinical information, medicines, and the laboratory&rsquo;s method limitations.</li></ul></div>`;
+  return `<table class="results-table mdma-screen-table" data-report-content="mdma-screen"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MDMA (ECSTASY) SCREEN</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Urine")}</td><td colspan="2">Screening result; confirm unexpected or consequential findings as appropriate</td></tr>${rows.map(([label, parameter, note, unit], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes mdma-screen-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A screening result is presumptive unless the laboratory&rsquo;s validated method is itself definitive. Confirm unexpected, disputed, or clinically consequential findings using a specific confirmatory method such as LC-MS/MS where appropriate.</li><li>MDMA is metabolized to MDA. Detection depends on the assay, cutoff, specimen collection timing, dose, frequency of use, urine dilution, and individual metabolism.</li><li>Do not infer impairment, dose, or timing of use from a screening result alone. Interpret with clinical information, medicines, and the laboratory&rsquo;s method limitations.</li></ul></div>`;
 }
 
 function buildUrineMagnesiumReportBody(test) {
@@ -6555,7 +6555,7 @@ function buildUrineMagnesiumReportBody(test) {
     ["Method / analyzer", method, "State the validated method", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table urine-magnesium-table" data-report-content="urine-magnesium"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MAGNESIUM, URINE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Urine")}</td><td colspan="2">Document duration and volume for timed collections</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes urine-magnesium-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret urinary magnesium together with serum magnesium and the clinical setting. For timed collections, collection duration and total volume are essential for interpreting excretion.</li><li>During hypomagnesemia, higher urinary magnesium excretion may support renal magnesium wasting, while lower excretion can support low intake or gastrointestinal loss; apply the laboratory&rsquo;s validated limits and clinical judgment.</li><li>Intravenous magnesium administration, incomplete timed collections, and specimen-handling issues can affect interpretation. Do not use a urine result in isolation to diagnose the cause of a magnesium disorder.</li></ul></div>`;
+  return `<table class="results-table urine-magnesium-table" data-report-content="urine-magnesium"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MAGNESIUM, URINE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Urine")}</td><td colspan="2">Document duration and volume for timed collections</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes urine-magnesium-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret urinary magnesium together with serum magnesium and the clinical setting. For timed collections, collection duration and total volume are essential for interpreting excretion.</li><li>During hypomagnesemia, higher urinary magnesium excretion may support renal magnesium wasting, while lower excretion can support low intake or gastrointestinal loss; apply the laboratory&rsquo;s validated limits and clinical judgment.</li><li>Intravenous magnesium administration, incomplete timed collections, and specimen-handling issues can affect interpretation. Do not use a urine result in isolation to diagnose the cause of a magnesium disorder.</li></ul></div>`;
 }
 
 function buildMalariaPanPfAntigenReportBody(test) {
@@ -6577,7 +6577,7 @@ function buildMalariaPanPfAntigenReportBody(test) {
     ["Species / parasitemia, if determined", species, "Determined by microscopy or molecular testing", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table malaria-pan-pf-antigen-table" data-report-content="malaria-pan-pf-antigen"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MALARIA ANTIGEN &mdash; PAN / PF</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole Blood")}</td><td colspan="2">Rapid antigen detection; correlate with blood-film microscopy</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes malaria-pan-pf-antigen-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A Pf/Pan rapid diagnostic test detects malaria antigens. The Pf target is specific to P. falciparum, whereas a pan-malarial target can be present with more than one human malaria species depending on the validated kit.</li><li>Rapid-test results, whether positive or negative, should be correlated with thick and thin blood-film microscopy to confirm infection, identify species, and assess parasitemia. Urgent clinical evaluation is required when malaria is suspected.</li><li>Antigen results may persist after treatment and do not independently establish parasite density, viability, or treatment response. Follow the kit instructions and laboratory quality procedures for invalid or discordant results.</li></ul></div>`;
+  return `<table class="results-table malaria-pan-pf-antigen-table" data-report-content="malaria-pan-pf-antigen"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MALARIA ANTIGEN &mdash; PAN / PF</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole Blood")}</td><td colspan="2">Rapid antigen detection; correlate with blood-film microscopy</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes malaria-pan-pf-antigen-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A Pf/Pan rapid diagnostic test detects malaria antigens. The Pf target is specific to P. falciparum, whereas a pan-malarial target can be present with more than one human malaria species depending on the validated kit.</li><li>Rapid-test results, whether positive or negative, should be correlated with thick and thin blood-film microscopy to confirm infection, identify species, and assess parasitemia. Urgent clinical evaluation is required when malaria is suspected.</li><li>Antigen results may persist after treatment and do not independently establish parasite density, viability, or treatment response. Follow the kit instructions and laboratory quality procedures for invalid or discordant results.</li></ul></div>`;
 }
 
 function buildOptimalItAntigenReportBody(test) {
@@ -6601,7 +6601,7 @@ function buildOptimalItAntigenReportBody(test) {
     ["Plasmodium species / parasitemia, if determined", species, "Determined by microscopy or molecular testing", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table optimal-it-antigen-table" data-report-content="optimal-it-antigen"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>OPTIMAL-IT MALARIA ANTIGEN</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole Blood")}</td><td colspan="2">pLDH rapid antigen detection; correlate with blood-film microscopy</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes optimal-it-antigen-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>OptiMAL-IT is a pLDH-based malaria rapid diagnostic test. The Pf-specific and pan-pLDH findings must be interpreted strictly according to the current validated kit instructions and a valid control.</li><li>Rapid-test results, whether positive or negative, should be correlated with thick and thin blood-film microscopy to confirm infection, identify species, and assess parasitemia. Urgent clinical evaluation is required when malaria is suspected.</li><li>This rapid test does not independently establish parasite density, viability, or treatment response. Follow laboratory quality procedures for invalid, discordant, or clinically unexpected results.</li></ul></div>`;
+  return `<table class="results-table optimal-it-antigen-table" data-report-content="optimal-it-antigen"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>OPTIMAL-IT MALARIA ANTIGEN</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole Blood")}</td><td colspan="2">pLDH rapid antigen detection; correlate with blood-film microscopy</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes optimal-it-antigen-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>OptiMAL-IT is a pLDH-based malaria rapid diagnostic test. The Pf-specific and pan-pLDH findings must be interpreted strictly according to the current validated kit instructions and a valid control.</li><li>Rapid-test results, whether positive or negative, should be correlated with thick and thin blood-film microscopy to confirm infection, identify species, and assess parasitemia. Urgent clinical evaluation is required when malaria is suspected.</li><li>This rapid test does not independently establish parasite density, viability, or treatment response. Follow laboratory quality procedures for invalid, discordant, or clinically unexpected results.</li></ul></div>`;
 }
 
 function buildOsmoticFragilityReportBody(test) {
@@ -6626,7 +6626,7 @@ function buildOsmoticFragilityReportBody(test) {
     ["Method / incubation conditions", method, "State the validated osmotic-lysis method", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table osmotic-fragility-table" data-report-content="osmotic-fragility"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>OSMOTIC FRAGILITY TEST</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "EDTA Whole Blood" : value(specimen))}</td><td colspan="2">Erythrocyte osmotic-lysis assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes osmotic-fragility-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Osmotic fragility assesses red-cell susceptibility to lysis under controlled hypotonic conditions. The method, incubation conditions, and laboratory-specific reference intervals are essential to interpretation.</li><li>Increased fragility can occur with spherocytosis from more than one cause and may also be influenced by pre-analytical factors or recent transfusion. A result alone does not establish hereditary spherocytosis or another diagnosis.</li><li>Correlate with the peripheral smear, CBC and reticulocyte findings, hemolysis evaluation, clinical history, and any additional red-cell membrane studies requested by the treating clinician.</li></ul></div>`;
+  return `<table class="results-table osmotic-fragility-table" data-report-content="osmotic-fragility"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>OSMOTIC FRAGILITY TEST</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "EDTA Whole Blood" : value(specimen))}</td><td colspan="2">Erythrocyte osmotic-lysis assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes osmotic-fragility-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Osmotic fragility assesses red-cell susceptibility to lysis under controlled hypotonic conditions. The method, incubation conditions, and laboratory-specific reference intervals are essential to interpretation.</li><li>Increased fragility can occur with spherocytosis from more than one cause and may also be influenced by pre-analytical factors or recent transfusion. A result alone does not establish hereditary spherocytosis or another diagnosis.</li><li>Correlate with the peripheral smear, CBC and reticulocyte findings, hemolysis evaluation, clinical history, and any additional red-cell membrane studies requested by the treating clinician.</li></ul></div>`;
 }
 
 function buildOvarianFunctionProfileReportBody(test) {
@@ -6646,7 +6646,7 @@ function buildOvarianFunctionProfileReportBody(test) {
     ["Method / analyzer", field(["Method / Analyzer", "Method"])],
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment", "Remarks"])],
   ].filter(([, parameter]) => value(parameter) !== "-");
-  return `<table class="results-table ovarian-function-profile-table" data-report-content="ovarian-function-profile"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>OVARIAN FUNCTION PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Cycle-aware reproductive hormone assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes ovarian-function-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret FSH, LH, and estradiol with the recorded menstrual-cycle day, age, physiologic state, treatment, medication history, and the laboratory&rsquo;s validated method and reference intervals.</li><li>AMH is age- and assay-dependent and may be collected at any point in the menstrual cycle; hormonal therapy can influence the result. Progesterone is timing-sensitive and should be interpreted relative to the reported cycle context.</li><li>Ovarian reserve and reproductive hormone markers can support clinical assessment, but this profile does not diagnose a specific cause of menstrual irregularity, infertility, or ovarian dysfunction by itself.</li></ul></div>`;
+  return `<table class="results-table ovarian-function-profile-table" data-report-content="ovarian-function-profile"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>OVARIAN FUNCTION PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Cycle-aware reproductive hormone assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes ovarian-function-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret FSH, LH, and estradiol with the recorded menstrual-cycle day, age, physiologic state, treatment, medication history, and the laboratory&rsquo;s validated method and reference intervals.</li><li>AMH is age- and assay-dependent and may be collected at any point in the menstrual cycle; hormonal therapy can influence the result. Progesterone is timing-sensitive and should be interpreted relative to the reported cycle context.</li><li>Ovarian reserve and reproductive hormone markers can support clinical assessment, but this profile does not diagnose a specific cause of menstrual irregularity, infertility, or ovarian dysfunction by itself.</li></ul></div>`;
 }
 
 function buildAdditionalProfileReportBody(test) {
@@ -8442,7 +8442,7 @@ function buildAdditionalProfileReportBody(test) {
   const configuration = configurations[kind];
   if (!configuration) return "";
   const rows = configuration.rows.map(([label, aliases, note, unit]) => [label, field(aliases), note, unit]);
-  return `<table class="results-table additional-profile-report-table" data-report-content="${escapeHtml(kind)}"><thead><tr><th style="width:38%">Investigation / record item</th><th style="width:22%">Result / entry</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>${escapeHtml(configuration.title)}</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen / service</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || configuration.sample)}</td><td colspan="2">${escapeHtml(configuration.scope)}</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes additional-profile-report-notes"><div class="report-note-heading">Interpretation note :</div><ul>${configuration.notes.map(note => `<li>${escapeHtml(note)}</li>`).join("")}</ul></div>`;
+  return `<table class="results-table additional-profile-report-table" data-report-content="${escapeHtml(kind)}"><thead><tr><th style="width:38%">Investigation / record item</th><th style="width:22%">Result / entry</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>${escapeHtml(configuration.title)}</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen / service</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || configuration.sample)}</td><td colspan="2">${escapeHtml(configuration.scope)}</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes additional-profile-report-notes"><div class="report-note-heading">Interpretation note :</div><ul>${configuration.notes.map(note => `<li>${escapeHtml(note)}</li>`).join("")}</ul></div>`;
 }
 
 function buildMalariaProfileReportBody(test) {
@@ -8470,7 +8470,7 @@ function buildMalariaProfileReportBody(test) {
     ["Microscopy stain / method", method, "State stain and validated method", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table malaria-profile-table" data-report-content="malaria-profile"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MALARIA PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole Blood")}</td><td colspan="2">Rapid antigen and thick/thin blood-film assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes malaria-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Thick and thin blood films are complementary: thick film supports parasite detection, while thin film supports Plasmodium species identification and parasitemia assessment.</li><li>A rapid antigen test can support prompt assessment but does not independently determine species, parasite density, or treatment response. Correlate both positive and negative rapid-test results with microscopy.</li><li>When clinical suspicion remains high and initial microscopy is negative, repeat blood-film examination in accordance with the laboratory&rsquo;s validated procedure and clinical protocol.</li></ul></div>`;
+  return `<table class="results-table malaria-profile-table" data-report-content="malaria-profile"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MALARIA PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole Blood")}</td><td colspan="2">Rapid antigen and thick/thin blood-film assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes malaria-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Thick and thin blood films are complementary: thick film supports parasite detection, while thin film supports Plasmodium species identification and parasitemia assessment.</li><li>A rapid antigen test can support prompt assessment but does not independently determine species, parasite density, or treatment response. Correlate both positive and negative rapid-test results with microscopy.</li><li>When clinical suspicion remains high and initial microscopy is negative, repeat blood-film examination in accordance with the laboratory&rsquo;s validated procedure and clinical protocol.</li></ul></div>`;
 }
 
 function buildMaleInfertilityProfileReportBody(test) {
@@ -8486,7 +8486,7 @@ function buildMaleInfertilityProfileReportBody(test) {
   ];
   const rows = analytes.map(([label, aliases, unit]) => {
     const parameter = field(aliases);
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || "Laboratory-validated adult male reference interval")}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated adult male reference interval"))}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
   }).join("");
   const semen = field(["Semen Analysis Correlation, if available", "Semen Analysis Correlation", "Semen Analysis"]);
   const details = field(["Collection Time / Clinical Details", "Collection Time", "Clinical Details"]);
@@ -8504,7 +8504,7 @@ function buildManganeseReportBody(test) {
   const exposure = field(["Exposure History / Clinical Context, if provided", "Exposure History", "Clinical Context"]);
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Interpretation / Comments", "Interpretation", "Comments", "Remarks"]);
-  const range = String(manganese?.normal_range ?? "").trim() || "Laboratory-validated specimen-specific reference interval";
+  const range = reportReference(manganese, "Laboratory-validated specimen-specific reference interval");
   return `<table class="results-table single-analyte-table manganese-table" data-report-content="manganese"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference interval</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Whole Blood" : value(specimen))}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MANGANESE</strong></td></tr><tr><td><strong>Manganese</strong><div class="single-analyte-method">${escapeHtml(value(method) === "-" ? "Laboratory-validated trace-element method" : value(method))}</div></td><td>${escapeHtml(value(manganese))}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(String(manganese?.unit ?? "").trim() || "ng/mL")}</td></tr><tr><td><strong>Collection / trace-element precautions</strong></td><td colspan="3">${escapeHtml(value(precautions)).replace(/\r?\n/g, "<br />")}</td></tr><tr><td><strong>Exposure history / clinical context, if provided</strong></td><td colspan="3">${escapeHtml(value(exposure)).replace(/\r?\n/g, "<br />")}</td></tr><tr><td><strong>Interpretation / comments</strong></td><td colspan="3">${escapeHtml(value(comments)).replace(/\r?\n/g, "<br />")}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes manganese-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret manganese using the reference interval validated for the reported specimen matrix and method. Whole blood, serum, plasma, and red-cell results are not interchangeable.</li><li>An increased concentration can reflect recent exposure, but collection contamination is a recognized source of falsely high trace-element results. Use trace-element collection and handling precautions.</li><li>Correlate with exposure history, symptoms, examination, and specialist assessment where appropriate. A manganese concentration alone does not establish toxicity or its cause.</li></ul></div>`;
 }
 
@@ -8526,7 +8526,7 @@ function buildMeaslesRubeolaIggReportBody(test) {
     ["Method / analyzer", method, "State the validated method", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table measles-rubeola-igg-table" data-report-content="measles-rubeola-igg"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MEASLES (RUBEOLA) ANTIBODY, IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Qualitative evidence of prior immune response</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes measles-rubeola-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Detectable measles IgG supports prior immune response from vaccination or past infection, according to the validated assay interpretation. The numeric index or titre, when supplied, is assay-specific and is not a direct measure of total antibody amount.</li><li>A single measles IgG result is primarily used to assess evidence of immunity; it does not diagnose acute measles infection. Evaluate suspected acute disease with the appropriate public-health and diagnostic pathway.</li><li>Equivocal or negative findings should be interpreted with vaccination records, exposure history, immune status, and applicable public-health guidance. Follow the reporting laboratory&rsquo;s assay-specific cutoffs.</li></ul></div>`;
+  return `<table class="results-table measles-rubeola-igg-table" data-report-content="measles-rubeola-igg"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MEASLES (RUBEOLA) ANTIBODY, IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Qualitative evidence of prior immune response</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes measles-rubeola-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Detectable measles IgG supports prior immune response from vaccination or past infection, according to the validated assay interpretation. The numeric index or titre, when supplied, is assay-specific and is not a direct measure of total antibody amount.</li><li>A single measles IgG result is primarily used to assess evidence of immunity; it does not diagnose acute measles infection. Evaluate suspected acute disease with the appropriate public-health and diagnostic pathway.</li><li>Equivocal or negative findings should be interpreted with vaccination records, exposure history, immune status, and applicable public-health guidance. Follow the reporting laboratory&rsquo;s assay-specific cutoffs.</li></ul></div>`;
 }
 
 function buildMeaslesRubeolaIgmReportBody(test) {
@@ -8549,7 +8549,7 @@ function buildMeaslesRubeolaIgmReportBody(test) {
     ["Method / analyzer", method, "State the validated method", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table measles-rubeola-igm-table" data-report-content="measles-rubeola-igm"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MEASLES (RUBEOLA) ANTIBODY, IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Acute-phase serology; collection timing is essential</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes measles-rubeola-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Measles IgM may support a recent or acute infection only in a clinically compatible case. An IgM result alone must not be used to diagnose measles.</li><li>Early serum collection can yield a false-negative IgM result, and false-positive results can occur. Interpret with the rash-onset date, vaccination history, epidemiologic exposure, and applicable public-health guidance.</li><li>For suspected measles, follow the urgent local public-health and confirmatory testing pathway, including appropriate molecular testing where indicated. This result is not an assessment of immunity.</li></ul></div>`;
+  return `<table class="results-table measles-rubeola-igm-table" data-report-content="measles-rubeola-igm"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MEASLES (RUBEOLA) ANTIBODY, IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Acute-phase serology; collection timing is essential</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes measles-rubeola-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Measles IgM may support a recent or acute infection only in a clinically compatible case. An IgM result alone must not be used to diagnose measles.</li><li>Early serum collection can yield a false-negative IgM result, and false-positive results can occur. Interpret with the rash-onset date, vaccination history, epidemiologic exposure, and applicable public-health guidance.</li><li>For suspected measles, follow the urgent local public-health and confirmatory testing pathway, including appropriate molecular testing where indicated. This result is not an assessment of immunity.</li></ul></div>`;
 }
 
 function buildMenstrualBloodTbPcrReportBody(test) {
@@ -8574,7 +8574,7 @@ function buildMenstrualBloodTbPcrReportBody(test) {
     ["Clinical / sampling context, if provided", clinicalContext, "Interpret with the clinical setting", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table menstrual-blood-tb-pcr-table" data-report-content="menstrual-blood-tb-pcr"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MENSTRUAL BLOOD FOR TB PCR</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Menstrual Blood")}</td><td colspan="2">Molecular detection of Mycobacterium tuberculosis complex</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes menstrual-blood-tb-pcr-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>PCR detects mycobacterial nucleic acid and must be interpreted with clinical findings, imaging or pathology where relevant, and other microbiology results. A negative result does not exclude genital/extrapulmonary TB.</li><li>Rifampicin resistance is reported only when the target is detected and the validated assay provides a resistance result. Consider culture and drug-susceptibility testing when clinically indicated.</li><li>Adequate sampling, transport, processing, and a valid internal control are required for a reportable result. AFB smear and culture can complement PCR; follow local TB programme and laboratory critical-result procedures.</li></ul></div>`;
+  return `<table class="results-table menstrual-blood-tb-pcr-table" data-report-content="menstrual-blood-tb-pcr"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MENSTRUAL BLOOD FOR TB PCR</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Menstrual Blood")}</td><td colspan="2">Molecular detection of Mycobacterium tuberculosis complex</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes menstrual-blood-tb-pcr-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>PCR detects mycobacterial nucleic acid and must be interpreted with clinical findings, imaging or pathology where relevant, and other microbiology results. A negative result does not exclude genital/extrapulmonary TB.</li><li>Rifampicin resistance is reported only when the target is detected and the validated assay provides a resistance result. Consider culture and drug-susceptibility testing when clinically indicated.</li><li>Adequate sampling, transport, processing, and a valid internal control are required for a reportable result. AFB smear and culture can complement PCR; follow local TB programme and laboratory critical-result procedures.</li></ul></div>`;
 }
 
 function buildMicrofilariaReportBody(test) {
@@ -8599,7 +8599,7 @@ function buildMicrofilariaReportBody(test) {
     ["Clinical / travel / endemic exposure, if provided", context, "Interpret with epidemiologic and clinical context", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table microfilaria-table" data-report-content="microfilaria"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MICROFILARIA EXAMINATION</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Peripheral Blood")}</td><td colspan="2">Microscopic examination for circulating microfilariae</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes microfilaria-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Detection of microfilariae on a correctly collected and examined blood smear supports filarial infection. Record morphology, method, and any reported density exactly as observed.</li><li>Microfilariae may show species-dependent periodicity. Collection time and specimen handling can affect detection; a negative blood smear does not exclude filarial infection when collection timing, sample volume, or clinical suspicion is significant.</li><li>Correlate with symptoms, travel or endemic-area exposure, eosinophilia, and other parasitology testing. Species confirmation and treatment decisions should follow the laboratory&rsquo;s validated method and local clinical guidance.</li></ul></div>`;
+  return `<table class="results-table microfilaria-table" data-report-content="microfilaria"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MICROFILARIA EXAMINATION</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Peripheral Blood")}</td><td colspan="2">Microscopic examination for circulating microfilariae</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 0 ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes microfilaria-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Detection of microfilariae on a correctly collected and examined blood smear supports filarial infection. Record morphology, method, and any reported density exactly as observed.</li><li>Microfilariae may show species-dependent periodicity. Collection time and specimen handling can affect detection; a negative blood smear does not exclude filarial infection when collection timing, sample volume, or clinical suspicion is significant.</li><li>Correlate with symptoms, travel or endemic-area exposure, eosinophilia, and other parasitology testing. Species confirmation and treatment decisions should follow the laboratory&rsquo;s validated method and local clinical guidance.</li></ul></div>`;
 }
 
 function buildMicroalbuminUrineReportBody(test) {
@@ -8612,7 +8612,7 @@ function buildMicroalbuminUrineReportBody(test) {
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const clinicalContext = field(["Clinical Context / Relevant Conditions, if provided", "Clinical Context", "Relevant Conditions"]);
   const comments = field(["Interpretation / Comments", "Interpretation", "Comments", "Remarks"]);
-  const ratioStatus = getReferenceStatus(value(ratio), String(ratio?.normal_range || "").trim() || "< 30");
+  const ratioStatus = getReferenceStatus(value(ratio), reportReference(ratio, "< 30"));
   const rows = [
     ["Urine albumin (microalbumin)", albumin, "Laboratory-validated, method-specific reference interval", "mg/L"],
     ["Specimen / collection type", specimen, "First morning or spot urine, as stated", ""],
@@ -8622,7 +8622,7 @@ function buildMicroalbuminUrineReportBody(test) {
     ["Clinical context / relevant conditions, if provided", clinicalContext, "Interpret with hydration and temporary clinical factors", ""],
     ["Interpretation / comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table microalbumin-urine-table" data-report-content="microalbumin-urine"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MICROALBUMIN (URINE)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Spot Urine" : value(specimen))}</td><td colspan="2">Quantitative urine albumin assessment</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 3 ? `<span class="${ratioStatus?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes microalbumin-urine-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Urine albumin concentration can vary with urine dilution. When a urine creatinine result is available, a UACR may help account for this variation; report a ratio only when it has been requested or calculated by the laboratory.</li><li>Elevated urine albumin can be transient. Interpret the result with collection conditions, recent exercise, fever or infection, glycaemic status, and the clinical setting. Repeat testing may be needed to confirm persistent albuminuria.</li><li>This result alone does not establish chronic kidney disease or its cause. Correlate with eGFR, prior urine albumin results, and the laboratory&rsquo;s method-specific reference interval.</li></ul></div>`;
+  return `<table class="results-table microalbumin-urine-table" data-report-content="microalbumin-urine"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>MICROALBUMIN (URINE)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Spot Urine" : value(specimen))}</td><td colspan="2">Quantitative urine albumin assessment</td></tr>${rows.map(([label, parameter, note, unit], indexRow) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${indexRow === 3 ? `<span class="${ratioStatus?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes microalbumin-urine-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Urine albumin concentration can vary with urine dilution. When a urine creatinine result is available, a UACR may help account for this variation; report a ratio only when it has been requested or calculated by the laboratory.</li><li>Elevated urine albumin can be transient. Interpret the result with collection conditions, recent exercise, fever or infection, glycaemic status, and the clinical setting. Repeat testing may be needed to confirm persistent albuminuria.</li><li>This result alone does not establish chronic kidney disease or its cause. Correlate with eGFR, prior urine albumin results, and the laboratory&rsquo;s method-specific reference interval.</li></ul></div>`;
 }
 
 function buildNasalSwabGramStainReportBody(test) {
@@ -8652,7 +8652,7 @@ function buildNasalSwabGramStainReportBody(test) {
     ["Culture / other correlation, if ordered", correlation, "Do not infer culture results from this stain", ""],
     ["Comments", comments, "Use the performing laboratory's validated reporting language", ""],
   ];
-  return `<table class="results-table nasal-swab-gram-stain-table" data-report-content="nasal-swab-gram-stain"><thead><tr><th style="width:40%">Microscopy item</th><th style="width:24%">Result / observation</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>NASAL SWAB - GRAM STAIN</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Nasal Swab" : value(specimen))}</td><td colspan="2">Direct microscopic examination</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes nasal-swab-gram-stain-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This report describes direct microscopic findings only. Gram reaction and morphology do not provide definitive species identification or antimicrobial susceptibility.</li><li>Specimen collection, smear quality, prior antimicrobial exposure, and the quantity of organisms can affect microscopy findings. A negative Gram stain does not exclude colonization or infection.</li><li>Culture, molecular testing, and susceptibility testing are separate procedures and must be reported only when they have been performed and validated by the laboratory.</li></ul></div>`;
+  return `<table class="results-table nasal-swab-gram-stain-table" data-report-content="nasal-swab-gram-stain"><thead><tr><th style="width:40%">Microscopy item</th><th style="width:24%">Result / observation</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>NASAL SWAB - GRAM STAIN</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Nasal Swab" : value(specimen))}</td><td colspan="2">Direct microscopic examination</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes nasal-swab-gram-stain-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This report describes direct microscopic findings only. Gram reaction and morphology do not provide definitive species identification or antimicrobial susceptibility.</li><li>Specimen collection, smear quality, prior antimicrobial exposure, and the quantity of organisms can affect microscopy findings. A negative Gram stain does not exclude colonization or infection.</li><li>Culture, molecular testing, and susceptibility testing are separate procedures and must be reported only when they have been performed and validated by the laboratory.</li></ul></div>`;
 }
 
 function buildOncologyProfileReportBody(test) {
@@ -8669,7 +8669,7 @@ function buildOncologyProfileReportBody(test) {
   ];
   const rows = analytes.map(([label, aliases, unit]) => {
     const parameter = field(aliases);
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || "Laboratory-validated reference interval / decision limit")}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated reference interval / decision limit"))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`;
   }).join("");
   const other = field(["Other Ordered Tumor Marker / Assay, if applicable", "Other Ordered Tumor Marker", "Other Marker"]);
   const collection = field(["Collection Date / Time", "Collection Time"]);
@@ -8701,7 +8701,7 @@ function buildLftReportBody(test) {
   const rows = parameters.map((definition) => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range || definition.range;
+    const range = reportReference(result, definition.range);
     const unit = result.unit || definition.unit;
     const status = getReferenceStatus(value, range);
     return `
@@ -8749,7 +8749,7 @@ function buildHba1cReportBody(test) {
   ]) || {};
   const value = result.value || "-";
   const status = getHba1cStatus(value);
-  const range = result.normal_range || "< 5.70";
+  const range = reportReference(result, "< 5.70");
   const unit = result.unit || "%";
 
   return `
@@ -8809,7 +8809,7 @@ function buildSingleAnalyteResultTable(test, {
 }) {
   const result = findReportParameter(test, aliases) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : defaultRange;
+  const range = reportReference(result, defaultRange, "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : defaultUnit;
   const status = statusForValue(value, range);
 
@@ -8849,7 +8849,7 @@ function buildDrlogyStyleAnalyteResultTable(test, {
 }) {
   const result = findReportParameter(test, aliases) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : defaultRange;
+  const range = reportReference(result, defaultRange, "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : defaultUnit;
   const status = statusForValue(value, range);
   const resolvedSampleType = sampleType || test.sample_type || "Serum";
@@ -9100,7 +9100,7 @@ function buildCpkWithCkMbReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = String(result.value ?? "").trim() || "-";
-    const range = String(result.normal_range ?? "").trim() || definition.defaultRange;
+    const range = reportReference(result, definition.defaultRange);
     const status = getReferenceStatus(value, range);
     const statusText = status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : "";
     return `<tr><td><strong>${escapeHtml(definition.label)}</strong></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${statusText}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(result.unit || "U/L")}</td></tr>`;
@@ -9204,7 +9204,7 @@ function buildDnphReportBody(test) {
   const comments = field(["Comments", "Comments / Limitations", "Clinical Details / Indication"]);
   const value = (parameter) => String(parameter?.value ?? "").trim();
   const resultValue = value(result) || "-";
-  const reference = String(result?.normal_range || "").trim() || "Negative";
+  const reference = reportReference(result, "Negative");
   const specimen = String(test?.sample_type || "").trim() || "Urine";
   const optionalRows = [
     ["Observation", value(observation)],
@@ -9359,7 +9359,7 @@ function buildDiabeticProfileReportBody(test, { extended = false } = {}) {
     activeSection = analyte.section;
     const observed = value(parameter) || "-";
     const unit = String(parameter?.unit || "").trim() || analyte.unit;
-    const range = String(parameter?.normal_range || "").trim() || analyte.range;
+    const range = reportReference(parameter, analyte.range);
     const rowMethod = analyte.method || "Laboratory-validated method";
     return `${sectionRow}
       <tr>
@@ -9431,7 +9431,7 @@ function buildDiabeticRenalProfileReportBody(test) {
     const sectionRow = analyte.section === activeSection ? "" : `<tr class="thyroid-antibodies-section"><td colspan="4"><strong>${escapeHtml(analyte.section)}</strong></td></tr>`;
     activeSection = analyte.section;
     const parameter = analyte.parameter;
-    return `${sectionRow}<tr><td><strong>${escapeHtml(analyte.label)}</strong><div class="single-analyte-method">${escapeHtml(analyte.method)}</div></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || analyte.range)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || analyte.unit)}</td></tr>`;
+    return `${sectionRow}<tr><td><strong>${escapeHtml(analyte.label)}</strong><div class="single-analyte-method">${escapeHtml(analyte.method)}</div></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, analyte.range))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || analyte.unit)}</td></tr>`;
   }).join("");
   const optionalRows = [["Method / analyzer", value(method)], ["Comments", value(comments)]].filter(([, rowValue]) => rowValue);
 
@@ -9492,7 +9492,7 @@ function buildEarSwabGramStainReportBody(test) {
       <thead><tr><th style="width: 36%">Microscopy item</th><th style="width: 42%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead>
       <tbody>
         <tr class="thyroid-antibodies-section"><td colspan="3"><strong>${heading}</strong></td></tr>
-        ${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}
+        ${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}
       </tbody>
     </table>
     <div class="single-analyte-notes report-template-notes ear-swab-gram-stain-notes">
@@ -9514,7 +9514,7 @@ function buildEarSwabAfbStainReportBody(test) {
     ["Culture / molecular test status", field(["Culture / Molecular Test Status", "Culture Status", "Culture"]), ""],
     ["Comments", field(["Comments", "Comment"]), ""],
   ];
-  return `<table class="results-table ear-swab-afb-stain-table" data-report-content="ear-swab-afb-stain"><thead><tr><th style="width: 36%">Microscopy item</th><th style="width: 42%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>EAR SWAB - AFB DIRECT MICROSCOPY</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes ear-swab-afb-stain-notes"><div class="report-note-heading">Interpretation :</div><ul><li>An AFB smear is a direct microscopy result only. It does not identify the species or confirm <em>Mycobacterium tuberculosis</em>; other acid-fast organisms or material may be seen.</li><li>A negative smear does not exclude mycobacterial infection. Culture and validated molecular testing should be correlated where clinically indicated.</li><li>Report the specimen site, stain method, and smear grade exactly as performed. Do not infer culture, molecular, or drug-susceptibility results from microscopy.</li></ul></div>`;
+  return `<table class="results-table ear-swab-afb-stain-table" data-report-content="ear-swab-afb-stain"><thead><tr><th style="width: 36%">Microscopy item</th><th style="width: 42%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>EAR SWAB - AFB DIRECT MICROSCOPY</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes ear-swab-afb-stain-notes"><div class="report-note-heading">Interpretation :</div><ul><li>An AFB smear is a direct microscopy result only. It does not identify the species or confirm <em>Mycobacterium tuberculosis</em>; other acid-fast organisms or material may be seen.</li><li>A negative smear does not exclude mycobacterial infection. Culture and validated molecular testing should be correlated where clinically indicated.</li><li>Report the specimen site, stain method, and smear grade exactly as performed. Do not infer culture, molecular, or drug-susceptibility results from microscopy.</li></ul></div>`;
 }
 
 function buildFshPrlReportBody(test, { includeLh = false } = {}) {
@@ -9529,7 +9529,7 @@ function buildFshPrlReportBody(test, { includeLh = false } = {}) {
     ["Prolactin (PRL), Serum", field(["Prolactin (PRL), Serum", "Prolactin, Serum", "PRL"]), "ng/mL", "Laboratory-validated, sex- and physiologic-state-specific reference interval"],
   ];
   const details = [["Menstrual cycle phase / physiologic state", field(["Menstrual Cycle Phase / Physiologic State", "Cycle Phase"] )], ["Clinical details / medication history", field(["Clinical Details / Medication History", "Clinical Details"] )], ["Method / analyzer", field(["Method / Analyzer", "Method"] )], ["Comments", field(["Comments", "Comment"] )]].filter(([, parameter]) => value(parameter));
-  return `<table class="results-table fsh-prl-table" data-report-content="fsh-prl"><thead><tr><th style="width: 38%">Investigation</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GONADOTROPIN &amp; PROLACTIN ASSESSMENT</strong></td></tr>${rows.map(([label, parameter, defaultUnit, defaultRange]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || defaultRange)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fsh-prl-notes"><div class="report-note-heading">Interpretation :</div><ul><li>FSH and prolactin are interpreted using the laboratory&rsquo;s sex-, age-, menstrual-phase-, pregnancy-, and physiologic-state-specific reference intervals where applicable.</li><li>Cycle timing, pregnancy/lactation, medicines, stress, and collection conditions can affect interpretation. Correlate with clinical history and other requested endocrine tests.</li><li>This paired result supports endocrine assessment and does not establish a specific reproductive or pituitary diagnosis by itself.</li></ul></div>`;
+  return `<table class="results-table fsh-prl-table" data-report-content="fsh-prl"><thead><tr><th style="width: 38%">Investigation</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GONADOTROPIN &amp; PROLACTIN ASSESSMENT</strong></td></tr>${rows.map(([label, parameter, defaultUnit, defaultRange]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, defaultRange))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fsh-prl-notes"><div class="report-note-heading">Interpretation :</div><ul><li>FSH and prolactin are interpreted using the laboratory&rsquo;s sex-, age-, menstrual-phase-, pregnancy-, and physiologic-state-specific reference intervals where applicable.</li><li>Cycle timing, pregnancy/lactation, medicines, stress, and collection conditions can affect interpretation. Correlate with clinical history and other requested endocrine tests.</li><li>This paired result supports endocrine assessment and does not establish a specific reproductive or pituitary diagnosis by itself.</li></ul></div>`;
 }
 
 function buildLhFshReportBody(test) {
@@ -9545,7 +9545,7 @@ function buildLhFshReportBody(test) {
     ["Method / analyzer", field(["Method / Analyzer", "Method"])],
     ["Comments", field(["Comments", "Comment", "Remarks"])],
   ].filter(([, parameter]) => value(parameter));
-  return `<table class="results-table lh-fsh-table" data-report-content="lh-fsh"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GONADOTROPIN ASSESSMENT - LH &amp; FSH</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum; interpret using laboratory-specific intervals</td></tr>${rows.map(([label, parameter, unit, range]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lh-fsh-notes"><div class="report-note-heading">Interpretation :</div><ul><li>LH and FSH are interpreted using the laboratory&rsquo;s sex-, age-, menstrual-phase-, pregnancy-, and physiologic-state-specific reference intervals where applicable.</li><li>In people who menstruate, collection timing and cycle phase are important because both hormones vary across the cycle, including a midcycle surge.</li><li>Interpret results with clinical history, medication or hormone treatment, and other requested endocrine results. This pair does not establish a specific reproductive or pituitary diagnosis by itself.</li></ul></div>`;
+  return `<table class="results-table lh-fsh-table" data-report-content="lh-fsh"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GONADOTROPIN ASSESSMENT - LH &amp; FSH</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum; interpret using laboratory-specific intervals</td></tr>${rows.map(([label, parameter, unit, range]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lh-fsh-notes"><div class="report-note-heading">Interpretation :</div><ul><li>LH and FSH are interpreted using the laboratory&rsquo;s sex-, age-, menstrual-phase-, pregnancy-, and physiologic-state-specific reference intervals where applicable.</li><li>In people who menstruate, collection timing and cycle phase are important because both hormones vary across the cycle, including a midcycle surge.</li><li>Interpret results with clinical history, medication or hormone treatment, and other requested endocrine results. This pair does not establish a specific reproductive or pituitary diagnosis by itself.</li></ul></div>`;
 }
 
 function buildLhPrlReportBody(test) {
@@ -9561,7 +9561,7 @@ function buildLhPrlReportBody(test) {
     ["Method / analyzer", field(["Method / Analyzer", "Method"])],
     ["Comments", field(["Comments", "Comment", "Remarks"])],
   ].filter(([, parameter]) => value(parameter));
-  return `<table class="results-table lh-prl-table" data-report-content="lh-prl"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GONADOTROPIN &amp; PROLACTIN ASSESSMENT - LH &amp; PRL</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum; interpret using laboratory-specific intervals</td></tr>${rows.map(([label, parameter, unit, range]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lh-prl-notes"><div class="report-note-heading">Interpretation :</div><ul><li>LH and prolactin are interpreted using the laboratory&rsquo;s sex-, age-, menstrual-phase-, pregnancy-, and physiologic-state-specific reference intervals where applicable.</li><li>In people who menstruate, LH varies with cycle timing. Prolactin can also be affected by pregnancy/lactation, medicines, stress, and collection conditions.</li><li>Interpret results with clinical history and other requested endocrine tests. This pair does not establish a specific reproductive or pituitary diagnosis by itself.</li></ul></div>`;
+  return `<table class="results-table lh-prl-table" data-report-content="lh-prl"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GONADOTROPIN &amp; PROLACTIN ASSESSMENT - LH &amp; PRL</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum; interpret using laboratory-specific intervals</td></tr>${rows.map(([label, parameter, unit, range]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lh-prl-notes"><div class="report-note-heading">Interpretation :</div><ul><li>LH and prolactin are interpreted using the laboratory&rsquo;s sex-, age-, menstrual-phase-, pregnancy-, and physiologic-state-specific reference intervals where applicable.</li><li>In people who menstruate, LH varies with cycle timing. Prolactin can also be affected by pregnancy/lactation, medicines, stress, and collection conditions.</li><li>Interpret results with clinical history and other requested endocrine tests. This pair does not establish a specific reproductive or pituitary diagnosis by itself.</li></ul></div>`;
 }
 
 function buildLeadLevelReportBody(test) {
@@ -9574,7 +9574,7 @@ function buildLeadLevelReportBody(test) {
     ["Method / analyzer", field(["Method / Analyzer", "Method"])],
     ["Comments", field(["Comments", "Comment", "Remarks"])],
   ].filter(([, parameter]) => value(parameter));
-  return `<table class="results-table lead-level-table" data-report-content="lead-level"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference / reporting note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>BLOOD LEAD (Pb) ASSESSMENT</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole Blood")}</td><td colspan="2">State collection method in the report</td></tr><tr><td><strong>Lead (Pb), Whole Blood</strong></td><td>${escapeHtml(value(lead) || "-")}</td><td>${escapeHtml(String(lead?.normal_range || "").trim() || "Report with specimen type; interpret using applicable laboratory and public-health guidance")}</td><td>${escapeHtml(String(lead?.unit || "").trim() || "µg/dL")}</td></tr>${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lead-level-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Any measurable blood lead result indicates lead exposure; interpret the result using the patient&rsquo;s age, specimen type, clinical context, and the laboratory&rsquo;s validated reporting limits and local public-health requirements.</li><li>Capillary samples can be affected by external contamination. A raised screening capillary result should be confirmed with a properly collected venous whole-blood sample in accordance with applicable guidance.</li><li>This result reflects recent or ongoing exposure and should be correlated with exposure assessment and appropriate clinical or public-health follow-up.</li></ul></div>`;
+  return `<table class="results-table lead-level-table" data-report-content="lead-level"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference / reporting note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>BLOOD LEAD (Pb) ASSESSMENT</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole Blood")}</td><td colspan="2">State collection method in the report</td></tr><tr><td><strong>Lead (Pb), Whole Blood</strong></td><td>${escapeHtml(value(lead) || "-")}</td><td>${escapeHtml(reportReference(lead, "Report with specimen type; interpret using applicable laboratory and public-health guidance"))}</td><td>${escapeHtml(String(lead?.unit || "").trim() || "µg/dL")}</td></tr>${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes lead-level-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Any measurable blood lead result indicates lead exposure; interpret the result using the patient&rsquo;s age, specimen type, clinical context, and the laboratory&rsquo;s validated reporting limits and local public-health requirements.</li><li>Capillary samples can be affected by external contamination. A raised screening capillary result should be confirmed with a properly collected venous whole-blood sample in accordance with applicable guidance.</li><li>This result reflects recent or ongoing exposure and should be correlated with exposure assessment and appropriate clinical or public-health follow-up.</li></ul></div>`;
 }
 
 function buildFemaleInfertilityProfileReportBody(test) {
@@ -9601,7 +9601,7 @@ function buildFemaleInfertilityProfileReportBody(test) {
     ["Method / analyzer", field(["Method / Analyzer", "Method"])],
     ["Comments", field(["Comments", "Comment"])],
   ].filter(([, parameter]) => value(parameter));
-  return `<table class="results-table female-infertility-profile-table" data-report-content="female-infertility-profile"><thead><tr><th style="width: 38%">Investigation</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Female infertility endocrine profile</td></tr>${groups.map(([heading, rows]) => `<tr class="thyroid-antibodies-section"><td colspan="4"><strong>${escapeHtml(heading)}</strong></td></tr>${rows.map(([label, parameter, defaultUnit, defaultRange]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || defaultRange)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes female-infertility-profile-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Interpret requested components with menstrual cycle day, age, clinical history, treatment or medication, pregnancy/lactation, and the laboratory&rsquo;s validated method and reference intervals.</li><li>Basal FSH and estradiol are conventionally interpreted together in the early follicular phase (days 2-4); AMH may be collected at any time in the cycle.</li><li>Ovarian reserve markers can guide treatment planning but do not by themselves confirm infertility or predict spontaneous conception.</li><li>Results do not assess tubal patency, uterine or ovarian anatomy, or partner factors. Correlate with the complete fertility evaluation where clinically indicated.</li></ul></div>`;
+  return `<table class="results-table female-infertility-profile-table" data-report-content="female-infertility-profile"><thead><tr><th style="width: 38%">Investigation</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Female infertility endocrine profile</td></tr>${groups.map(([heading, rows]) => `<tr class="thyroid-antibodies-section"><td colspan="4"><strong>${escapeHtml(heading)}</strong></td></tr>${rows.map(([label, parameter, defaultUnit, defaultRange]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, defaultRange))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes female-infertility-profile-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Interpret requested components with menstrual cycle day, age, clinical history, treatment or medication, pregnancy/lactation, and the laboratory&rsquo;s validated method and reference intervals.</li><li>Basal FSH and estradiol are conventionally interpreted together in the early follicular phase (days 2-4); AMH may be collected at any time in the cycle.</li><li>Ovarian reserve markers can guide treatment planning but do not by themselves confirm infertility or predict spontaneous conception.</li><li>Results do not assess tubal patency, uterine or ovarian anatomy, or partner factors. Correlate with the complete fertility evaluation where clinically indicated.</li></ul></div>`;
 }
 
 function buildFernTestReportBody(test) {
@@ -9618,7 +9618,7 @@ function buildFernTestReportBody(test) {
     ["Method / preparation", field(["Method / Preparation", "Method"]), ""],
     ["Comments", field(["Comments", "Comment"]), ""],
   ];
-  return `<table class="results-table fern-test-table" data-report-content="fern-test"><thead><tr><th style="width: 38%">Microscopy item</th><th style="width: 40%">Result / observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>CERVICAL MUCUS FERN TEST</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fern-test-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Ferning is a microscopic observation of a dried cervical-mucus specimen. Record the specimen source, collection conditions, cycle timing, and observed pattern exactly as performed.</li><li>Cervical mucus normally changes around ovulation, but collection technique, blood, semen, infection, lubricants, medicines, and cycle context can affect the finding.</li><li>This result is not a stand-alone confirmation of ovulation, fertility, infertility, or a cervical-factor diagnosis. Correlate with the clinical assessment and other requested investigations.</li></ul></div>`;
+  return `<table class="results-table fern-test-table" data-report-content="fern-test"><thead><tr><th style="width: 38%">Microscopy item</th><th style="width: 40%">Result / observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>CERVICAL MUCUS FERN TEST</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fern-test-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Ferning is a microscopic observation of a dried cervical-mucus specimen. Record the specimen source, collection conditions, cycle timing, and observed pattern exactly as performed.</li><li>Cervical mucus normally changes around ovulation, but collection technique, blood, semen, infection, lubricants, medicines, and cycle context can affect the finding.</li><li>This result is not a stand-alone confirmation of ovulation, fertility, infertility, or a cervical-factor diagnosis. Correlate with the clinical assessment and other requested investigations.</li></ul></div>`;
 }
 
 function buildWuchereriaBancroftiAntigenReportBody(test) {
@@ -9635,7 +9635,7 @@ function buildWuchereriaBancroftiAntigenReportBody(test) {
     ["Clinical details / indication", field(["Clinical Details / Indication", "Clinical Details"]), ""],
     ["Comments", field(["Comments", "Comment"]), ""],
   ];
-  return `<table class="results-table wuchereria-bancrofti-antigen-table" data-report-content="wuchereria-bancrofti-antigen"><thead><tr><th style="width: 38%">Assay element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>WUCHERERIA BANCROFTI ANTIGEN, EDTA WHOLE BLOOD</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes wuchereria-bancrofti-antigen-notes"><div class="report-note-heading">Interpretation :</div><ul><li>This qualitative immunoassay detects circulating <em>Wuchereria bancrofti</em> antigen in blood using the stated laboratory method. The report applies only to the analyte and assay used.</li><li>Unlike microfilaria microscopy, circulating filarial antigen may be detected from blood collected at any time of day. Do not infer a microscopy result, parasite count, species other than <em>W. bancrofti</em>, or treatment response from this antigen result alone.</li><li>Correlate with symptoms, exposure or endemic-area history, physical findings, and other parasitology testing where indicated. An invalid result requires repeat testing according to the assay instructions.</li></ul></div>`;
+  return `<table class="results-table wuchereria-bancrofti-antigen-table" data-report-content="wuchereria-bancrofti-antigen"><thead><tr><th style="width: 38%">Assay element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>WUCHERERIA BANCROFTI ANTIGEN, EDTA WHOLE BLOOD</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes wuchereria-bancrofti-antigen-notes"><div class="report-note-heading">Interpretation :</div><ul><li>This qualitative immunoassay detects circulating <em>Wuchereria bancrofti</em> antigen in blood using the stated laboratory method. The report applies only to the analyte and assay used.</li><li>Unlike microfilaria microscopy, circulating filarial antigen may be detected from blood collected at any time of day. Do not infer a microscopy result, parasite count, species other than <em>W. bancrofti</em>, or treatment response from this antigen result alone.</li><li>Correlate with symptoms, exposure or endemic-area history, physical findings, and other parasitology testing where indicated. An invalid result requires repeat testing according to the assay instructions.</li></ul></div>`;
 }
 
 function buildFilariaAntigenReportBody(test) {
@@ -9653,7 +9653,7 @@ function buildFilariaAntigenReportBody(test) {
     ["Clinical details / indication", field(["Clinical Details / Indication", "Clinical Details"]), ""],
     ["Comments", field(["Comments", "Comment"]), ""],
   ];
-  return `<table class="results-table filaria-antigen-table" data-report-content="filaria-antigen"><thead><tr><th style="width: 38%">Assay element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FILARIAL ANTIGEN, SERUM</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes filaria-antigen-notes"><div class="report-note-heading">Interpretation :</div><ul><li>This is a qualitative antigen result. Its target, specimen requirement, analytical limitations, and interpretation depend on the stated laboratory kit or method.</li><li>Do not assume species identification, parasite burden, microfilaria microscopy, or treatment response from a generic filarial-antigen result alone.</li><li>Correlate with symptoms, exposure or endemic-area history, physical findings, and other parasitology testing where clinically indicated. An invalid result requires repeat testing according to the assay instructions.</li></ul></div>`;
+  return `<table class="results-table filaria-antigen-table" data-report-content="filaria-antigen"><thead><tr><th style="width: 38%">Assay element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FILARIAL ANTIGEN, SERUM</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes filaria-antigen-notes"><div class="report-note-heading">Interpretation :</div><ul><li>This is a qualitative antigen result. Its target, specimen requirement, analytical limitations, and interpretation depend on the stated laboratory kit or method.</li><li>Do not assume species identification, parasite burden, microfilaria microscopy, or treatment response from a generic filarial-antigen result alone.</li><li>Correlate with symptoms, exposure or endemic-area history, physical findings, and other parasitology testing where clinically indicated. An invalid result requires repeat testing according to the assay instructions.</li></ul></div>`;
 }
 
 function buildFluidAspirationCytologyReportBody(test) {
@@ -9672,7 +9672,7 @@ function buildFluidAspirationCytologyReportBody(test) {
     ["Advice / correlation", field(["Advice / Correlation", "Advice", "Correlation"]), ""],
     ["Comments", field(["Comments", "Comment"]), ""],
   ];
-  return `<table class="results-table fluid-aspiration-cytology-table" data-report-content="fluid-aspiration-cytology"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FLUID ASPIRATION - CYTOLOGY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen type</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Body fluid")}</td><td>Qualitative cytology report</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fluid-aspiration-cytology-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>State the precise fluid type, collection site, specimen adequacy, preparation method, and observed cytomorphology. Do not use a generic fluid label when the site is known.</li><li>Adequacy and interpretation depend on cellularity, preservation, background material, and the clinical question. Record the reason when a specimen is unsatisfactory or limited.</li><li>Cytology is distinct from cell count, biochemistry, microbiology, and imaging. Report ancillary stains, cell-block, immunocytochemistry, microbiology, or molecular studies only when actually performed.</li><li>A negative or non-diagnostic fluid cytology result does not exclude disease outside the sampled material; correlate with the clinical, imaging, and other laboratory findings.</li></ul></div>`;
+  return `<table class="results-table fluid-aspiration-cytology-table" data-report-content="fluid-aspiration-cytology"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FLUID ASPIRATION - CYTOLOGY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen type</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Body fluid")}</td><td>Qualitative cytology report</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fluid-aspiration-cytology-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>State the precise fluid type, collection site, specimen adequacy, preparation method, and observed cytomorphology. Do not use a generic fluid label when the site is known.</li><li>Adequacy and interpretation depend on cellularity, preservation, background material, and the clinical question. Record the reason when a specimen is unsatisfactory or limited.</li><li>Cytology is distinct from cell count, biochemistry, microbiology, and imaging. Report ancillary stains, cell-block, immunocytochemistry, microbiology, or molecular studies only when actually performed.</li><li>A negative or non-diagnostic fluid cytology result does not exclude disease outside the sampled material; correlate with the clinical, imaging, and other laboratory findings.</li></ul></div>`;
 }
 
 function buildHbElectrophoresisReportBody(test) {
@@ -9694,7 +9694,7 @@ function buildHbElectrophoresisReportBody(test) {
     ["Transfusion history / date of last transfusion", field(["Transfusion History / Date of Last Transfusion", "Transfusion History", "Last Transfusion"])],
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"])],
   ];
-  return `<table class="results-table hb-electrophoresis-table" data-report-content="hb-electrophoresis"><thead><tr><th style="width: 38%">Hemoglobin fraction</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / comment</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEMOGLOBIN ELECTROPHORESIS / FRACTIONATION</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "EDTA whole blood")}</td><td colspan="2">Hemoglobin fraction analysis</td></tr>${fractions.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || "Laboratory-validated, age- and method-specific reference interval")}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || "%")}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hb-electrophoresis-notes"><div class="report-note-heading">Method and interpretation :</div><ul><li>Hemoglobin electrophoresis separates and quantifies hemoglobin fractions. Report the method or analyzer used, because fraction identification and quantitation are method dependent.</li><li>Use the laboratory&rsquo;s validated age-specific intervals; the expected fraction pattern differs between newborns, children, and adults.</li><li>Recent transfusion and some variants can affect the observed pattern. Interpret this report with the complete blood count, smear where available, clinical and family history, and confirmatory or molecular testing when indicated.</li><li>This report records the measured fraction pattern and laboratory interpretation. It must not assign a hemoglobinopathy diagnosis from an unreviewed result alone.</li></ul></div>`;
+  return `<table class="results-table hb-electrophoresis-table" data-report-content="hb-electrophoresis"><thead><tr><th style="width: 38%">Hemoglobin fraction</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / comment</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEMOGLOBIN ELECTROPHORESIS / FRACTIONATION</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "EDTA whole blood")}</td><td colspan="2">Hemoglobin fraction analysis</td></tr>${fractions.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated, age- and method-specific reference interval"))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || "%")}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hb-electrophoresis-notes"><div class="report-note-heading">Method and interpretation :</div><ul><li>Hemoglobin electrophoresis separates and quantifies hemoglobin fractions. Report the method or analyzer used, because fraction identification and quantitation are method dependent.</li><li>Use the laboratory&rsquo;s validated age-specific intervals; the expected fraction pattern differs between newborns, children, and adults.</li><li>Recent transfusion and some variants can affect the observed pattern. Interpret this report with the complete blood count, smear where available, clinical and family history, and confirmatory or molecular testing when indicated.</li><li>This report records the measured fraction pattern and laboratory interpretation. It must not assign a hemoglobinopathy diagnosis from an unreviewed result alone.</li></ul></div>`;
 }
 
 function buildFoetalHaemoglobinReportBody(test) {
@@ -9713,7 +9713,7 @@ function buildFoetalHaemoglobinReportBody(test) {
     ["Clinical details / transfusion history", field(["Clinical Details / Transfusion History", "Clinical Details", "Transfusion History"])],
     ["Comments", field(["Comments", "Comment"])],
   ].filter(([, parameter]) => value(parameter));
-  return `<table class="results-table foetal-haemoglobin-table" data-report-content="foetal-haemoglobin"><thead><tr><th style="width: 38%">Hemoglobin fraction</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FOETAL HAEMOGLOBIN (HbF) QUANTITATION</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(field(["Specimen", "Specimen Type"])) || String(test?.sample_type || "").trim() || "Whole blood")}</td><td colspan="2">Hemoglobin fraction analysis</td></tr>${rows.map(([label, parameter, defaultUnit, defaultRange]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || defaultRange)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.filter(([label]) => label !== "Specimen").map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes foetal-haemoglobin-notes"><div class="report-note-heading">Interpretation :</div><ul><li>HbF is strongly age-dependent, particularly in infancy. Use the laboratory&rsquo;s validated age-specific interval and record gestational age where relevant.</li><li>HbF quantitation may be performed by methods such as HPLC, capillary electrophoresis, or validated chemical techniques. The reported result and any fraction pattern apply only to the method used.</li><li>Interpret HbF together with the complete blood count, HbA2 and other hemoglobin fractions when measured, clinical history, transfusion status, and any haemoglobinopathy work-up. This isolated result does not identify every hemoglobin variant or establish a diagnosis by itself.</li></ul></div>`;
+  return `<table class="results-table foetal-haemoglobin-table" data-report-content="foetal-haemoglobin"><thead><tr><th style="width: 38%">Hemoglobin fraction</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FOETAL HAEMOGLOBIN (HbF) QUANTITATION</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(field(["Specimen", "Specimen Type"])) || String(test?.sample_type || "").trim() || "Whole blood")}</td><td colspan="2">Hemoglobin fraction analysis</td></tr>${rows.map(([label, parameter, defaultUnit, defaultRange]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, defaultRange))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.filter(([label]) => label !== "Specimen").map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter)).replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes foetal-haemoglobin-notes"><div class="report-note-heading">Interpretation :</div><ul><li>HbF is strongly age-dependent, particularly in infancy. Use the laboratory&rsquo;s validated age-specific interval and record gestational age where relevant.</li><li>HbF quantitation may be performed by methods such as HPLC, capillary electrophoresis, or validated chemical techniques. The reported result and any fraction pattern apply only to the method used.</li><li>Interpret HbF together with the complete blood count, HbA2 and other hemoglobin fractions when measured, clinical history, transfusion status, and any haemoglobinopathy work-up. This isolated result does not identify every hemoglobin variant or establish a diagnosis by itself.</li></ul></div>`;
 }
 
 function buildFoetalHaemoglobinByHplcReportBody(test) {
@@ -9733,7 +9733,7 @@ function buildFoetalHaemoglobinByHplcReportBody(test) {
     ["Clinical details / transfusion history", field(["Clinical Details / Transfusion History", "Transfusion History", "Clinical Details"])],
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"])],
   ];
-  return `<table class="results-table foetal-haemoglobin-hplc-table" data-report-content="foetal-haemoglobin-hplc"><thead><tr><th style="width: 38%">HPLC hemoglobin fraction</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / comment</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FOETAL HAEMOGLOBIN (HbF) BY HPLC</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Whole blood")}</td><td colspan="2">HPLC hemoglobin fraction analysis</td></tr>${rows.map(([label, parameter, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || "Laboratory-validated, age-specific reference interval")}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes foetal-haemoglobin-hplc-notes"><div class="report-note-heading">Method and interpretation :</div><ul><li>Fractions are reported from the HPLC method and program used by this laboratory. Do not compare values across methods without laboratory guidance.</li><li>HbF and other hemoglobin fractions are age-dependent. Apply the laboratory&rsquo;s validated age-specific interval and include age or gestational age where relevant.</li><li>Recent transfusion, sample quality, and co-eluting or variant peaks can affect fraction interpretation. Correlate with the blood count, clinical history, and any further hemoglobinopathy work-up.</li></ul></div>`;
+  return `<table class="results-table foetal-haemoglobin-hplc-table" data-report-content="foetal-haemoglobin-hplc"><thead><tr><th style="width: 38%">HPLC hemoglobin fraction</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / comment</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FOETAL HAEMOGLOBIN (HbF) BY HPLC</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Whole blood")}</td><td colspan="2">HPLC hemoglobin fraction analysis</td></tr>${rows.map(([label, parameter, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated, age-specific reference interval"))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes foetal-haemoglobin-hplc-notes"><div class="report-note-heading">Method and interpretation :</div><ul><li>Fractions are reported from the HPLC method and program used by this laboratory. Do not compare values across methods without laboratory guidance.</li><li>HbF and other hemoglobin fractions are age-dependent. Apply the laboratory&rsquo;s validated age-specific interval and include age or gestational age where relevant.</li><li>Recent transfusion, sample quality, and co-eluting or variant peaks can affect fraction interpretation. Correlate with the blood count, clinical history, and any further hemoglobinopathy work-up.</li></ul></div>`;
 }
 
 function buildFreeBetaHcgReportBody(test) {
@@ -9749,7 +9749,7 @@ function buildFreeBetaHcgReportBody(test) {
     ["Screening context / adjustment factors", field(["Screening Context / Adjustment Factors", "Adjustment Factors", "Screening Context"])],
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"])],
   ];
-  return `<table class="results-table free-beta-hcg-table" data-report-content="free-beta-hcg"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / interpretation</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE BETA hCG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Maternal serum screening marker when clinically requested</td></tr><tr><td><strong>Free Beta hCG</strong></td><td>${escapeHtml(value(freeBeta) || "-")}</td><td>${escapeHtml(String(freeBeta?.normal_range || "").trim() || "Laboratory-validated, gestational-age-specific reference interval")}</td><td>${escapeHtml(String(freeBeta?.unit || "").trim())}</td></tr><tr><td><strong>Multiple of Median (MoM), if calculated</strong></td><td>${escapeHtml(value(mom) || "-")}</td><td>${escapeHtml(String(mom?.normal_range || "").trim() || "Calculated only when the required screening information is available")}</td><td>${escapeHtml(String(mom?.unit || "").trim())}</td></tr>${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-beta-hcg-notes"><div class="report-note-heading">Screening note :</div><ul><li>Free beta hCG is interpreted using the laboratory&rsquo;s method- and gestational-age-specific data. Do not apply a universal numeric interval.</li><li>When used for antenatal screening, a MoM and chance calculation require the requested screening programme inputs; this isolated result is not a diagnostic result.</li><li>Correlate the result with the stated gestational age, clinical information, ultrasound findings, and other screening markers where applicable.</li></ul></div>`;
+  return `<table class="results-table free-beta-hcg-table" data-report-content="free-beta-hcg"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / interpretation</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE BETA hCG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Maternal serum screening marker when clinically requested</td></tr><tr><td><strong>Free Beta hCG</strong></td><td>${escapeHtml(value(freeBeta) || "-")}</td><td>${escapeHtml(reportReference(freeBeta, "Laboratory-validated, gestational-age-specific reference interval"))}</td><td>${escapeHtml(String(freeBeta?.unit || "").trim())}</td></tr><tr><td><strong>Multiple of Median (MoM), if calculated</strong></td><td>${escapeHtml(value(mom) || "-")}</td><td>${escapeHtml(reportReference(mom, "Calculated only when the required screening information is available"))}</td><td>${escapeHtml(String(mom?.unit || "").trim())}</td></tr>${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-beta-hcg-notes"><div class="report-note-heading">Screening note :</div><ul><li>Free beta hCG is interpreted using the laboratory&rsquo;s method- and gestational-age-specific data. Do not apply a universal numeric interval.</li><li>When used for antenatal screening, a MoM and chance calculation require the requested screening programme inputs; this isolated result is not a diagnostic result.</li><li>Correlate the result with the stated gestational age, clinical information, ultrasound findings, and other screening markers where applicable.</li></ul></div>`;
 }
 
 function buildFreeCholesterolReportBody(test) {
@@ -9771,7 +9771,7 @@ function buildFreeCholesterolReportBody(test) {
     ["Cholesteryl Esters, if measured", esters, "Report only if measured"],
     ["Free / Total Cholesterol Ratio, if calculated", ratio, "Calculated only when both components are available"],
   ];
-  return `<table class="results-table free-cholesterol-table" data-report-content="free-cholesterol"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE CHOLESTEROL (NON-ESTERIFIED)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Fraction-specific cholesterol measurement</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-cholesterol-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>Free cholesterol means non-esterified cholesterol. It is not interchangeable with the total cholesterol result in a routine lipid profile.</li><li>Use the laboratory&rsquo;s validated method-specific interval and unit. Total cholesterol, cholesteryl esters, and ratios must be reported only when actually measured or calculated.</li><li>Interpret this specialized fraction measurement with the clinical indication and other lipid results; it does not independently establish a diagnosis.</li></ul></div>`;
+  return `<table class="results-table free-cholesterol-table" data-report-content="free-cholesterol"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE CHOLESTEROL (NON-ESTERIFIED)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Fraction-specific cholesterol measurement</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-cholesterol-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>Free cholesterol means non-esterified cholesterol. It is not interchangeable with the total cholesterol result in a routine lipid profile.</li><li>Use the laboratory&rsquo;s validated method-specific interval and unit. Total cholesterol, cholesteryl esters, and ratios must be reported only when actually measured or calculated.</li><li>Interpret this specialized fraction measurement with the clinical indication and other lipid results; it does not independently establish a diagnosis.</li></ul></div>`;
 }
 
 function buildFreeEstradiolReportBody(test) {
@@ -9794,7 +9794,7 @@ function buildFreeEstradiolReportBody(test) {
     ["Total Estradiol (E2), if reported", total, "Report only if measured"],
     ["Sex Hormone-Binding Globulin (SHBG), if reported", shbg, "Report only if measured"],
   ];
-  return `<table class="results-table free-estradiol-table" data-report-content="free-estradiol"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE ESTRADIOL</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Free-fraction estradiol measurement</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-estradiol-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>Free estradiol is a fraction-specific measurement. Do not substitute it for total estradiol or compare values between methods without laboratory guidance.</li><li>Use the laboratory&rsquo;s validated age-, sex-, treatment-, cycle-, and method-specific interval where applicable.</li><li>Report total estradiol, free estradiol percentage, and SHBG only when provided by the performing method. Interpret the result with the clinical indication and relevant hormone measurements.</li></ul></div>`;
+  return `<table class="results-table free-estradiol-table" data-report-content="free-estradiol"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE ESTRADIOL</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Free-fraction estradiol measurement</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-estradiol-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>Free estradiol is a fraction-specific measurement. Do not substitute it for total estradiol or compare values between methods without laboratory guidance.</li><li>Use the laboratory&rsquo;s validated age-, sex-, treatment-, cycle-, and method-specific interval where applicable.</li><li>Report total estradiol, free estradiol percentage, and SHBG only when provided by the performing method. Interpret the result with the clinical indication and relevant hormone measurements.</li></ul></div>`;
 }
 
 function buildFreePsaReportBody(test) {
@@ -9816,7 +9816,7 @@ function buildFreePsaReportBody(test) {
     ["Free PSA / Total PSA Ratio, if calculated", ratio, "Calculated only when both PSA results are available from the same specimen", ""],
     ["Percent Free PSA, if calculated", percent, "Calculated only when both PSA results are available from the same specimen", "%"],
   ];
-  return `<table class="results-table free-psa-table" data-report-content="free-psa"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE PROSTATE-SPECIFIC ANTIGEN (FREE PSA)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Free and total PSA comparison when both are measured</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-psa-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Free PSA and total PSA should be measured on the same specimen using compatible methods before calculating a ratio or percent free PSA.</li><li>Apply the laboratory&rsquo;s assay-specific reference information. A free/total PSA result is an aid to clinical assessment, not a diagnostic result by itself.</li><li>Interpret serial results with the clinical history, examination, prior PSA measurements, treatments, and the requesting clinician&rsquo;s assessment.</li></ul></div>`;
+  return `<table class="results-table free-psa-table" data-report-content="free-psa"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE PROSTATE-SPECIFIC ANTIGEN (FREE PSA)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Free and total PSA comparison when both are measured</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-psa-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Free PSA and total PSA should be measured on the same specimen using compatible methods before calculating a ratio or percent free PSA.</li><li>Apply the laboratory&rsquo;s assay-specific reference information. A free/total PSA result is an aid to clinical assessment, not a diagnostic result by itself.</li><li>Interpret serial results with the clinical history, examination, prior PSA measurements, treatments, and the requesting clinician&rsquo;s assessment.</li></ul></div>`;
 }
 
 function buildFreeTestosteroneReportBody(test) {
@@ -9840,7 +9840,7 @@ function buildFreeTestosteroneReportBody(test) {
     ["Sex Hormone-Binding Globulin (SHBG), if measured", shbg, "Report only if measured"],
     ["Albumin, if used for calculation", albumin, "Report when used by the calculation"],
   ];
-  return `<table class="results-table free-testosterone-table" data-report-content="free-testosterone"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE TESTOSTERONE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Free testosterone measurement or calculation, as stated</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-testosterone-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>State whether free testosterone was directly measured or calculated. Results from different methods are not necessarily interchangeable.</li><li>When calculated, the result depends on the input measurements and calculation approach; total testosterone, SHBG, and albumin should be reported only when actually measured or used.</li><li>Use the laboratory&rsquo;s validated age-, sex-, treatment-, and method-specific interval. Interpret with the clinical history and other relevant hormone measurements.</li></ul></div>`;
+  return `<table class="results-table free-testosterone-table" data-report-content="free-testosterone"><thead><tr><th style="width: 38%">Analyte</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE TESTOSTERONE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(details[0][1]) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Free testosterone measurement or calculation, as stated</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}${details.slice(1).map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes free-testosterone-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>State whether free testosterone was directly measured or calculated. Results from different methods are not necessarily interchangeable.</li><li>When calculated, the result depends on the input measurements and calculation approach; total testosterone, SHBG, and albumin should be reported only when actually measured or used.</li><li>Use the laboratory&rsquo;s validated age-, sex-, treatment-, and method-specific interval. Interpret with the clinical history and other relevant hormone measurements.</li></ul></div>`;
 }
 
 function buildGastrinLevelReportBody(test) {
@@ -9858,7 +9858,7 @@ function buildGastrinLevelReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table gastrin-level-table" data-report-content="gastrin-level"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GASTRIN, SERUM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Fasting serum specimen, unless collection conditions are stated otherwise</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes gastrin-level-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret gastrin only with documented fasting status and the laboratory&rsquo;s validated assay-specific reference interval.</li><li>Acid-suppression medicines, especially proton-pump inhibitors, can increase serum gastrin and must be considered before interpreting an elevation.</li><li>An isolated gastrin result does not establish a cause of hypergastrinaemia or a diagnosis; correlate with gastric acid status, clinical history, and further testing when indicated.</li></ul></div>`;
+  return `<table class="results-table gastrin-level-table" data-report-content="gastrin-level"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GASTRIN, SERUM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Fasting serum specimen, unless collection conditions are stated otherwise</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes gastrin-level-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret gastrin only with documented fasting status and the laboratory&rsquo;s validated assay-specific reference interval.</li><li>Acid-suppression medicines, especially proton-pump inhibitors, can increase serum gastrin and must be considered before interpreting an elevation.</li><li>An isolated gastrin result does not establish a cause of hypergastrinaemia or a diagnosis; correlate with gastric acid status, clinical history, and further testing when indicated.</li></ul></div>`;
 }
 
 function buildRandomGlucoseReportBody(test) {
@@ -9874,7 +9874,7 @@ function buildRandomGlucoseReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table random-glucose-table" data-report-content="random-glucose"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>RANDOM PLASMA GLUCOSE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Specify laboratory-validated specimen")}</td><td colspan="2">Random collection; fasting is not required</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes random-glucose-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Random glucose is collected without a required fasting interval; record the meal context when it is available.</li><li>Interpret the result with the laboratory&rsquo;s validated assay-specific reference interval, collection conditions, and clinical setting. Do not infer fasting or postprandial status from this result.</li><li>An isolated random glucose result does not establish diabetes; when findings are not unequivocal, confirmatory testing is required.</li></ul></div>`;
+  return `<table class="results-table random-glucose-table" data-report-content="random-glucose"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>RANDOM PLASMA GLUCOSE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Specify laboratory-validated specimen")}</td><td colspan="2">Random collection; fasting is not required</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes random-glucose-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Random glucose is collected without a required fasting interval; record the meal context when it is available.</li><li>Interpret the result with the laboratory&rsquo;s validated assay-specific reference interval, collection conditions, and clinical setting. Do not infer fasting or postprandial status from this result.</li><li>An isolated random glucose result does not establish diabetes; when findings are not unequivocal, confirmatory testing is required.</li></ul></div>`;
 }
 
 function buildGlucoseToleranceTestReportBody(test) {
@@ -9895,7 +9895,7 @@ function buildGlucoseToleranceTestReportBody(test) {
     ["Pregnancy / clinical context, if applicable", field(["Pregnancy / Clinical Context, if applicable", "Pregnancy Status", "Clinical Context"])],
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"])],
   ];
-  return `<table class="results-table glucose-tolerance-test-table" data-report-content="glucose-tolerance-test"><thead><tr><th style="width: 38%">Timepoint / report element</th><th style="width: 22%">Glucose result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GLUCOSE TOLERANCE TEST (GTT)</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || "mg/dL")}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || (label === "Specimen" ? String(test?.sample_type || "").trim() || "Specify laboratory-validated specimen" : "-")).replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes glucose-tolerance-test-notes"><div class="report-note-heading">Protocol note :</div><ul><li>Record the actual glucose load, fasting duration, sample timepoints, and specimen type. GTT protocols differ by clinical indication, pregnancy status, and local laboratory practice.</li><li>Only timepoints actually collected should be reported. Do not create an intermediate result or apply a reference limit intended for a different protocol.</li><li>Interpret the complete, documented study using the laboratory&rsquo;s validated protocol-specific criteria. In the absence of unequivocal hyperglycaemia, diagnostic findings generally require clinical confirmation.</li></ul></div>`;
+  return `<table class="results-table glucose-tolerance-test-table" data-report-content="glucose-tolerance-test"><thead><tr><th style="width: 38%">Timepoint / report element</th><th style="width: 22%">Glucose result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GLUCOSE TOLERANCE TEST (GTT)</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || "mg/dL")}</td></tr>`).join("")}${details.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${escapeHtml(value(parameter) || (label === "Specimen" ? String(test?.sample_type || "").trim() || "Specify laboratory-validated specimen" : "-")).replace(/\n/g, "<br />")}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes glucose-tolerance-test-notes"><div class="report-note-heading">Protocol note :</div><ul><li>Record the actual glucose load, fasting duration, sample timepoints, and specimen type. GTT protocols differ by clinical indication, pregnancy status, and local laboratory practice.</li><li>Only timepoints actually collected should be reported. Do not create an intermediate result or apply a reference limit intended for a different protocol.</li><li>Interpret the complete, documented study using the laboratory&rsquo;s validated protocol-specific criteria. In the absence of unequivocal hyperglycaemia, diagnostic findings generally require clinical confirmation.</li></ul></div>`;
 }
 
 function buildGrowthHormoneReportBody(test) {
@@ -9912,7 +9912,7 @@ function buildGrowthHormoneReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table growth-hormone-table" data-report-content="growth-hormone"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GROWTH HORMONE (GH)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum, unless another specimen is specifically validated and stated</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes growth-hormone-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Apply the laboratory&rsquo;s validated age-, sex-, and method-specific reference interval. Results from different GH assays may not be interchangeable.</li><li>GH secretion is pulsatile, so an isolated measurement has limited diagnostic value and must be interpreted with the clinical setting and related endocrine testing.</li><li>Do not infer growth hormone excess or deficiency from this standalone measurement. Dynamic stimulation or suppression testing must be reported as a separately documented protocol.</li></ul></div>`;
+  return `<table class="results-table growth-hormone-table" data-report-content="growth-hormone"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GROWTH HORMONE (GH)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum, unless another specimen is specifically validated and stated</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes growth-hormone-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Apply the laboratory&rsquo;s validated age-, sex-, and method-specific reference interval. Results from different GH assays may not be interchangeable.</li><li>GH secretion is pulsatile, so an isolated measurement has limited diagnostic value and must be interpreted with the clinical setting and related endocrine testing.</li><li>Do not infer growth hormone excess or deficiency from this standalone measurement. Dynamic stimulation or suppression testing must be reported as a separately documented protocol.</li></ul></div>`;
 }
 
 function buildGhFastingGlucoseReportBody(test) {
@@ -9929,7 +9929,7 @@ function buildGhFastingGlucoseReportBody(test) {
     ["Clinical context / indication", field(["Clinical Context / Indication", "Clinical Context", "Indication"]), "Clinical information supplied with the request", ""],
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
-  return `<table class="results-table gh-fasting-glucose-table" data-report-content="gh-fasting-glucose"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GROWTH HORMONE (GH) WITH FASTING GLUCOSE</strong></td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes gh-fasting-glucose-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Fasting glucose and fasting GH are separate measurements with their own specimen requirements and laboratory-specific reference intervals.</li><li>GH secretion is pulsatile; a single fasting GH value has limited diagnostic value and should be interpreted with the clinical setting and any appropriate dynamic testing.</li><li>This format is not a glucose-suppression series. Do not infer a post-glucose GH response without separately documented timed samples.</li></ul></div>`;
+  return `<table class="results-table gh-fasting-glucose-table" data-report-content="gh-fasting-glucose"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GROWTH HORMONE (GH) WITH FASTING GLUCOSE</strong></td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes gh-fasting-glucose-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Fasting glucose and fasting GH are separate measurements with their own specimen requirements and laboratory-specific reference intervals.</li><li>GH secretion is pulsatile; a single fasting GH value has limited diagnostic value and should be interpreted with the clinical setting and any appropriate dynamic testing.</li><li>This format is not a glucose-suppression series. Do not infer a post-glucose GH response without separately documented timed samples.</li></ul></div>`;
 }
 
 function buildGh90MinutesAfterGlucoseReportBody(test) {
@@ -9947,7 +9947,7 @@ function buildGh90MinutesAfterGlucoseReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table gh-90-glucose-table" data-report-content="gh-90-glucose"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GROWTH HORMONE (GH) - 90 MINUTES AFTER GLUCOSE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Timed serum specimen from the documented glucose-suppression protocol</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes gh-90-glucose-notes"><div class="report-note-heading">Protocol note :</div><ul><li>This is a timed component of a glucose-suppression study. Verify the documented glucose load, fasting state, collection timepoint, and assay method before interpretation.</li><li>The 90-minute GH value should be interpreted with the complete suppression series and clinical context; it is not a diagnostic result by itself.</li><li>Use the laboratory&rsquo;s validated assay- and protocol-specific decision limits. Do not apply a cut-off from a different GH method or protocol.</li></ul></div>`;
+  return `<table class="results-table gh-90-glucose-table" data-report-content="gh-90-glucose"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GROWTH HORMONE (GH) - 90 MINUTES AFTER GLUCOSE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Timed serum specimen from the documented glucose-suppression protocol</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes gh-90-glucose-notes"><div class="report-note-heading">Protocol note :</div><ul><li>This is a timed component of a glucose-suppression study. Verify the documented glucose load, fasting state, collection timepoint, and assay method before interpretation.</li><li>The 90-minute GH value should be interpreted with the complete suppression series and clinical context; it is not a diagnostic result by itself.</li><li>Use the laboratory&rsquo;s validated assay- and protocol-specific decision limits. Do not apply a cut-off from a different GH method or protocol.</li></ul></div>`;
 }
 
 function buildGad65AntibodyReportBody(test) {
@@ -9964,7 +9964,7 @@ function buildGad65AntibodyReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table gad65-antibody-table" data-report-content="gad65-antibody"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>GLUTAMIC ACID DECARBOXYLASE 65 (GAD65) ANTIBODY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td>Serum, unless another specimen is specifically validated and stated</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes gad65-antibody-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Use the laboratory&rsquo;s validated method-specific unit, analytical cut-off, and reference interval. Results from different assay platforms are not necessarily interchangeable.</li><li>A GAD65 antibody result is one component of clinical and laboratory assessment; it must not be used alone to assign a diabetes subtype, neurologic syndrome, or other diagnosis.</li><li>When clinically indicated, interpret with the requesting clinician&rsquo;s history and any separately ordered islet or neurologic autoantibody tests.</li></ul></div>`;
+  return `<table class="results-table gad65-antibody-table" data-report-content="gad65-antibody"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>GLUTAMIC ACID DECARBOXYLASE 65 (GAD65) ANTIBODY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td>Serum, unless another specimen is specifically validated and stated</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes gad65-antibody-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Use the laboratory&rsquo;s validated method-specific unit, analytical cut-off, and reference interval. Results from different assay platforms are not necessarily interchangeable.</li><li>A GAD65 antibody result is one component of clinical and laboratory assessment; it must not be used alone to assign a diabetes subtype, neurologic syndrome, or other diagnosis.</li><li>When clinically indicated, interpret with the requesting clinician&rsquo;s history and any separately ordered islet or neurologic autoantibody tests.</li></ul></div>`;
 }
 
 function buildFungusCultureReportBody(test) {
@@ -9981,7 +9981,7 @@ function buildFungusCultureReportBody(test) {
     ["Comments / clinical correlation", field(["Comments / Clinical Correlation", "Comments", "Comment", "Clinical Correlation"]), ""],
   ];
   const specimen = field(["Specimen / Collection Site", "Specimen", "Collection Site", "Source"]);
-  return `<table class="results-table fungus-culture-table" data-report-content="fungus-culture"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FUNGUS CULTURE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen / collection site</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Specify specimen / collection site")}</td><td>Site-specific mycology culture</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fungus-culture-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>Record the precise specimen and collection site. Culture, direct microscopy, identification, and antifungal susceptibility are separate steps and must be reported only when performed.</li><li>A culture report may be preliminary while incubation or organism work-up continues. Do not substitute a preliminary observation for a final culture result.</li><li>Recovered fungi may represent infection, colonization, or contamination depending on the specimen and clinical setting; correlate with the clinical assessment and other laboratory findings.</li></ul></div>`;
+  return `<table class="results-table fungus-culture-table" data-report-content="fungus-culture"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FUNGUS CULTURE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen / collection site</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Specify specimen / collection site")}</td><td>Site-specific mycology culture</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fungus-culture-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>Record the precise specimen and collection site. Culture, direct microscopy, identification, and antifungal susceptibility are separate steps and must be reported only when performed.</li><li>A culture report may be preliminary while incubation or organism work-up continues. Do not substitute a preliminary observation for a final culture result.</li><li>Recovered fungi may represent infection, colonization, or contamination depending on the specimen and clinical setting; correlate with the clinical assessment and other laboratory findings.</li></ul></div>`;
 }
 
 function buildFungusCultureSensitivityReportBody(test) {
@@ -9999,21 +9999,21 @@ function buildFungusCultureSensitivityReportBody(test) {
     ["Comments / clinical correlation", field(["Comments / Clinical Correlation", "Comments", "Comment", "Clinical Correlation"]), ""],
   ];
   const specimen = field(["Specimen / Collection Site", "Specimen", "Collection Site", "Source"]);
-  return `<table class="results-table fungus-culture-sensitivity-table" data-report-content="fungus-culture-sensitivity"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FUNGUS CULTURE &amp; ANTIFUNGAL SUSCEPTIBILITY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen / collection site</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Specify specimen / collection site")}</td><td>Site-specific mycology culture and susceptibility, if performed</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fungus-culture-sensitivity-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>Antifungal susceptibility is not interchangeable with antibacterial drug sensitivity. Report the tested agent, MIC or category, method, and interpretation only when testing has been performed.</li><li>Culture status, organism identification, and susceptibility may finalize at different times. Preserve the report stage and do not infer susceptibility from organism identification alone.</li><li>Recovered fungi may represent infection, colonization, or contamination depending on the specimen and clinical setting; correlate with the clinical assessment and other laboratory findings.</li></ul></div>`;
+  return `<table class="results-table fungus-culture-sensitivity-table" data-report-content="fungus-culture-sensitivity"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Observation</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FUNGUS CULTURE &amp; ANTIFUNGAL SUSCEPTIBILITY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen / collection site</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Specify specimen / collection site")}</td><td>Site-specific mycology culture and susceptibility, if performed</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes fungus-culture-sensitivity-notes"><div class="report-note-heading">Laboratory note :</div><ul><li>Antifungal susceptibility is not interchangeable with antibacterial drug sensitivity. Report the tested agent, MIC or category, method, and interpretation only when testing has been performed.</li><li>Culture status, organism identification, and susceptibility may finalize at different times. Preserve the report stage and do not infer susceptibility from organism identification alone.</li><li>Recovered fungi may represent infection, colonization, or contamination depending on the specimen and clinical setting; correlate with the clinical assessment and other laboratory findings.</li></ul></div>`;
 }
 
 function buildFactorIiMutationReportBody(test) {
   const field = (aliases) => findReportParameter(test, aliases) || {};
   const value = (parameter) => String(parameter?.value ?? "").trim();
   const rows = [["Target variant / assay", field(["Target Variant / Assay", "Target Variant"]), "Laboratory-validated assay target"], ["Genotype result", field(["Genotype Result", "Result"]), "Detected / Not detected / Indeterminate"], ["Zygosity", field(["Zygosity"]), ""], ["Method / platform", field(["Method / Platform", "Method"]), ""], ["Interpretation", field(["Interpretation"]), ""], ["Test limitations", field(["Test Limitations", "Limitations"]), ""], ["Comments / genetic counselling", field(["Comments / Genetic Counselling", "Comments"]), ""]];
-  return `<table class="results-table factor-ii-mutation-table" data-report-content="factor-ii-mutation"><thead><tr><th style="width: 35%">Report element</th><th style="width: 43%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FACTOR II (PROTHROMBIN) MUTATION ANALYSIS</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole blood")}</td><td>Molecular genetic test</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes factor-ii-mutation-notes"><div class="report-note-heading">Laboratory note :</div><p>This targeted molecular result applies only to the variant(s) and method reported. It does not assess every inherited or acquired cause of thrombosis and should be interpreted with clinical history and genetic counselling where appropriate.</p></div>`;
+  return `<table class="results-table factor-ii-mutation-table" data-report-content="factor-ii-mutation"><thead><tr><th style="width: 35%">Report element</th><th style="width: 43%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FACTOR II (PROTHROMBIN) MUTATION ANALYSIS</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Whole blood")}</td><td>Molecular genetic test</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes factor-ii-mutation-notes"><div class="report-note-heading">Laboratory note :</div><p>This targeted molecular result applies only to the variant(s) and method reported. It does not assess every inherited or acquired cause of thrombosis and should be interpreted with clinical history and genetic counselling where appropriate.</p></div>`;
 }
 
 function buildFactorViiiImmunodepletedReportBody(test) {
   const field = (aliases) => findReportParameter(test, aliases) || {};
   const value = (parameter) => String(parameter?.value ?? "").trim();
   const rows = [["Assay / immunodepletion protocol", field(["Assay / Immunodepletion Protocol", "Assay", "Protocol"]), ""], ["Factor VIII activity (FVIII:C)", field(["Factor VIII Activity (FVIII:C)", "FVIII:C", "Factor VIII Activity"]), "Laboratory-validated assay reference interval"], ["Immunodepleted plasma / control result", field(["Immunodepleted Plasma / Control Result", "Control Result"]), ""], ["Inhibitor screen / mixing study result", field(["Inhibitor Screen / Mixing Study Result", "Inhibitor Screen"]), ""], ["Factor VIII inhibitor titre", field(["Factor VIII Inhibitor Titre", "Bethesda Titre"]), "Laboratory-validated assay interpretation"], ["Interpretation", field(["Interpretation"]), ""], ["Method / analyzer", field(["Method / Analyzer", "Method"]), ""], ["Comments", field(["Comments", "Comment"]), ""]];
-  return `<table class="results-table factor-viii-immunodepleted-table" data-report-content="factor-viii-immunodepleted"><thead><tr><th style="width: 38%">Assay element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FACTOR VIII IMMUNODEPLETION ASSAY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Citrated plasma")}</td><td>Specialized coagulation assay</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes factor-viii-immunodepleted-notes"><div class="report-note-heading">Laboratory note :</div><p>Interpret this specialized assay only with the laboratory&rsquo;s validated method, controls, and clinical coagulation history. It is not interchangeable with a routine Factor VIII activity result or a complete inhibitor evaluation.</p></div>`;
+  return `<table class="results-table factor-viii-immunodepleted-table" data-report-content="factor-viii-immunodepleted"><thead><tr><th style="width: 38%">Assay element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>FACTOR VIII IMMUNODEPLETION ASSAY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Citrated plasma")}</td><td>Specialized coagulation assay</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes factor-viii-immunodepleted-notes"><div class="report-note-heading">Laboratory note :</div><p>Interpret this specialized assay only with the laboratory&rsquo;s validated method, controls, and clinical coagulation history. It is not interchangeable with a routine Factor VIII activity result or a complete inhibitor evaluation.</p></div>`;
 }
 
 function buildPrealbuminReportBody(test) {
@@ -10149,7 +10149,7 @@ function buildUrineProteinCreatinineRatioReportBody(test) {
   const rows = definitions.map((definition) => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : definition.unit;
     const status = getReferenceStatus(value, range);
     const showStatus = status && status.label !== "Normal";
@@ -10214,8 +10214,8 @@ function buildAlbuminCreatinineRatioReportBody(test) {
   const ratioValue = displayValue(ratio.value);
   const category = getAlbuminCreatinineRatioCategory(ratioValue);
   const rows = [
-    { label: "Urine Albumin", value: displayValue(albumin.value), range: albumin.normal_range || "-", unit: albumin.unit || "mg/L" },
-    { label: "Urine Creatinine", value: displayValue(creatinine.value), range: creatinine.normal_range || "-", unit: creatinine.unit || "mg/dL" },
+    { label: "Urine Albumin", value: displayValue(albumin.value), range: reportReference(albumin, "-"), unit: albumin.unit || "mg/L" },
+    { label: "Urine Creatinine", value: displayValue(creatinine.value), range: reportReference(creatinine, "-"), unit: creatinine.unit || "mg/dL" },
   ].map((definition) => `
     <tr>
       <td>${escapeHtml(definition.label)}</td>
@@ -10307,7 +10307,7 @@ function buildFastingPostPrandialBloodSugarReportBody(test) {
   const row = (label, parameter, defaultRange, statusForValue) => {
     const result = value(parameter);
     const status = result === "-" ? null : statusForValue(result, parameter);
-    return `<tr><td><strong>${escapeHtml(label)}</strong><div class="lipid-method">Hexokinase / laboratory-validated glucose method</div></td><td><span class="${status?.className || ""}">${escapeHtml(result)}</span>${status ? ` <span class="single-analyte-status ${status.className}">${escapeHtml(status.label)}</span>` : ""}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || defaultRange)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || "mg/dL")}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong><div class="lipid-method">Hexokinase / laboratory-validated glucose method</div></td><td><span class="${status?.className || ""}">${escapeHtml(result)}</span>${status ? ` <span class="single-analyte-status ${status.className}">${escapeHtml(status.label)}</span>` : ""}</td><td>${escapeHtml(reportReference(parameter, defaultRange))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || "mg/dL")}</td></tr>`;
   };
 
   return `<table class="results-table fasting-postprandial-glucose-table" data-report-content="fasting-postprandial-glucose"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result</th><th style="width:28%">Reference interval</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FASTING &amp; POSTPRANDIAL BLOOD GLUCOSE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Plasma")}</td><td colspan="2">Fasting sample and 2-hour post-meal sample</td></tr>${row("Glucose, Fasting, Plasma", fasting, "70.00 - 100.00", getFastingPlasmaGlucoseStatus)}${row("Glucose, Post Prandial, 2 Hours, Plasma", postPrandial, "100.00 - 140.00", getPostPrandialGlucoseStatus)}</tbody></table><div class="single-analyte-notes report-template-notes fasting-postprandial-glucose-notes"><div class="report-note-heading">Collection and interpretation note :</div><ul><li>For the fasting result, document at least 8 hours without caloric intake unless the laboratory&rsquo;s validated protocol specifies otherwise.</li><li>Collect the postprandial specimen at the documented interval, commonly 2 hours after the start of the meal. Clearly label both collection times.</li><li>Interpret the two values with the laboratory&rsquo;s validated intervals and the clinical context. A routine post-meal glucose result is not interchangeable with a formal oral glucose tolerance test, and diagnosis requires appropriate clinical confirmation.</li></ul></div>`;
@@ -10396,7 +10396,7 @@ function buildUrineInorganicPhosphorusReportBody(test) {
     ["Fractional Excretion of Phosphate, if calculated", fractionalExcretion, "Use the laboratory&rsquo;s validated calculation and concurrent urine/serum values", "%"],
   ];
 
-  return `<table class="results-table urine-inorganic-phosphorus-table" data-report-content="urine-inorganic-phosphorus"><thead><tr><th style="width:40%">Investigation</th><th style="width:25%">Result</th><th style="width:22%">Reference value / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>INORGANIC PHOSPHORUS - URINE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen / Collection Type</strong></td><td>${escapeHtml(value(collectionType) === "-" ? String(test?.sample_type || "").trim() || "Urine" : value(collectionType))}</td><td colspan="2">24-hour collection preferred for excretion assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}<tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes urine-inorganic-phosphorus-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Urinary phosphorus excretion depends on collection type, renal handling, diet, medication, and the clinical setting.</li><li>A timed 24-hour urine collection is preferred when urinary phosphorus excretion is being assessed; random urine results require collection context and may be interpreted with urine creatinine.</li><li>Interpret urinary phosphorus together with concurrent serum phosphorus and renal function when clinically indicated.</li></ul></div>`;
+  return `<table class="results-table urine-inorganic-phosphorus-table" data-report-content="urine-inorganic-phosphorus"><thead><tr><th style="width:40%">Investigation</th><th style="width:25%">Result</th><th style="width:22%">Reference value / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>INORGANIC PHOSPHORUS - URINE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen / Collection Type</strong></td><td>${escapeHtml(value(collectionType) === "-" ? String(test?.sample_type || "").trim() || "Urine" : value(collectionType))}</td><td colspan="2">24-hour collection preferred for excretion assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}<tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes urine-inorganic-phosphorus-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Urinary phosphorus excretion depends on collection type, renal handling, diet, medication, and the clinical setting.</li><li>A timed 24-hour urine collection is preferred when urinary phosphorus excretion is being assessed; random urine results require collection context and may be interpreted with urine creatinine.</li><li>Interpret urinary phosphorus together with concurrent serum phosphorus and renal function when clinically indicated.</li></ul></div>`;
 }
 
 function buildAlkalinePhosphataseReportBody(test) {
@@ -10691,7 +10691,7 @@ function buildAutoimmuneProfileReportBody(test) {
   const analyteRows = analytes.map(definition => {
     const parameter = getParameter(definition.aliases);
     const value = String(parameter.value ?? "").trim() || "-";
-    const range = parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : definition.range;
+    const range = reportReference(parameter, definition.range, "N/A");
     const unit = parameter.unit && parameter.unit !== "N/A" ? parameter.unit : definition.unit;
     return `
       <tr>
@@ -10926,6 +10926,42 @@ function buildAfbCultureSensitivityReportBody(test) {
   `;
 }
 
+function buildUrineCultureBody(test, format) {
+  const fields = new Map(test.parameters.map(row => [row.parameter_name, row]));
+  const visible = name => ![0, false].includes(fields.get(name)?.include_in_report);
+  const value = name => {
+    const row = fields.get(name);
+    if (!visible(name)) return "";
+    const text = escapeHtml(String(row?.value ?? "").trim()).replace(/\r?\n/g, "<br />");
+    return row?.value_bold ? `<strong>${text}</strong>` : text;
+  };
+  const detail = (label, text) => text
+    ? `<div class="cs-detail"><b>${label}</b><span>${text}</span></div>` : "";
+  const specimen = detail("Specimen", value("Specimen"));
+  if (format === "No growth") {
+    return `<div class="cs-findings" data-report-content="urine-cs-no-growth">${specimen}
+      <p class="cs-impression">${value("Impression")}</p>
+      <p class="cs-note">Please Correlate With Clinical Condition</p></div>`;
+  }
+  const organism = value("Organism Isolated");
+  const method = value("Culture Method");
+  const count = value("Colony Count");
+  const columns = urineCulture.columns.map(column => column.filter(visible));
+  const cell = name => name ? `<td>${escapeHtml(name)}</td><td>${value(name)}</td>` : '<td></td><td></td>';
+  const rows = Array.from({ length: Math.max(...columns.map(column => column.length)) },
+    (_, i) => `<tr>${cell(columns[0][i])}${cell(columns[1][i])}</tr>`).join("");
+  return `
+    <div class="cs-findings" data-report-content="urine-cs-growth">
+      ${specimen}
+      ${detail("Impression", organism && `Culture shows the growth of <b><u>${organism}</u></b>${method ? ' on ' + method : ''}.`)}
+      ${detail("Colony Count", count && `Colony count is <b>${count}</b>`)}
+    </div>
+    ${rows ? `<table class="cs-sensitivity">
+      <thead><tr><th>Antibiotic</th><th>Sensitivity</th><th>Antibiotic</th><th>Sensitivity</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table><div class="cs-note">${escapeHtml(urineCulture.legend)}</div>` : ""}`;
+}
+
 function buildCultureReportBody(test, { cultureName, aliases }) {
   const field = names => (test?.parameters || []).find(parameter =>
     names.map(normalizeParameterName).includes(normalizeParameterName(parameter.parameter_name))) || {};
@@ -10938,12 +10974,12 @@ function buildCultureReportBody(test, { cultureName, aliases }) {
   const hiddenNames = [...aliases, "Comments", "Comment", "Remarks", "Method / Analyzer", "Method / Reagent", "Culture Method", "Method"].map(normalizeParameterName);
   const extraRows = (test?.parameters || []).filter(parameter =>
     !hiddenNames.includes(normalizeParameterName(parameter.parameter_name)) && String(parameter.value ?? "").trim()
-  ).map(parameter => `<tr><td>${escapeHtml(parameter.parameter_name)}</td><td>${narrative(parameter.value)}</td><td>${narrative(parameter.normal_range)}</td><td>${narrative(parameter.unit)}</td></tr>`).join("");
+  ).map(parameter => `<tr><td>${escapeHtml(parameter.parameter_name)}</td><td>${narrative(parameter.value)}</td><td>${escapeHtml(reportReference(parameter, "-")).replace(/\r?\n/g, "<br />")}</td><td>${narrative(parameter.unit)}</td></tr>`).join("");
 
   return `
     <table class="results-table culture-table">
       <thead><tr><th style="width: 38%">Investigation</th><th style="width: 25%">Result</th><th style="width: 25%">Reference Value</th><th style="width: 12%">Unit</th></tr></thead>
-      <tbody><tr><td><strong>${escapeHtml(cultureName)}</strong>${methodText ? `<div class="single-analyte-method">${narrative(methodText)}</div>` : ""}</td><td><span class="${status?.className || ""}">${narrative(result.value)}</span></td><td>${escapeHtml(String(result.normal_range || "").trim() || "No significant growth")}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr>${extraRows}</tbody>
+      <tbody><tr><td><strong>${escapeHtml(cultureName)}</strong>${methodText ? `<div class="single-analyte-method">${narrative(methodText)}</div>` : ""}</td><td><span class="${status?.className || ""}">${narrative(result.value)}</span></td><td>${escapeHtml(reportReference(result, "No significant growth"))}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr>${extraRows}</tbody>
     </table>
     <div class="single-analyte-notes culture-notes"><div class="report-note-heading">Comments:</div><p>${narrative(comments.value)}</p></div>
   `;
@@ -11071,7 +11107,7 @@ function buildPrenatalMarkerReportBody(test, type) {
   const rows = parameters.map((definition) => {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const value = parameter.value || "-";
-    const range = parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : "";
+    const range = reportReference(parameter, "", "N/A");
     const unit = parameter.unit && parameter.unit !== "N/A" ? parameter.unit : definition.unit;
     return `<tr><td><strong>${definition.label}</strong><div class="single-analyte-method">CLIA</div></td><td>${escapeHtml(value)}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr>`;
   }).join("");
@@ -11472,9 +11508,7 @@ function buildBloodAllergyReportBody(test) {
   const reportedClass = findReportParameter(test, ["Reported Class", "IgE Class", "Class"]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks", "Clinical Interpretation"]) || {};
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A"
-    ? result.normal_range
-    : "Class 0 / < 0.10 per allergen";
+  const range = reportReference(result, "Class 0 / < 0.10 per allergen", "N/A");
   const numericValue = Number(value.replace(/,/g, ""));
   const unit = value === "-" || Number.isFinite(numericValue)
     ? (result.unit && result.unit !== "N/A" ? result.unit : "kUA/L")
@@ -11595,7 +11629,7 @@ function buildBodyFluidCultureSensitivityReportBody(test) {
   const textValue = parameter => String(parameter?.value ?? "").trim();
   const multiline = parameter => escapeHtml(textValue(parameter) || "-").replace(/\r?\n/g, "<br />");
   const cultureValue = textValue(cultureResult) || "-";
-  const status = getReferenceStatus(cultureValue, cultureResult.normal_range || "No growth");
+  const status = getReferenceStatus(cultureValue, reportReference(cultureResult, "No growth"));
 
   return `
     <table class="results-table culture-table body-fluid-culture-table">
@@ -11642,7 +11676,7 @@ function buildJointFluidProteinReportBody(test) {
   const pairedSerum = field(["Paired Serum Total Protein, if measured", "Paired Serum Total Protein", "Serum Total Protein"]);
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Interpretation / Comments", "Comments", "Comment", "Remarks"]);
-  const range = String(protein?.normal_range || "").trim() || "Laboratory-validated joint-fluid interval or interpretive comment";
+  const range = reportReference(protein, "Laboratory-validated joint-fluid interval or interpretive comment");
   const unit = String(protein?.unit || "").trim() || "g/dL";
 
   return `<table class="results-table single-analyte-table joint-fluid-protein-table" data-report-content="joint-fluid-protein"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(String(test?.sample_type || "").trim() || "Joint (synovial) fluid")}</td></tr><tr><td><strong>Joint / Aspiration Site</strong></td><td>${escapeHtml(value(site))}</td><td><strong>Appearance:</strong> ${escapeHtml(value(appearance))}</td><td></td></tr><tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${escapeHtml(value(collection))}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>JOINT FLUID BIOCHEMISTRY</strong></td></tr><tr><td><strong>TOTAL PROTEIN, JOINT FLUID</strong><div class="single-analyte-method">${escapeHtml(value(method) === "-" ? "Laboratory-validated method" : value(method))}</div></td><td>${escapeHtml(value(protein))}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr><tr><td><strong>Paired Serum Total Protein, if measured</strong></td><td>${escapeHtml(value(pairedSerum))}</td><td>For clinical correlation only; do not apply serum intervals to joint fluid</td><td>${escapeHtml(String(pairedSerum?.unit || "").trim() || "g/dL")}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes joint-fluid-protein-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Use a laboratory-validated interval or interpretive comment for joint fluid; serum and pleural-fluid protein thresholds must not be applied directly to synovial fluid.</li><li>A joint-fluid total-protein result is not diagnostic by itself. Interpret it with the aspiration site, other synovial-fluid studies, and relevant clinical findings.</li><li>Method, specimen handling, and analytical suitability must follow the performing laboratory&rsquo;s validated procedure.</li></ul></div>`;
@@ -11722,9 +11756,7 @@ function buildBodyFluidChlorideReportBody(test) {
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks", "Clinical Interpretation"]) || {};
   const textValue = parameter => String(parameter?.value ?? "").trim();
   const value = textValue(chloride) || "-";
-  const range = chloride.normal_range && chloride.normal_range !== "N/A"
-    ? chloride.normal_range
-    : "Interpretive / fluid-specific";
+  const range = reportReference(chloride, "Interpretive / fluid-specific", "N/A");
   const unit = chloride.unit && chloride.unit !== "N/A" ? chloride.unit : "mmol/L";
   const status = getReferenceStatus(value, range);
 
@@ -11768,7 +11800,7 @@ function buildJointFluidChlorideReportBody(test) {
   const pairedSerum = field(["Paired Serum Chloride, if measured", "Serum Chloride", "Paired Chloride"]);
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Interpretation / Comments", "Comments", "Comment", "Remarks"]);
-  const range = String(chloride?.normal_range || "").trim() || "Laboratory-validated joint-fluid interval or interpretive comment";
+  const range = reportReference(chloride, "Laboratory-validated joint-fluid interval or interpretive comment");
   const unit = String(chloride?.unit || "").trim() || "mmol/L";
 
   return `<table class="results-table single-analyte-table joint-fluid-chloride-table" data-report-content="joint-fluid-chloride"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(String(test?.sample_type || "").trim() || "Joint (synovial) fluid")}</td></tr><tr><td><strong>Joint / Aspiration Site</strong></td><td>${escapeHtml(value(site))}</td><td><strong>Appearance:</strong> ${escapeHtml(value(appearance))}</td><td></td></tr><tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${escapeHtml(value(collection))}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>JOINT FLUID ELECTROLYTE</strong></td></tr><tr><td><strong>CHLORIDE, JOINT FLUID</strong><div class="single-analyte-method">${escapeHtml(value(method) === "-" ? "Laboratory-validated electrolyte method" : value(method))}</div></td><td>${escapeHtml(value(chloride))}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr><tr><td><strong>Paired Serum Chloride, if measured</strong></td><td>${escapeHtml(value(pairedSerum))}</td><td>For clinical correlation only; do not apply serum intervals to joint fluid</td><td>${escapeHtml(String(pairedSerum?.unit || "").trim() || "mmol/L")}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes joint-fluid-chloride-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Use a laboratory-validated interval or interpretive comment for joint fluid; serum or plasma chloride reference intervals must not be applied directly to synovial fluid.</li><li>A joint-fluid chloride result is not diagnostic by itself. Interpret it with the aspiration site, collection details, other synovial-fluid studies, and relevant clinical findings.</li><li>Method, specimen handling, and analytical suitability must follow the performing laboratory&rsquo;s validated procedure.</li></ul></div>`;
@@ -11790,7 +11822,7 @@ function buildCsfFluidChlorideReportBody(test) {
   const textValue = parameter => String(parameter?.value ?? "").trim();
   const value = textValue(chloride) || "-";
   const configuredRange = String(chloride.normal_range ?? "").trim();
-  const range = configuredRange || "Laboratory-validated, age-specific reference interval";
+  const range = reportReference(chloride, "Laboratory-validated, age-specific reference interval");
   const canClassify = configuredRange && !/laboratory-validated|age-specific|adult|infant/i.test(configuredRange);
   const status = canClassify ? getReferenceStatus(value, configuredRange) : null;
   const unit = String(chloride.unit ?? "").trim() || "mmol/L";
@@ -11837,7 +11869,7 @@ function buildCsfFluidProteinReportBody(test) {
   const textValue = parameter => String(parameter?.value ?? "").trim();
   const value = textValue(protein) || "-";
   const configuredRange = String(protein.normal_range ?? "").trim();
-  const range = configuredRange || "Laboratory-validated, age-specific reference interval";
+  const range = reportReference(protein, "Laboratory-validated, age-specific reference interval");
   const canClassify = configuredRange && !/laboratory-validated|age-specific|adult|infant|neonat/i.test(configuredRange);
   const status = canClassify ? getReferenceStatus(value, configuredRange) : null;
   const unit = String(protein.unit ?? "").trim() || "mg/dL";
@@ -11881,7 +11913,7 @@ function buildCsfFluidSpecificGravityReportBody(test) {
   const textValue = parameter => String(parameter?.value ?? "").trim();
   const value = textValue(gravity) || "-";
   const configuredRange = String(gravity.normal_range ?? "").trim();
-  const range = configuredRange || "Laboratory-validated, method-specific reference interval";
+  const range = reportReference(gravity, "Laboratory-validated, method-specific reference interval");
   const canClassify = configuredRange && !/laboratory-validated|method-specific|adult|infant|neonat/i.test(configuredRange);
   const status = canClassify ? getReferenceStatus(value, configuredRange) : null;
 
@@ -11923,7 +11955,7 @@ function buildJointFluidSugarReportBody(test) {
   const appearance = field(["Appearance", "Fluid Appearance"]);
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Interpretation / Comments", "Comments", "Comment", "Remarks"]);
-  const range = String(glucose?.normal_range || "").trim() || "Laboratory-validated joint-fluid interpretation";
+  const range = reportReference(glucose, "Laboratory-validated joint-fluid interpretation");
   const unit = String(glucose?.unit || "").trim() || "mg/dL";
 
   return `<table class="results-table single-analyte-table joint-fluid-sugar-table" data-report-content="joint-fluid-sugar"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(String(test?.sample_type || "").trim() || "Joint (synovial) fluid")}</td></tr><tr><td><strong>Joint / Aspiration Site</strong></td><td>${escapeHtml(value(site))}</td><td><strong>Appearance:</strong> ${escapeHtml(value(appearance))}</td><td></td></tr><tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${escapeHtml(value(collection))}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>JOINT FLUID BIOCHEMISTRY</strong></td></tr><tr><td><strong>GLUCOSE, JOINT FLUID</strong><div class="single-analyte-method">${escapeHtml(value(method) === "-" ? "Laboratory-validated quantitative method" : value(method))}</div></td><td>${escapeHtml(value(glucose))}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr><tr><td><strong>Paired Serum / Plasma Glucose, if measured</strong></td><td>${escapeHtml(value(pairedGlucose))}</td><td>For clinical correlation only; do not apply serum intervals to joint fluid</td><td>${escapeHtml(String(pairedGlucose?.unit || "").trim() || unit)}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes joint-fluid-sugar-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Use a laboratory-validated interpretation for joint fluid; serum or plasma glucose reference intervals must not be applied directly to synovial fluid.</li><li>When comparison with blood glucose is clinically required, collect the paired serum or plasma specimen as near as possible to the joint-fluid aspiration.</li><li>A joint-fluid glucose result is not diagnostic by itself; interpret it with other synovial-fluid studies, microbiology, and relevant clinical findings.</li></ul></div>`;
@@ -11939,7 +11971,7 @@ function buildCsfFluidGlucoseReportBody(test) {
   const textValue = parameter => String(parameter?.value ?? "").trim();
   const value = textValue(glucose) || "-";
   const configuredRange = String(glucose.normal_range ?? "").trim();
-  const range = configuredRange || "Laboratory-validated, age-specific reference interval";
+  const range = reportReference(glucose, "Laboratory-validated, age-specific reference interval");
   const canClassify = configuredRange && !/laboratory-validated|age-specific|serum|plasma/i.test(configuredRange);
   const status = canClassify ? getReferenceStatus(value, configuredRange) : null;
   const unit = String(glucose.unit ?? "").trim() || "mg/dL";
@@ -11988,8 +12020,7 @@ function buildBodyFluidBiochemistryReportBody(test) {
   ];
   const rows = analytes.map(({ label, aliases, unit }) => {
     const parameter = field(aliases);
-    const range = parameter.normal_range && parameter.normal_range !== "N/A"
-      ? parameter.normal_range : "Fluid-specific / interpretive";
+    const range = reportReference(parameter, "Fluid-specific / interpretive", "N/A");
     return `<tr><td><strong>${label.toUpperCase()}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(parameter.unit && parameter.unit !== "N/A" ? parameter.unit : unit)}</td></tr>`;
   }).join("");
   const additional = field(["Additional Biochemistry / Findings", "Additional Biochemistry", "Other Biochemistry"]);
@@ -12030,7 +12061,7 @@ function buildJointFluidSpecificGravityReportBody(test) {
   const appearance = field(["Appearance", "Fluid Appearance"]);
   const method = field(["Method / Instrument", "Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Interpretation / Comments", "Comments", "Comment", "Remarks"]);
-  const range = String(specificGravity?.normal_range || "").trim() || "Laboratory-validated joint-fluid interpretation";
+  const range = reportReference(specificGravity, "Laboratory-validated joint-fluid interpretation");
 
   return `<table class="results-table single-analyte-table joint-fluid-specific-gravity-table" data-report-content="joint-fluid-specific-gravity"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(String(test?.sample_type || "").trim() || "Joint (synovial) fluid")}</td></tr><tr><td><strong>Joint / Aspiration Site</strong></td><td>${escapeHtml(value(site))}</td><td><strong>Appearance:</strong> ${escapeHtml(value(appearance))}</td><td></td></tr><tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${escapeHtml(value(collection))}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>JOINT FLUID PHYSICAL EXAMINATION</strong></td></tr><tr><td><strong>SPECIFIC GRAVITY, JOINT FLUID</strong><div class="single-analyte-method">${escapeHtml(value(method) === "-" ? "Laboratory-validated method" : value(method))}</div></td><td>${escapeHtml(value(specificGravity))}</td><td>${escapeHtml(range)}</td><td></td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes joint-fluid-specific-gravity-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Specific gravity is a physical measurement whose interpretation depends on the aspiration site, analytical method, and the laboratory&rsquo;s validated procedure.</li><li>No universal reference interval applies to joint fluid. Do not apply urine, serum, pleural, or peritoneal-fluid specific-gravity values directly to synovial fluid.</li><li>A joint-fluid specific-gravity result is not diagnostic by itself; interpret it with other synovial-fluid studies and relevant clinical findings.</li></ul></div>`;
 }
@@ -12044,8 +12075,7 @@ function buildBodyFluidSpecificGravityReportBody(test) {
   const appearance = field(["Appearance", "Fluid Appearance"]);
   const method = field(["Method / Instrument", "Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = specificGravity.normal_range && specificGravity.normal_range !== "N/A"
-    ? specificGravity.normal_range : "Fluid-specific / interpretive";
+  const range = reportReference(specificGravity, "Fluid-specific / interpretive", "N/A");
 
   return `
     <table class="results-table single-analyte-table body-fluid-specific-gravity-table">
@@ -12080,8 +12110,7 @@ function buildComplementC3ReportBody(test) {
   const method = field(["Method / Analyzer", "Method / Instrument", "Method", "Analyzer"]);
   const indication = field(["Clinical Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = complementC3.normal_range && complementC3.normal_range !== "N/A"
-    ? complementC3.normal_range : "Laboratory-validated, age-specific reference interval";
+  const range = reportReference(complementC3, "Laboratory-validated, age-specific reference interval", "N/A");
   const unit = complementC3.unit && complementC3.unit !== "N/A" ? complementC3.unit : "mg/dL";
 
   return `
@@ -12117,8 +12146,7 @@ function buildComplementC4ReportBody(test) {
   const method = field(["Method / Analyzer", "Method / Instrument", "Method", "Analyzer"]);
   const indication = field(["Clinical Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = complementC4.normal_range && complementC4.normal_range !== "N/A"
-    ? complementC4.normal_range : "Laboratory-validated, age-specific reference interval";
+  const range = reportReference(complementC4, "Laboratory-validated, age-specific reference interval", "N/A");
   const unit = complementC4.unit && complementC4.unit !== "N/A" ? complementC4.unit : "mg/dL";
 
   return `
@@ -12155,8 +12183,7 @@ function buildCancaAntiPr3ReportBody(test) {
   const method = field(["Method / Analyzer", "Method / Instrument", "Method", "Analyzer"]);
   const indication = field(["Clinical Details / Indication", "Clinical Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const pr3Range = pr3.normal_range && pr3.normal_range !== "N/A"
-    ? pr3.normal_range : "Laboratory-validated assay interpretation";
+  const pr3Range = reportReference(pr3, "Laboratory-validated assay interpretation", "N/A");
   const pr3Unit = pr3.unit && pr3.unit !== "N/A" ? pr3.unit : "U/mL";
 
   return `
@@ -12166,7 +12193,7 @@ function buildCancaAntiPr3ReportBody(test) {
         <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "Serum")}</td></tr>
         <tr><td><strong>Clinical Details / Indication</strong></td><td colspan="3">${escapeHtml(value(indication) || "-")}</td></tr>
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>CYTOPLASMIC ANCA / ANTI-PR3</strong></td></tr>
-        <tr><td><strong>cANCA (IIF) RESULT / PATTERN</strong><div class="single-analyte-method">${escapeHtml(value(method) || "Laboratory-validated method")}</div></td><td>${escapeHtml(value(ifaResult) || "-")}</td><td>${escapeHtml(ifaResult.normal_range || "Negative")}</td><td></td></tr>
+        <tr><td><strong>cANCA (IIF) RESULT / PATTERN</strong><div class="single-analyte-method">${escapeHtml(value(method) || "Laboratory-validated method")}</div></td><td>${escapeHtml(value(ifaResult) || "-")}</td><td>${escapeHtml(reportReference(ifaResult, "Negative"))}</td><td></td></tr>
         <tr><td><strong>ANTI-PR3 ANTIBODY, IgG</strong></td><td>${escapeHtml(value(pr3) || "-")}</td><td>${escapeHtml(pr3Range)}</td><td>${escapeHtml(pr3Unit)}</td></tr>
         <tr><td><strong>Titre / Endpoint Dilution</strong></td><td>${escapeHtml(value(titre) || "-")}</td><td>Reported when performed</td><td></td></tr>
         ${value(comments) ? `<tr><td><strong>Comments</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(comments)).replace(/\r?\n/g, "<br />")}</td></tr>` : ""}
@@ -12204,7 +12231,7 @@ function buildBronchialWashingCultureSensitivityReportBody(test) {
   const resistance = field(["Resistance Markers / Alerts", "Resistance Markers", "Resistance Alert", "Alerts"]);
   const comments = field(["Comments", "Comment", "Final Comments", "Remarks"]);
   const cultureValue = textValue(cultureResult) || "-";
-  const status = getReferenceStatus(cultureValue, cultureResult.normal_range || "No growth");
+  const status = getReferenceStatus(cultureValue, reportReference(cultureResult, "No growth"));
 
   return `
     <table class="results-table culture-table bronchial-washing-culture-table">
@@ -12262,7 +12289,7 @@ function buildGonorrheaReportBody(test) {
         <tr><td><strong>Test Method</strong></td><td colspan="3">${multiline(method)}</td></tr>
         <tr><td><strong>Report Status</strong></td><td colspan="3">${multiline(reportStatus)}</td></tr>
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>NEISSERIA GONORRHOEAE DETECTION</strong></td></tr>
-        <tr><td><strong>Neisseria gonorrhoeae Result</strong><div class="single-analyte-method">Report only the validated method and specimen-specific result.</div></td><td>${multiline(result)}</td><td>${escapeHtml(String(result.normal_range || "").trim() || "Laboratory-validated qualitative interpretation")}</td><td></td></tr>
+        <tr><td><strong>Neisseria gonorrhoeae Result</strong><div class="single-analyte-method">Report only the validated method and specimen-specific result.</div></td><td>${multiline(result)}</td><td>${escapeHtml(reportReference(result, "Laboratory-validated qualitative interpretation"))}</td><td></td></tr>
         <tr><td><strong>Direct Microscopy / Gram Stain, if performed</strong></td><td colspan="3">${multiline(microscopy)}</td></tr>
         <tr><td><strong>Culture / Identification Result, if performed</strong></td><td colspan="3">${multiline(culture)}</td></tr>
         <tr><td><strong>Antimicrobial Susceptibility / MIC, if performed</strong></td><td colspan="3">${multiline(susceptibility)}</td></tr>
@@ -12287,7 +12314,7 @@ function buildGramStainOfUrethralDischargeReportBody(test) {
     ["Comments / clinical correlation", field(["Comments / Clinical Correlation", "Comments", "Comment", "Impression"]), ""],
   ];
   const specimen = field(["Specimen / Collection Site", "Specimen", "Collection Site"]);
-  return `<table class="results-table urethral-discharge-gram-stain-table" data-report-content="urethral-discharge-gram-stain"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result / finding</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen / collection site</strong></td><td colspan="3">${multiline(specimen) || "Urethral discharge"}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>URETHRAL DISCHARGE - GRAM STAIN</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${multiline(parameter)}</td><td colspan="2">${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes urethral-discharge-gram-stain-notes"><div class="report-note-heading">Microscopy note :</div><ul><li>This direct smear report describes the submitted urethral discharge only; record the collection site and observed morphology precisely.</li><li>Direct microscopy does not provide definitive species identification or antimicrobial susceptibility. Culture and nucleic-acid testing must be reported separately when performed.</li><li>A negative or non-specific smear finding must not be used alone to exclude infection; interpret with symptoms, collection quality, and the validated method.</li></ul></div>`;
+  return `<table class="results-table urethral-discharge-gram-stain-table" data-report-content="urethral-discharge-gram-stain"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result / finding</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen / collection site</strong></td><td colspan="3">${multiline(specimen) || "Urethral discharge"}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>URETHRAL DISCHARGE - GRAM STAIN</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${multiline(parameter)}</td><td colspan="2">${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes urethral-discharge-gram-stain-notes"><div class="report-note-heading">Microscopy note :</div><ul><li>This direct smear report describes the submitted urethral discharge only; record the collection site and observed morphology precisely.</li><li>Direct microscopy does not provide definitive species identification or antimicrobial susceptibility. Culture and nucleic-acid testing must be reported separately when performed.</li><li>A negative or non-specific smear finding must not be used alone to exclude infection; interpret with symptoms, collection quality, and the validated method.</li></ul></div>`;
 }
 
 function buildGeneralGramStainReportBody(test) {
@@ -12306,7 +12333,7 @@ function buildGeneralGramStainReportBody(test) {
     ["Comments", field(["Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen / Collection Site", "Specimen", "Collection Site"]);
-  return `<table class="results-table general-gram-stain-table" data-report-content="gram-stain-smears"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result / finding</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen / collection site</strong></td><td colspan="3">${multiline(specimen)}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GRAM STAIN OF SMEARS</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${multiline(parameter)}</td><td colspan="2">${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes general-gram-stain-notes"><div class="report-note-heading">Microscopy note :</div><ul><li>Record the submitted specimen and direct microscopic observations exactly as seen. Do not infer an organism, susceptibility pattern, or infection site from morphology alone.</li><li>Culture, antigen, molecular, and susceptibility studies are separate investigations and must be reported only when they were requested and performed.</li><li>Interpret smear quality and findings with the collection site and clinical information.</li></ul></div>`;
+  return `<table class="results-table general-gram-stain-table" data-report-content="gram-stain-smears"><thead><tr><th style="width:38%">Investigation</th><th style="width:22%">Result / finding</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen / collection site</strong></td><td colspan="3">${multiline(specimen)}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GRAM STAIN OF SMEARS</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${multiline(parameter)}</td><td colspan="2">${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes general-gram-stain-notes"><div class="report-note-heading">Microscopy note :</div><ul><li>Record the submitted specimen and direct microscopic observations exactly as seen. Do not infer an organism, susceptibility pattern, or infection site from morphology alone.</li><li>Culture, antigen, molecular, and susceptibility studies are separate investigations and must be reported only when they were requested and performed.</li><li>Interpret smear quality and findings with the collection site and clinical information.</li></ul></div>`;
 }
 
 function buildGeneralHealthCheckUpReportBody(test) {
@@ -12342,7 +12369,7 @@ function buildHbdhReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hbdh-table" data-report-content="hbdh"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>ALPHA-HYDROXYBUTYRATE DEHYDROGENASE (HBDH / LDH-1)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum or plasma only when validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hbdh-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>HBDH is an LDH isoenzyme-related activity measurement. Interpret it with the laboratory&rsquo;s assay-specific reference interval and, when available, total LDH and relevant clinical findings.</li><li>Do not use an isolated HBDH or HBDH/LDH result to diagnose a cardiac, haemolytic, renal, or other condition.</li><li>Haemolysis and specimen quality can affect enzyme activity measurements; apply the performing laboratory&rsquo;s pre-analytical acceptance criteria.</li></ul></div>`;
+  return `<table class="results-table hbdh-table" data-report-content="hbdh"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>ALPHA-HYDROXYBUTYRATE DEHYDROGENASE (HBDH / LDH-1)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum or plasma only when validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hbdh-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>HBDH is an LDH isoenzyme-related activity measurement. Interpret it with the laboratory&rsquo;s assay-specific reference interval and, when available, total LDH and relevant clinical findings.</li><li>Do not use an isolated HBDH or HBDH/LDH result to diagnose a cardiac, haemolytic, renal, or other condition.</li><li>Haemolysis and specimen quality can affect enzyme activity measurements; apply the performing laboratory&rsquo;s pre-analytical acceptance criteria.</li></ul></div>`;
 }
 
 function buildGndCultureReportBody(test) {
@@ -12363,7 +12390,7 @@ function buildGndCultureReportBody(test) {
   const reportStatus = field(["Report Status", "Culture Report Status"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
   const cultureValue = textValue(result) || "-";
-  const status = getReferenceStatus(cultureValue, result.normal_range || "No Neisseria gonorrhoeae isolated");
+  const status = getReferenceStatus(cultureValue, reportReference(result, "No Neisseria gonorrhoeae isolated"));
   return `
     <table class="results-table culture-table gnd-culture-table" data-report-content="gnd-culture">
       <thead><tr><th style="width:30%">Investigation</th><th style="width:30%">Result / Findings</th><th style="width:25%">Reference / Guide</th><th style="width:15%">Unit</th></tr></thead>
@@ -12373,7 +12400,7 @@ function buildGndCultureReportBody(test) {
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>DIRECT MICROSCOPY</strong></td></tr>
         <tr><td><strong>Direct Microscopy / Gram Stain</strong></td><td colspan="3">${multiline(microscopy)}</td></tr>
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>GONOCOCCAL CULTURE</strong></td></tr>
-        <tr><td><strong>Gonococcal Culture Result</strong><div class="single-analyte-method">Selective culture, identification and susceptibility testing as applicable</div></td><td><span class="${status?.className || ""}">${escapeHtml(cultureValue)}</span></td><td>${escapeHtml(result.normal_range || "No Neisseria gonorrhoeae isolated")}</td><td></td></tr>
+        <tr><td><strong>Gonococcal Culture Result</strong><div class="single-analyte-method">Selective culture, identification and susceptibility testing as applicable</div></td><td><span class="${status?.className || ""}">${escapeHtml(cultureValue)}</span></td><td>${escapeHtml(reportReference(result, "No Neisseria gonorrhoeae isolated"))}</td><td></td></tr>
         <tr><td><strong>Organism Identification / Confirmation</strong></td><td colspan="3">${multiline(identification)}</td></tr>
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>ANTIMICROBIAL SUSCEPTIBILITY</strong></td></tr>
         <tr><td><strong>Antimicrobial / MIC / Interpretation</strong></td><td colspan="3" style="white-space:pre-wrap">${multiline(susceptibility)}</td></tr>
@@ -12396,9 +12423,7 @@ function buildDrugAllergyReportBody(test) {
   const reactionHistory = findReportParameter(test, ["Reaction History / Clinical Details", "Reaction History", "Clinical Details"]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks", "Clinical Interpretation"]) || {};
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A"
-    ? result.normal_range
-    : "Class 0 / < 0.10";
+  const range = reportReference(result, "Class 0 / < 0.10", "N/A");
   const numericValue = Number(value.replace(/,/g, ""));
   const unit = value === "-" || Number.isFinite(numericValue)
     ? (result.unit && result.unit !== "N/A" ? result.unit : "kUA/L")
@@ -12493,7 +12518,7 @@ function buildWidalReportBody(test) {
     const parameter = findReportParameter(test, aliases) || {};
     const value = parameter.value || "-";
     const status = getWidalStatus(value);
-    const range = parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : defaultRange;
+    const range = reportReference(parameter, defaultRange, "N/A");
     const unit = parameter.unit && parameter.unit !== "N/A" ? parameter.unit : "Titre";
     return `<tr><td><strong>${label}</strong></td><td><span class="${status?.className || ""}">${escapeHtml(status?.label || value)}</span></td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr>`;
   }).join("");
@@ -12547,7 +12572,7 @@ function buildBeta2GlycoproteinPanelReportBody(test) {
   const rows = definitions.map((definition) => {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const value = parameter.value || "-";
-    const range = parameter.normal_range || "< 20.00";
+    const range = reportReference(parameter, "< 20.00");
     const unit = parameter.unit || definition.unit;
     const status = getReferenceStatus(value, range);
     return `<tr><td>${escapeHtml(definition.label)}</td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr>`;
@@ -12595,7 +12620,7 @@ function buildToxoplasmaAntibodiesPanelReportBody(test) {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const value = parameter.value || "-";
     const status = getToxoplasmaStatus(value, definition.antibodyClass);
-    return `<tr><td><strong>${escapeHtml(definition.label)}</strong></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(parameter.normal_range || definition.range)}</td><td>${escapeHtml(parameter.unit || definition.unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(definition.label)}</strong></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(reportReference(parameter, definition.range))}</td><td>${escapeHtml(parameter.unit || definition.unit)}</td></tr>`;
   }).join("");
 
   return `
@@ -12645,7 +12670,7 @@ function buildTorchIggPanelReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = String(result.value ?? "").trim() || "-";
-    const range = String(result.normal_range ?? "").trim() || "Laboratory-validated assay interpretation";
+    const range = reportReference(result, "Laboratory-validated assay interpretation");
     const status = getQualitativeResultStatus(value) || getReferenceStatus(value, range);
     const statusText = status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : "";
     return `<tr><td><strong>${escapeHtml(definition.label)}</strong><div class="single-analyte-method">IgG serology</div></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${statusText}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(String(result.unit ?? "").trim())}</td></tr>`;
@@ -12685,7 +12710,7 @@ function buildTorchIgmPanelReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = String(result.value ?? "").trim() || "-";
-    const range = String(result.normal_range ?? "").trim() || "Laboratory-validated assay interpretation";
+    const range = reportReference(result, "Laboratory-validated assay interpretation");
     const status = getQualitativeResultStatus(value) || getReferenceStatus(value, range);
     const statusText = status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : "";
     return `<tr><td><strong>${escapeHtml(definition.label)}</strong><div class="single-analyte-method">IgM serology</div></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${statusText}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(String(result.unit ?? "").trim())}</td></tr>`;
@@ -12736,7 +12761,7 @@ function buildTorchProfileReportBody(test) {
     const statusText = status && status.label !== "Negative"
       ? ` <span class="torch-profile-status ${status.className}">${status.label}</span>`
       : "";
-    return `<tr><td><strong>${escapeHtml(definition.label)}</strong></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${statusText}</td><td>${escapeHtml(parameter.normal_range || definition.range)}</td><td>${escapeHtml(parameter.unit || definition.unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(definition.label)}</strong></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${statusText}</td><td>${escapeHtml(reportReference(parameter, definition.range))}</td><td>${escapeHtml(parameter.unit || definition.unit)}</td></tr>`;
   }).join("");
 
   const interpretationRows = definitions.map((definition) => `
@@ -12767,7 +12792,7 @@ function buildCmvIgmIggReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = String(result.value ?? "").trim() || "-";
-    const range = String(result.normal_range ?? "").trim() || "Laboratory-validated assay interpretation";
+    const range = reportReference(result, "Laboratory-validated assay interpretation");
     const status = getQualitativeResultStatus(value) || getReferenceStatus(value, range);
     const statusText = status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : "";
     return `<tr><td><strong>${escapeHtml(definition.label)}</strong><div class="single-analyte-method">Serology</div></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${statusText}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(result.unit || "")}</td></tr>`;
@@ -12814,7 +12839,7 @@ function buildCmvIggReportBody(test) {
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = String(result.normal_range ?? "").trim() || "Laboratory-validated assay interpretation";
+  const range = reportReference(result, "Laboratory-validated assay interpretation");
   const resultValue = value(result) || "-";
   return `
     <table class="results-table single-analyte-table cmv-igg-table" data-report-content="cmv-igg">
@@ -12843,7 +12868,7 @@ function buildTnfAlphaReportBody(test) {
     || (test.parameters || [])[0];
   const value = result?.value || "-";
   const status = getTnfAlphaStatus(value);
-  const normalRange = result?.normal_range || "< = 2.80";
+  const normalRange = reportReference(result, "< = 2.80");
   const unit = result?.unit || "pg/mL";
 
   return `
@@ -12910,7 +12935,7 @@ function buildAsoTiterReportBody(test) {
 function buildHsCrpReportBody(test) {
   const result = findReportParameter(test, ["hsCRP", "hs-CRP", "High Sensitivity C-Reactive Protein", "Result"]) || {};
   const value = result.value || "-";
-  const range = result.normal_range || "< 1.00";
+  const range = reportReference(result, "< 1.00");
   const status = getReferenceStatus(value, range);
   return `
     <table class="results-table hs-crp-table">
@@ -12989,7 +13014,7 @@ function buildSemenAnalysisReportBody(test) {
     const rows = section.rows.map((definition) => {
       const parameter = findReportParameter(test, definition.aliases) || {};
       const value = parameter.value || "-";
-      const range = parameter.normal_range || definition.range || "";
+      const range = reportReference(parameter, definition.range || "");
       const unit = parameter.unit || definition.unit || "";
       const status = getReferenceStatus(value, range);
       return `<tr><td class="${definition.indented ? "semen-investigation-indent" : ""}">${escapeHtml(definition.label)}</td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr>`;
@@ -13029,9 +13054,7 @@ function getUrineAlcoholStatus(value) {
 function buildUrineAlcoholReportBody(test) {
   const result = findReportParameter(test, ["Ethanol (Alcohol), Urine", "Alcohol, Urine", "Ethanol, Urine", "Ethyl Alcohol, Urine", "Result"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const reference = result.normal_range && result.normal_range !== "N/A"
-    ? result.normal_range
-    : "Not detected (cutoff: 10 mg/dL)";
+  const reference = reportReference(result, "Not detected (cutoff: 10 mg/dL)", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mg/dL";
   const status = getUrineAlcoholStatus(value);
 
@@ -13069,7 +13092,7 @@ function buildUrineCotinineReportBody(test) {
   const result = findReportParameter(test, ["Cotinine, Urine", "Urine Cotinine", "Cotinine", "Result"]) || {};
   const value = result.value || "-";
   const status = getUrineCotinineStatus(value);
-  const reference = result.normal_range || "Smokers 300.00 - 1300.00; Non-smoker <= 10.00";
+  const reference = reportReference(result, "Smokers 300.00 - 1300.00; Non-smoker <= 10.00");
   return `
     <table class="results-table urine-cotinine-table"><thead><tr><th style="width: 31%">Investigation</th><th style="width: 25%">Result</th><th style="width: 29%">Reference Value</th><th style="width: 15%">Unit</th></tr></thead><tbody>
       <tr><td><strong>COTININE, URINE</strong><div class="single-analyte-method">CLIA</div></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(reference).replace("; ", "<br>")}</td><td>${escapeHtml(result.unit || "ng/mL")}</td></tr>
@@ -13101,7 +13124,7 @@ function buildPorphyrinsReportBody(test) {
   const rows = definitions.map((definition) => {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const value = parameter.value || "-";
-    const range = parameter.normal_range || definition.range;
+    const range = reportReference(parameter, definition.range);
     const status = getReferenceStatus(value, range);
     return `<tr><td>${escapeHtml(definition.label)}</td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(parameter.unit || "mcg/dL")}</td></tr>`;
   }).join("");
@@ -13139,7 +13162,7 @@ function buildOccultBloodStoolReportBody(test) {
     <table class="results-table occult-blood-table" data-report-content="stool-occult-blood"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody>
       <tr class="thyroid-antibodies-section"><td colspan="3"><strong>STOOL OCCULT BLOOD TEST (OBT)</strong></td></tr>
       <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Stool" : value(specimen))}</td><td>Collected and tested according to the validated method</td></tr>
-      <tr><td><strong>Fecal occult blood result</strong></td><td>${escapeHtml(value(result))}</td><td>${escapeHtml(String(result?.normal_range || "").trim() || "Not detected / Negative")}</td></tr>
+      <tr><td><strong>Fecal occult blood result</strong></td><td>${escapeHtml(value(result))}</td><td>${escapeHtml(reportReference(result, "Not detected / Negative"))}</td></tr>
       <tr><td><strong>Test method / kit, if recorded</strong></td><td>${escapeHtml(value(method))}</td><td>State the validated method used; do not infer the method</td></tr>
       <tr><td><strong>Internal quality control, if recorded</strong></td><td>${escapeHtml(value(qualityControl))}</td><td>Report only documented quality-control status</td></tr>
       <tr><td><strong>Laboratory interpretation / comments</strong></td><td colspan="2">${escapeHtml(value(comments)).replace(/\r?\n/g, "<br />")}</td></tr>
@@ -13207,7 +13230,7 @@ function buildCsfAnalysisReportBody(test) {
     const rows = section.rows.map((definition) => {
       const parameter = findReportParameter(test, definition.aliases) || {};
       const value = parameter.value || "-";
-      const range = parameter.normal_range || definition.range || "";
+      const range = reportReference(parameter, definition.range || "");
       const unit = parameter.unit || definition.unit || "";
       const status = definition.type === "numeric" ? getCsfNumericStatus(value, range) : null;
       const className = definition.type === "qualitative"
@@ -13262,7 +13285,7 @@ function buildThyroidProfileReportBody(test) {
   const rows = definitions.map((definition) => {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const value = parameter.value || "-";
-    const range = parameter.normal_range || definition.range;
+    const range = reportReference(parameter, definition.range);
     const status = getReferenceStatus(value, range);
     return `<tr><td>${escapeHtml(definition.label)}</td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="report-result-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(parameter.unit || definition.unit)}</td></tr>`;
   }).join("");
@@ -13307,7 +13330,7 @@ function buildThyroidAntibodiesReportBody(test) {
   const rows = definitions.map((definition) => {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const value = parameter.value || "-";
-    const range = parameter.normal_range || "< 60.00";
+    const range = reportReference(parameter, "< 60.00");
     const status = getReferenceStatus(value, range);
     return `
       <tr class="thyroid-antibodies-section"><td colspan="4"><strong>${escapeHtml(definition.heading)}</strong></td></tr>
@@ -13495,7 +13518,7 @@ function buildEveningCortisolReportBody(test) {
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = String(result.normal_range ?? "").trim() || "Laboratory-validated p.m. reference interval";
+  const range = reportReference(result, "Laboratory-validated p.m. reference interval");
   const status = /laboratory-validated|p\.m\./i.test(range) ? null : getReferenceStatus(value(result), range);
   return `
     <table class="results-table single-analyte-table hormone-table evening-cortisol-table" data-report-content="evening-cortisol">
@@ -13523,7 +13546,7 @@ function buildMidnightCortisolReportBody(test) {
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = String(result.normal_range ?? "").trim() || "Laboratory-validated late-night reference interval";
+  const range = reportReference(result, "Laboratory-validated late-night reference interval");
   const status = /laboratory-validated|late-night/i.test(range) ? null : getReferenceStatus(value(result), range);
   return `
     <table class="results-table single-analyte-table hormone-table midnight-cortisol-table" data-report-content="midnight-cortisol">
@@ -13553,7 +13576,7 @@ function buildMorningEveningCortisolReportBody(test) {
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
   const row = (label, parameter, collectedAt, fallbackRange) => {
-    const range = String(parameter.normal_range ?? "").trim() || fallbackRange;
+    const range = reportReference(parameter, fallbackRange);
     const status = /laboratory-validated|a\.m\.|p\.m\./i.test(range) ? null : getReferenceStatus(value(parameter), range);
     return `<tr><td><strong>${escapeHtml(label)}</strong><div class="single-analyte-method">Collected: ${escapeHtml(value(collectedAt) || "-")}</div></td><td><span class="${status?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>${status ? ` <span class="single-analyte-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || "mcg/dL")}</td></tr>`;
   };
@@ -13583,7 +13606,7 @@ function buildMorningCortisolReportBody(test) {
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = String(result.normal_range ?? "").trim() || "Laboratory-validated a.m. reference interval";
+  const range = reportReference(result, "Laboratory-validated a.m. reference interval");
   const status = /laboratory-validated|a\.m\./i.test(range) ? null : getReferenceStatus(value(result), range);
   return `
     <table class="results-table single-analyte-table hormone-table morning-cortisol-table" data-report-content="morning-cortisol">
@@ -13615,7 +13638,7 @@ function buildMorningEveningMidnightCortisolReportBody(test) {
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
   const row = (label, parameter, collectedAt, fallbackRange, fallbackUnit) => {
-    const range = String(parameter.normal_range ?? "").trim() || fallbackRange;
+    const range = reportReference(parameter, fallbackRange);
     const status = /laboratory-validated|a\.m\.|p\.m\.|late-night/i.test(range) ? null : getReferenceStatus(value(parameter), range);
     return `<tr><td><strong>${escapeHtml(label)}</strong><div class="single-analyte-method">Collected: ${escapeHtml(value(collectedAt) || "-")}</div></td><td><span class="${status?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>${status ? ` <span class="single-analyte-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || fallbackUnit)}</td></tr>`;
   };
@@ -13646,7 +13669,7 @@ function buildCryoglobulinsScreeningReportBody(test) {
   const temperature = field(["Collection / Transport Temperature", "Collection Temperature", "Transport Temperature", "Specimen Handling"]);
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Comments / Reflex Testing", "Comments", "Comment", "Remarks", "Reflex Testing"]);
-  const screenRange = String(screen.normal_range ?? "").trim() || "Negative";
+  const screenRange = reportReference(screen, "Negative");
   const screenValue = value(screen) || "-";
   const status = /^(negative|not detected)$/i.test(screenValue) ? { className: "status-normal", label: "Negative" }
     : /^(positive|detected|present)$/i.test(screenValue) ? { className: "status-high", label: "Detected" } : null;
@@ -13658,7 +13681,7 @@ function buildCryoglobulinsScreeningReportBody(test) {
         <tr><td><strong>Collection / Transport Temperature</strong></td><td colspan="3">${escapeHtml(value(temperature) || "Per laboratory cryoglobulin handling protocol")}</td></tr>
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>CRYOGLOBULINS SCREEN</strong></td></tr>
         <tr><td><strong>CRYOGLOBULIN SCREEN</strong><div class="single-analyte-method">${escapeHtml(value(method) || "Laboratory-validated cold-precipitation method")}</div></td><td><span class="${status?.className || ""}">${escapeHtml(screenValue)}</span>${status ? ` <span class="single-analyte-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(screenRange)}</td><td></td></tr>
-        <tr><td><strong>CRYOPRECIPITATE / CRYOCRIT</strong></td><td>${escapeHtml(value(cryocrit) || "-")}</td><td>${escapeHtml(String(cryocrit.normal_range ?? "").trim() || "Report when detected / quantified")}</td><td>${escapeHtml(String(cryocrit.unit ?? "").trim() || "%")}</td></tr>
+        <tr><td><strong>CRYOPRECIPITATE / CRYOCRIT</strong></td><td>${escapeHtml(value(cryocrit) || "-")}</td><td>${escapeHtml(reportReference(cryocrit, "Report when detected / quantified"))}</td><td>${escapeHtml(String(cryocrit.unit ?? "").trim() || "%")}</td></tr>
         <tr><td><strong>INCUBATION / OBSERVATION PERIOD</strong></td><td colspan="3">${escapeHtml(value(observation) || "Laboratory-validated protocol")}</td></tr>
         ${value(comments) ? `<tr><td><strong>Comments / Reflex Testing</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(comments)).replace(/\r?\n/g, "<br />")}</td></tr>` : ""}
       </tbody>
@@ -13678,7 +13701,7 @@ function buildAntiTpoReportBody(test) {
   ]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "< 60.00";
+  const range = reportReference(result, "< 60.00", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "U/mL";
   const status = getReferenceStatus(value, range);
   const statusText = status
@@ -13730,7 +13753,7 @@ function buildAntiTgReportBody(test) {
   ]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "< 60.00";
+  const range = reportReference(result, "< 60.00", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "U/mL";
   const status = getReferenceStatus(value, range);
   const statusText = status
@@ -13783,7 +13806,7 @@ function buildAnticardiolipinIggReportBody(test) {
   ]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks", "Interpretation / Comments"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "< 15.0";
+  const range = reportReference(result, "< 15.0", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "GPL-U/mL";
   const status = getReferenceStatus(value, range);
   const statusText = status
@@ -13842,7 +13865,7 @@ function buildAnticardiolipinIgaReportBody(test) {
   ]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "< 15.0";
+  const range = reportReference(result, "< 15.0", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "APL-U/mL";
   const status = getReferenceStatus(value, range);
   const statusText = status
@@ -13904,7 +13927,7 @@ function buildAnticardiolipinIgaIgmPanelReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = String(result.value ?? "").trim() || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : definition.unit;
     const status = getReferenceStatus(value, range);
     const statusText = status
@@ -13972,7 +13995,7 @@ function buildAnticardiolipinIgaIggPanelReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = String(result.value ?? "").trim() || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : definition.unit;
     const status = getReferenceStatus(value, range);
     const statusText = status
@@ -14040,7 +14063,7 @@ function buildAnticardiolipinIggIgmPanelReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = String(result.value ?? "").trim() || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : definition.unit;
     const status = getReferenceStatus(value, range);
     const statusText = status
@@ -14102,7 +14125,7 @@ function buildAnticardiolipinIgmReportBody(test) {
   ]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "< 15.0";
+  const range = reportReference(result, "< 15.0", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "MPL-U/mL";
   const status = getReferenceStatus(value, range);
   const statusText = status
@@ -14161,7 +14184,7 @@ function buildApolipoproteinBReportBody(test) {
   ]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "< 90";
+  const range = reportReference(result, "< 90", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mg/dL";
   const status = getReferenceStatus(value, range);
   const statusText = status
@@ -14328,7 +14351,7 @@ function buildSerumBicarbonateReportBody(test) {
   ]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "22 - 29";
+  const range = reportReference(result, "22 - 29", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mmol/L";
   const status = getReferenceStatus(value, range);
   const statusText = status
@@ -14427,21 +14450,21 @@ function buildBilirubinFractionationReportBody(test) {
       label: "Bilirubin Total, Serum",
       method: "Diazo / photometric",
       value: totalText || "-",
-      range: total.normal_range && total.normal_range !== "N/A" ? total.normal_range : "0.30 - 1.20",
+      range: reportReference(total, "0.30 - 1.20", "N/A"),
       unit: total.unit && total.unit !== "N/A" ? total.unit : "mg/dL",
     },
     {
       label: "Bilirubin Direct, Serum",
       method: "Diazo / photometric",
       value: directText || "-",
-      range: direct.normal_range && direct.normal_range !== "N/A" ? direct.normal_range : "< 0.30",
+      range: reportReference(direct, "< 0.30", "N/A"),
       unit: direct.unit && direct.unit !== "N/A" ? direct.unit : "mg/dL",
     },
     {
       label: "Bilirubin Indirect, Serum",
       method: "Calculated: Total - Direct",
       value: indirectText || "-",
-      range: indirect.normal_range && indirect.normal_range !== "N/A" ? indirect.normal_range : "< 1.10",
+      range: reportReference(indirect, "< 1.10", "N/A"),
       unit: indirect.unit && indirect.unit !== "N/A" ? indirect.unit : "mg/dL",
     },
   ];
@@ -14520,12 +14543,8 @@ function buildAndrogenPanelReportBody(test) {
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const testosteroneValue = String(testosterone.value || "").trim() || "-";
   const dheasValue = String(dheas.value || "").trim() || "-";
-  const testosteroneRange = testosterone.normal_range && testosterone.normal_range !== "N/A"
-    ? testosterone.normal_range
-    : "Male >=19 y: 240 - 950; Female >=19 y: 8 - 60";
-  const dheasRange = dheas.normal_range && dheas.normal_range !== "N/A"
-    ? dheas.normal_range
-    : "Age- and sex-specific (see table below)";
+  const testosteroneRange = reportReference(testosterone, "Male >=19 y: 240 - 950; Female >=19 y: 8 - 60", "N/A");
+  const dheasRange = reportReference(dheas, "Age- and sex-specific (see table below)", "N/A");
   const collectionTimeValue = String(collectionTime.value || "").trim();
   const commentsValue = String(comments.value || "").trim();
 
@@ -14597,9 +14616,7 @@ function buildAndrostenedioneReportBody(test) {
   const collectionTime = findReportParameter(test, ["Collection Time", "Time of Collection"]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A"
-    ? result.normal_range
-    : "Adult male: 40 - 150; Adult female: 30 - 200";
+  const range = reportReference(result, "Adult male: 40 - 150; Adult female: 30 - 200", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "ng/dL";
   const collectionTimeValue = String(collectionTime.value || "").trim();
   const commentsValue = String(comments.value || "").trim();
@@ -14681,7 +14698,7 @@ function buildComprehensiveAnemiaProfileReportBody(test) {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const rawValue = String(parameter.value ?? "").trim();
     const value = rawValue || "-";
-    const range = parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : definition.range;
+    const range = reportReference(parameter, definition.range || "-", "N/A");
     const unit = parameter.unit && parameter.unit !== "N/A" ? parameter.unit : definition.unit;
     const sectionRow = currentSection === definition.section
       ? ""
@@ -14692,7 +14709,7 @@ function buildComprehensiveAnemiaProfileReportBody(test) {
       <tr>
         <td><div class="cbc-investigation">${escapeHtml(definition.label)}</div><div class="cbc-method">${escapeHtml(definition.method)}</div></td>
         <td${definition.narrative ? ' colspan="3" style="white-space: pre-wrap"' : ""}><span>${escapeHtml(value)}</span></td>
-        ${definition.narrative ? "" : `<td>${escapeHtml(range || "-")}</td><td>${escapeHtml(unit || "")}</td>`}
+        ${definition.narrative ? "" : `<td>${escapeHtml(range)}</td><td>${escapeHtml(unit || "")}</td>`}
       </tr>
     `;
   }).join("");
@@ -14757,7 +14774,7 @@ function buildAnemiaScreeningProfileReportBody(test) {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const rawValue = String(parameter.value ?? "").trim();
     const value = rawValue || "-";
-    const range = parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : definition.range;
+    const range = reportReference(parameter, definition.range || "-", "N/A");
     const unit = parameter.unit && parameter.unit !== "N/A" ? parameter.unit : definition.unit;
     const sectionRow = currentSection === definition.section
       ? ""
@@ -14768,7 +14785,7 @@ function buildAnemiaScreeningProfileReportBody(test) {
       <tr>
         <td><div class="cbc-investigation">${escapeHtml(definition.label)}</div>${definition.method ? `<div class="cbc-method">${escapeHtml(definition.method)}</div>` : ""}</td>
         <td${definition.narrative ? ' colspan="3" style="white-space: pre-wrap"' : ""}><span>${escapeHtml(value)}</span></td>
-        ${definition.narrative ? "" : `<td>${escapeHtml(range || "-")}</td><td>${escapeHtml(unit || "")}</td>`}
+        ${definition.narrative ? "" : `<td>${escapeHtml(range)}</td><td>${escapeHtml(unit || "")}</td>`}
       </tr>
     `;
   }).join("");
@@ -14824,7 +14841,7 @@ function buildAntenatalProfileReportBody(test) {
   const rows = definitions.map(definition => {
     const parameter = findReportParameter(test, definition.aliases) || {};
     const value = String(parameter.value ?? "").trim() || "-";
-    const range = parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : definition.range;
+    const range = reportReference(parameter, definition.range || "-", "N/A");
     const unit = parameter.unit && parameter.unit !== "N/A" ? parameter.unit : definition.unit;
     const sectionRow = currentSection === definition.section
       ? ""
@@ -14835,7 +14852,7 @@ function buildAntenatalProfileReportBody(test) {
       <tr>
         <td><div class="cbc-investigation">${escapeHtml(definition.label)}</div>${definition.method ? `<div class="cbc-method">${escapeHtml(definition.method)}</div>` : ""}</td>
         <td${definition.narrative ? ' colspan="3" style="white-space: pre-wrap"' : ""}><span>${escapeHtml(value)}</span></td>
-        ${definition.narrative ? "" : `<td>${escapeHtml(range || "-")}</td><td>${escapeHtml(unit || "")}</td>`}
+        ${definition.narrative ? "" : `<td>${escapeHtml(range)}</td><td>${escapeHtml(unit || "")}</td>`}
       </tr>
     `;
   }).join("");
@@ -15390,7 +15407,7 @@ function buildClostridioidesDifficileToxinReportBody(test) {
   const field = aliases => findReportParameter(test, aliases) || {}; const value = p => String(p?.value ?? "").trim();
   const toxin = field(["C. difficile Toxin A/B", "C. difficile Toxin", "Clostridioides difficile Toxin", "Result"]); const specimen = field(["Specimen / Consistency", "Specimen", "Stool Consistency"]);
   const method = field(["Method / Assay", "Method", "Assay"]); const gdh = field(["GDH Antigen (If Performed)", "GDH Antigen", "GDH"]); const naat = field(["NAAT / PCR (If Performed)", "NAAT", "PCR"]); const comments = field(["Comments / Limitations", "Comments", "Limitations"]);
-  const row = (label, p, range = "Not reported") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(p) || "-")}</td><td>${escapeHtml(String(p.normal_range ?? "").trim() || range)}</td><td></td></tr>`;
+  const row = (label, p, range = "Not reported") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(p) || "-")}</td><td>${escapeHtml(reportReference(p, range))}</td><td></td></tr>`;
   return `<table class="results-table single-analyte-table c-diff-toxin-table" data-report-content="c-diff-toxin"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen / Consistency</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "Stool")}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>CLOSTRIDIOIDES DIFFICILE TOXIN DETECTION</strong></td></tr>${row("C. difficile Toxin A/B", toxin, "Not detected")}${row("GDH Antigen (If Performed)", gdh)}${row("NAAT / PCR (If Performed)", naat)}<tr><td><strong>Method / Assay</strong></td><td colspan="3">${escapeHtml(value(method) || "Laboratory-validated toxin assay")}</td></tr>${value(comments) ? `<tr><td><strong>Comments / Limitations</strong></td><td colspan="3">${escapeHtml(value(comments)).replace(/\r?\n/g, "<br />")}</td></tr>` : ""}</tbody></table><div class="single-analyte-notes report-template-notes c-diff-toxin-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Interpret this toxin result only with compatible symptoms and an appropriate unformed stool specimen. A laboratory result alone does not establish C. difficile infection.</li><li>Toxin EIAs can be less sensitive than molecular or multistep testing. Where used, interpret GDH and NAAT/PCR results only if actually performed and reported.</li><li>C. difficile toxin is unstable at room temperature; delayed testing or improper storage can cause false-negative results. Do not use this report as a test of cure or infer colonization, severity, or treatment response.</li></ul></div>`;
 }
 
@@ -15405,12 +15422,12 @@ function buildTotalCholesterolReportBody(test) {
   const ldl = field(["LDL Cholesterol (If Performed)", "LDL Cholesterol", "LDL"]);
   const triglycerides = field(["Triglycerides (If Performed)", "Triglycerides"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const optionalRow = (label, parameter) => value(parameter) ? `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || "Laboratory-validated interval")}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || "mg/dL")}</td></tr>` : "";
+  const optionalRow = (label, parameter) => value(parameter) ? `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated interval"))}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || "mg/dL")}</td></tr>` : "";
   return `
     <table class="results-table single-analyte-table total-cholesterol-table" data-report-content="total-cholesterol"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Classification</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "Serum")}</td></tr>
       <tr class="thyroid-antibodies-section"><td colspan="4"><strong>TOTAL CHOLESTEROL</strong></td></tr>
-      <tr><td><strong>Total Cholesterol</strong></td><td>${escapeHtml(value(total) || "-")}</td><td>${escapeHtml(String(total.normal_range ?? "").trim() || "< 200")}</td><td>${escapeHtml(String(total.unit ?? "").trim() || "mg/dL")}</td></tr>
+      <tr><td><strong>Total Cholesterol</strong></td><td>${escapeHtml(value(total) || "-")}</td><td>${escapeHtml(reportReference(total, "< 200"))}</td><td>${escapeHtml(String(total.unit ?? "").trim() || "mg/dL")}</td></tr>
       <tr><td><strong>Fasting Status</strong></td><td colspan="3">${escapeHtml(value(fasting) || "Not reported")}</td></tr>
       <tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method) || "Laboratory-validated enzymatic assay")}</td></tr>
       ${optionalRow("HDL Cholesterol (If Performed)", hdl)}${optionalRow("LDL Cholesterol (If Performed)", ldl)}${optionalRow("Triglycerides (If Performed)", triglycerides)}
@@ -15433,7 +15450,7 @@ function build24HourUrineChlorideReportBody(test) {
     <table class="results-table single-analyte-table urine-chloride-24-hour-table" data-report-content="urine-chloride-24-hour"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference Interval</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Specimen / Collection</strong></td><td colspan="3">${escapeHtml(test.sample_type || "24-hour urine collection")}</td></tr>
       <tr class="thyroid-antibodies-section"><td colspan="4"><strong>24-HOUR URINE ELECTROLYTE</strong></td></tr>
-      <tr><td><strong>Urine Chloride, 24 Hour</strong></td><td>${escapeHtml(value(chloride) || "-")}</td><td>${escapeHtml(String(chloride.normal_range ?? "").trim() || "110 - 250")}</td><td>${escapeHtml(String(chloride.unit ?? "").trim() || "mmol/24 h")}</td></tr>
+      <tr><td><strong>Urine Chloride, 24 Hour</strong></td><td>${escapeHtml(value(chloride) || "-")}</td><td>${escapeHtml(reportReference(chloride, "110 - 250"))}</td><td>${escapeHtml(String(chloride.unit ?? "").trim() || "mmol/24 h")}</td></tr>
       <tr><td><strong>Collection Start Date / Time</strong></td><td colspan="3">${escapeHtml(value(start) || "-")}</td></tr>
       <tr><td><strong>Collection End Date / Time</strong></td><td colspan="3">${escapeHtml(value(end) || "-")}</td></tr>
       <tr><td><strong>Collection Duration</strong></td><td colspan="3">${escapeHtml(value(duration) || "24 hours")}</td></tr>
@@ -15454,12 +15471,12 @@ function buildSerumChlorideReportBody(test) {
   const potassium = field(["Serum Potassium", "Potassium"]);
   const bicarbonate = field(["Serum Bicarbonate / Total CO2", "Bicarbonate / Total CO2", "Bicarbonate", "Total CO2", "CO2"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const relatedRow = (label, parameter, unit = "mmol/L") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "Not reported")}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || "Laboratory-validated interval")}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
+  const relatedRow = (label, parameter, unit = "mmol/L") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "Not reported")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated interval"))}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
   return `
     <table class="results-table single-analyte-table serum-chloride-table" data-report-content="serum-chloride"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference Interval</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "Serum")}</td></tr>
       <tr class="thyroid-antibodies-section"><td colspan="4"><strong>SERUM ELECTROLYTE</strong></td></tr>
-      <tr><td><strong>Serum Chloride</strong></td><td>${escapeHtml(value(chloride) || "-")}</td><td>${escapeHtml(String(chloride.normal_range ?? "").trim() || "98 - 107")}</td><td>${escapeHtml(String(chloride.unit ?? "").trim() || "mmol/L")}</td></tr>
+      <tr><td><strong>Serum Chloride</strong></td><td>${escapeHtml(value(chloride) || "-")}</td><td>${escapeHtml(reportReference(chloride, "98 - 107"))}</td><td>${escapeHtml(String(chloride.unit ?? "").trim() || "mmol/L")}</td></tr>
       <tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method) || "Laboratory-validated electrolyte method")}</td></tr>
       ${relatedRow("Serum Sodium", sodium)}
       ${relatedRow("Serum Potassium", potassium)}
@@ -15483,7 +15500,7 @@ function buildRandomUrineChlorideReportBody(test) {
     <table class="results-table single-analyte-table random-urine-chloride-table" data-report-content="random-urine-chloride"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Specimen / Collection Type</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "Random urine")}</td></tr>
       <tr class="thyroid-antibodies-section"><td colspan="4"><strong>RANDOM URINE ELECTROLYTE</strong></td></tr>
-      <tr><td><strong>Urine Chloride</strong></td><td>${escapeHtml(value(chloride) || "-")}</td><td>${escapeHtml(String(chloride.normal_range ?? "").trim() || "Laboratory-validated interpretation; random urine reference interval not established")}</td><td>${escapeHtml(String(chloride.unit ?? "").trim() || "mmol/L")}</td></tr>
+      <tr><td><strong>Urine Chloride</strong></td><td>${escapeHtml(value(chloride) || "-")}</td><td>${escapeHtml(reportReference(chloride, "Laboratory-validated interpretation; random urine reference interval not established"))}</td><td>${escapeHtml(String(chloride.unit ?? "").trim() || "mmol/L")}</td></tr>
       <tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${escapeHtml(value(collection) || "-")}</td></tr>
       <tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method) || "Laboratory-validated electrolyte method")}</td></tr>
       <tr><td><strong>Concurrent Serum Electrolytes / Bicarbonate</strong></td><td colspan="3">${escapeHtml(value(serum) || "Not reported")}</td></tr>
@@ -15507,7 +15524,7 @@ function buildChlamydiaAntigenReportBody(test) {
     <table class="results-table single-analyte-table chlamydia-antigen-table" data-report-content="chlamydia-antigen"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Specimen / Collection Site</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "-")}</td></tr>
       <tr class="thyroid-antibodies-section"><td colspan="4"><strong>CHLAMYDIA TRACHOMATIS ANTIGEN DETECTION</strong></td></tr>
-      <tr><td><strong>Chlamydia trachomatis Antigen</strong></td><td>${escapeHtml(value(antigen) || "-")}</td><td>${escapeHtml(String(antigen.normal_range ?? "").trim() || "Laboratory-validated assay interpretation")}</td><td></td></tr>
+      <tr><td><strong>Chlamydia trachomatis Antigen</strong></td><td>${escapeHtml(value(antigen) || "-")}</td><td>${escapeHtml(reportReference(antigen, "Laboratory-validated assay interpretation"))}</td><td></td></tr>
       <tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${escapeHtml(value(collection) || "-")}</td></tr>
       <tr><td><strong>Method / Kit / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method) || "Laboratory-validated antigen assay")}</td></tr>
       <tr><td><strong>Assay Control Status</strong></td><td colspan="3">${escapeHtml(value(control) || "Not reported")}</td></tr>
@@ -15527,7 +15544,7 @@ function buildChlamydiaAntibodyIggIgmReportBody(test) {
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Clinical History", "Indication"]);
   const directDetection = field(["Direct Detection / NAAT Result (If Performed)", "NAAT Result", "Direct Detection", "Chlamydia Trachomatis Results"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const row = (label, parameter) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || "Laboratory-validated assay interpretation")}</td><td></td></tr>`;
+  const row = (label, parameter) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated assay interpretation"))}</td><td></td></tr>`;
   return `
     <table class="results-table single-analyte-table chlamydia-antibody-igg-igm-table" data-report-content="chlamydia-antibody-igg-igm"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "Serum")}</td></tr>
@@ -15553,7 +15570,7 @@ function buildChikungunyaIgmReportBody(test) {
   const clinical = field(["Clinical Details / Travel History", "Clinical Details", "Travel History"]);
   const confirmation = field(["Confirmatory Neutralizing Antibody Test / Referral", "Confirmatory Neutralizing Antibody Test", "Confirmatory Test", "Referral"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const row = (label, parameter, range = "Laboratory-validated assay interpretation") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || range)}</td><td></td></tr>`;
+  const row = (label, parameter, range = "Laboratory-validated assay interpretation") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td></td></tr>`;
   return `
     <table class="results-table single-analyte-table chikungunya-igm-table" data-report-content="chikungunya-igm"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "Serum")}</td></tr>
@@ -15579,7 +15596,7 @@ function buildChikungunyaIggReportBody(test) {
   const days = field(["Days Since Symptom Onset", "Days of Illness"]);
   const clinical = field(["Clinical Details / Travel History", "Clinical Details", "Travel History"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const row = (label, parameter, range = "Laboratory-validated assay interpretation") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || range)}</td><td></td></tr>`;
+  const row = (label, parameter, range = "Laboratory-validated assay interpretation") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td></td></tr>`;
   return `
     <table class="results-table single-analyte-table chikungunya-igg-table" data-report-content="chikungunya-igg"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(value(specimen) || test.sample_type || "Serum")}</td></tr>
@@ -16236,7 +16253,7 @@ function buildKalaAzarRapidTestReportBody(test) {
     ["Interpretation / Comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
   const specimenValue = value(specimen) === "-" ? String(test?.sample_type || "").trim() || "As validated by the rapid-test kit" : value(specimen);
-  return `<table class="results-table kala-azar-rapid-test-table" data-report-content="kala-azar-rapid-test"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>KALA-AZAR (VISCERAL LEISHMANIASIS) RAPID TEST</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(specimenValue)}</td><td colspan="2">Use only specimen types validated by the test kit and laboratory</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Kala-azar Rapid Test Result" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes kala-azar-rapid-test-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Rapid rK39-type tests detect anti-Leishmania antibodies and provide supportive evidence for visceral leishmaniasis only when interpreted with compatible clinical and epidemiological findings.</li><li>A reactive antibody result does not by itself establish active disease, distinguish past from current infection, or assess cure or relapse; antibodies may persist after treatment.</li><li>A non-reactive result does not exclude visceral leishmaniasis. Test performance varies by geography and host factors, including HIV co-infection; use additional parasitological or molecular testing when clinically indicated.</li></ul></div>`;
+  return `<table class="results-table kala-azar-rapid-test-table" data-report-content="kala-azar-rapid-test"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>KALA-AZAR (VISCERAL LEISHMANIASIS) RAPID TEST</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(specimenValue)}</td><td colspan="2">Use only specimen types validated by the test kit and laboratory</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Kala-azar Rapid Test Result" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes kala-azar-rapid-test-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Rapid rK39-type tests detect anti-Leishmania antibodies and provide supportive evidence for visceral leishmaniasis only when interpreted with compatible clinical and epidemiological findings.</li><li>A reactive antibody result does not by itself establish active disease, distinguish past from current infection, or assess cure or relapse; antibodies may persist after treatment.</li><li>A non-reactive result does not exclude visceral leishmaniasis. Test performance varies by geography and host factors, including HIV co-infection; use additional parasitological or molecular testing when clinically indicated.</li></ul></div>`;
 }
 
 function buildLeishmaniaKalaAzarAntibodyIggReportBody(test) {
@@ -16257,7 +16274,7 @@ function buildLeishmaniaKalaAzarAntibodyIggReportBody(test) {
     ["Additional Parasitological / Molecular Testing, if performed", additional, "Report assay and result when available", ""],
     ["Interpretation / Comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table leishmania-antibody-igg-table" data-report-content="leishmania-kala-azar-antibody-igg"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEISHMANIA / KALA-AZAR ANTIBODY IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum antibody assay</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Leishmania / Kala-azar Antibody IgG, Serum" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leishmania-antibody-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Leishmania antibody testing can provide supportive evidence for visceral leishmaniasis when interpreted with compatible clinical and epidemiological findings.</li><li>A reactive IgG result detects antibodies and must not be used as the sole criterion to diagnose active disease, distinguish active from quiescent or past infection, or assess cure or relapse.</li><li>A non-reactive result does not exclude visceral leishmaniasis. Assay performance can vary by geography and host factors; antibody responses may be reduced in immunocompromised patients, including people with HIV co-infection.</li><li>Use direct parasite detection and/or validated molecular testing when clinically indicated.</li></ul></div>`;
+  return `<table class="results-table leishmania-antibody-igg-table" data-report-content="leishmania-kala-azar-antibody-igg"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEISHMANIA / KALA-AZAR ANTIBODY IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum antibody assay</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Leishmania / Kala-azar Antibody IgG, Serum" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leishmania-antibody-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Leishmania antibody testing can provide supportive evidence for visceral leishmaniasis when interpreted with compatible clinical and epidemiological findings.</li><li>A reactive IgG result detects antibodies and must not be used as the sole criterion to diagnose active disease, distinguish active from quiescent or past infection, or assess cure or relapse.</li><li>A non-reactive result does not exclude visceral leishmaniasis. Assay performance can vary by geography and host factors; antibody responses may be reduced in immunocompromised patients, including people with HIV co-infection.</li><li>Use direct parasite detection and/or validated molecular testing when clinically indicated.</li></ul></div>`;
 }
 
 function buildLeishmaniaKalaAzarAntibodyIgmReportBody(test) {
@@ -16278,7 +16295,7 @@ function buildLeishmaniaKalaAzarAntibodyIgmReportBody(test) {
     ["Additional Parasitological / Molecular Testing, if performed", additional, "Report assay and result when available", ""],
     ["Interpretation / Comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table leishmania-antibody-igm-table" data-report-content="leishmania-kala-azar-antibody-igm"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEISHMANIA / KALA-AZAR ANTIBODY IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum antibody assay</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Leishmania / Kala-azar Antibody IgM, Serum" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leishmania-antibody-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Leishmania antibody testing can provide supportive evidence for visceral leishmaniasis only when interpreted with compatible clinical and epidemiological findings.</li><li>IgM-specific assays have limited diagnostic utility for parasitic infections and a reactive result must not be used alone to diagnose active visceral leishmaniasis, determine timing of infection, or assess cure or relapse.</li><li>A non-reactive result does not exclude visceral leishmaniasis. Assay performance can vary by geography and host factors; antibody responses may be reduced in immunocompromised patients, including people with HIV co-infection.</li><li>Use direct parasite detection and/or validated molecular testing when clinically indicated.</li></ul></div>`;
+  return `<table class="results-table leishmania-antibody-igm-table" data-report-content="leishmania-kala-azar-antibody-igm"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEISHMANIA / KALA-AZAR ANTIBODY IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum antibody assay</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Leishmania / Kala-azar Antibody IgM, Serum" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leishmania-antibody-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Leishmania antibody testing can provide supportive evidence for visceral leishmaniasis only when interpreted with compatible clinical and epidemiological findings.</li><li>IgM-specific assays have limited diagnostic utility for parasitic infections and a reactive result must not be used alone to diagnose active visceral leishmaniasis, determine timing of infection, or assess cure or relapse.</li><li>A non-reactive result does not exclude visceral leishmaniasis. Assay performance can vary by geography and host factors; antibody responses may be reduced in immunocompromised patients, including people with HIV co-infection.</li><li>Use direct parasite detection and/or validated molecular testing when clinically indicated.</li></ul></div>`;
 }
 
 function buildLeptospiraAntibodiesIggIgmReportBody(test) {
@@ -16300,7 +16317,7 @@ function buildLeptospiraAntibodiesIggIgmReportBody(test) {
     ["MAT / PCR / Other Confirmatory Testing, if performed", confirmatory, "Report assay and result when available", ""],
     ["Interpretation / Comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table leptospira-igg-igm-table" data-report-content="leptospira-antibodies-igg-igm"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEPTOSPIRA ANTIBODIES (IgG &amp; IgM)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serological assessment; interpret with illness timing</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${["Leptospira Antibody IgG, Serum", "Leptospira Antibody IgM, Serum"].includes(label) ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leptospira-igg-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Leptospira antibody results must be interpreted with symptom onset, clinical findings, and exposure history. Antibodies may be absent early in illness; a negative early serum result does not exclude leptospirosis.</li><li>IgM-based serologic screening results are supportive rather than confirmatory. Where clinically indicated, confirm a positive screening result with microscopic agglutination testing (MAT) or use validated molecular testing according to specimen timing.</li><li>Antibody detection alone does not definitively diagnose acute infection or establish cure. For early illness, validated PCR on an appropriate specimen may provide useful complementary evidence.</li></ul></div>`;
+  return `<table class="results-table leptospira-igg-igm-table" data-report-content="leptospira-antibodies-igg-igm"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEPTOSPIRA ANTIBODIES (IgG &amp; IgM)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serological assessment; interpret with illness timing</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${["Leptospira Antibody IgG, Serum", "Leptospira Antibody IgM, Serum"].includes(label) ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leptospira-igg-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Leptospira antibody results must be interpreted with symptom onset, clinical findings, and exposure history. Antibodies may be absent early in illness; a negative early serum result does not exclude leptospirosis.</li><li>IgM-based serologic screening results are supportive rather than confirmatory. Where clinically indicated, confirm a positive screening result with microscopic agglutination testing (MAT) or use validated molecular testing according to specimen timing.</li><li>Antibody detection alone does not definitively diagnose acute infection or establish cure. For early illness, validated PCR on an appropriate specimen may provide useful complementary evidence.</li></ul></div>`;
 }
 
 function buildLeptospiraAntibodyIggReportBody(test) {
@@ -16323,7 +16340,7 @@ function buildLeptospiraAntibodyIggReportBody(test) {
     ["MAT / PCR / Other Confirmatory Testing, if performed", confirmatory, "Report assay and result when available", ""],
     ["Interpretation / Comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table leptospira-igg-table" data-report-content="leptospira-antibody-igg"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEPTOSPIRA ANTIBODY IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serological assessment; interpret with illness timing</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Leptospira Antibody IgG, Serum" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leptospira-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Detection of Leptospira IgG indicates an antibody response or exposure but does not alone establish acute infection, determine infection timing, or assess cure.</li><li>Interpret a single IgG result with symptoms, exposure history, assay method, and collection timing. Paired acute and convalescent serum testing and MAT may provide more meaningful serologic evidence where available.</li><li>A non-reactive result does not exclude early leptospirosis. Use validated molecular testing on an appropriate specimen when clinically indicated.</li></ul></div>`;
+  return `<table class="results-table leptospira-igg-table" data-report-content="leptospira-antibody-igg"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEPTOSPIRA ANTIBODY IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serological assessment; interpret with illness timing</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Leptospira Antibody IgG, Serum" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leptospira-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Detection of Leptospira IgG indicates an antibody response or exposure but does not alone establish acute infection, determine infection timing, or assess cure.</li><li>Interpret a single IgG result with symptoms, exposure history, assay method, and collection timing. Paired acute and convalescent serum testing and MAT may provide more meaningful serologic evidence where available.</li><li>A non-reactive result does not exclude early leptospirosis. Use validated molecular testing on an appropriate specimen when clinically indicated.</li></ul></div>`;
 }
 
 function buildLeptospiraAntibodyIgmReportBody(test) {
@@ -16346,7 +16363,7 @@ function buildLeptospiraAntibodyIgmReportBody(test) {
     ["MAT / PCR / Other Confirmatory Testing, if performed", confirmatory, "Report assay and result when available", ""],
     ["Interpretation / Comments", comments, "Use the performing laboratory's validated interpretation", ""],
   ];
-  return `<table class="results-table leptospira-igm-table" data-report-content="leptospira-antibody-igm"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEPTOSPIRA ANTIBODY IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">IgM serological screening assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Leptospira Antibody IgM, Serum" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leptospira-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive Leptospira IgM result is supportive screening evidence but does not alone definitively diagnose acute infection; confirm positive screening results with MAT or other validated confirmatory testing when clinically indicated.</li><li>A non-reactive result does not exclude leptospirosis, particularly early in illness before antibodies are detectable. Consider a convalescent serum specimen if suspicion remains.</li><li>Interpret with symptom onset, exposure history, and the assay method. IgM may remain detectable after prior exposure or infection and must not be used to establish cure or response to therapy.</li></ul></div>`;
+  return `<table class="results-table leptospira-igm-table" data-report-content="leptospira-antibody-igm"><thead><tr><th style="width:40%">Investigation</th><th style="width:24%">Result</th><th style="width:26%">Reference / note</th><th style="width:10%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>LEPTOSPIRA ANTIBODY IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">IgM serological screening assessment</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${label === "Leptospira Antibody IgM, Serum" ? `<span class="${status?.className || ""}">${escapeHtml(value(parameter))}</span>` : escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes leptospira-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive Leptospira IgM result is supportive screening evidence but does not alone definitively diagnose acute infection; confirm positive screening results with MAT or other validated confirmatory testing when clinically indicated.</li><li>A non-reactive result does not exclude leptospirosis, particularly early in illness before antibodies are detectable. Consider a convalescent serum specimen if suspicion remains.</li><li>Interpret with symptom onset, exposure history, and the assay method. IgM may remain detectable after prior exposure or infection and must not be used to establish cure or response to therapy.</li></ul></div>`;
 }
 
 function buildFreeInsulinReportBody(test) {
@@ -16372,7 +16389,7 @@ function buildFreeInsulinReportBody(test) {
     ["Insulin Antibody Result, if available", antibodies, "Report with assay interpretation", ""],
   ];
 
-  return `<table class="results-table free-insulin-table" data-report-content="free-insulin"><thead><tr><th style="width:40%">Investigation</th><th style="width:25%">Result</th><th style="width:22%">Reference value / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE INSULIN - SERUM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Serum" : value(specimen))}</td><td colspan="2">Serum</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}<tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes free-insulin-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Free insulin represents insulin not bound by circulating insulin antibodies and is interpreted in relation to glucose, timing of collection, and the clinical setting.</li><li>When free and total insulin differ substantially, insulin antibodies or assay-related effects may require correlation with an insulin-antibody result and the performing laboratory&rsquo;s method.</li><li>Insulin analog recognition and immunoassay interference vary by method; interpret results with treatment history and the laboratory&rsquo;s assay limitations.</li></ul></div>`;
+  return `<table class="results-table free-insulin-table" data-report-content="free-insulin"><thead><tr><th style="width:40%">Investigation</th><th style="width:25%">Result</th><th style="width:22%">Reference value / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>FREE INSULIN - SERUM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Serum" : value(specimen))}</td><td colspan="2">Serum</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}<tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes free-insulin-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Free insulin represents insulin not bound by circulating insulin antibodies and is interpreted in relation to glucose, timing of collection, and the clinical setting.</li><li>When free and total insulin differ substantially, insulin antibodies or assay-related effects may require correlation with an insulin-antibody result and the performing laboratory&rsquo;s method.</li><li>Insulin analog recognition and immunoassay interference vary by method; interpret results with treatment history and the laboratory&rsquo;s assay limitations.</li></ul></div>`;
 }
 
 function buildMidnightInsulinReportBody(test) {
@@ -16398,7 +16415,7 @@ function buildMidnightInsulinReportBody(test) {
     ["Exogenous Insulin / Glucose-Altering Medication Details", treatment, "State product and timing if known", ""],
   ];
 
-  return `<table class="results-table midnight-insulin-table" data-report-content="midnight-insulin"><thead><tr><th style="width:40%">Investigation</th><th style="width:25%">Result</th><th style="width:22%">Reference value / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>INSULIN - MIDNIGHT SERUM SAMPLE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Serum" : value(specimen))}</td><td colspan="2">Serum</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}<tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes midnight-insulin-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Midnight insulin is timing-critical; use the verified collection time, glucose concentration, fasting or study protocol, and medication history for interpretation.</li><li>A standard fasting insulin reference interval may not apply unless the collection conditions satisfy the performing laboratory&rsquo;s validated requirements.</li><li>Interpret insulin together with concurrent glucose and, where clinically indicated, C-peptide and proinsulin rather than as a stand-alone diagnosis.</li></ul></div>`;
+  return `<table class="results-table midnight-insulin-table" data-report-content="midnight-insulin"><thead><tr><th style="width:40%">Investigation</th><th style="width:25%">Result</th><th style="width:22%">Reference value / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>INSULIN - MIDNIGHT SERUM SAMPLE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Serum" : value(specimen))}</td><td colspan="2">Serum</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}<tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes midnight-insulin-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>Midnight insulin is timing-critical; use the verified collection time, glucose concentration, fasting or study protocol, and medication history for interpretation.</li><li>A standard fasting insulin reference interval may not apply unless the collection conditions satisfy the performing laboratory&rsquo;s validated requirements.</li><li>Interpret insulin together with concurrent glucose and, where clinically indicated, C-peptide and proinsulin rather than as a stand-alone diagnosis.</li></ul></div>`;
 }
 
 function buildTyphidotReportBody(test) {
@@ -16514,7 +16531,7 @@ function buildHdvAntibodyReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hdv-antibody-table" data-report-content="hdv-antibody"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS D VIRUS (HDV) ANTIBODY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum or plasma, as validated by the laboratory</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hdv-antibody-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Anti-HDV antibody detection indicates exposure or immune response to HDV; it does not by itself establish active viraemic infection.</li><li>Interpret results with hepatitis B serology. HDV RNA testing is used to assess active HDV viraemia when clinically indicated.</li><li>Use the performing laboratory&rsquo;s validated assay interpretation and correlate with clinical and epidemiological information.</li></ul></div>`;
+  return `<table class="results-table hdv-antibody-table" data-report-content="hdv-antibody"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS D VIRUS (HDV) ANTIBODY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum or plasma, as validated by the laboratory</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hdv-antibody-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Anti-HDV antibody detection indicates exposure or immune response to HDV; it does not by itself establish active viraemic infection.</li><li>Interpret results with hepatitis B serology. HDV RNA testing is used to assess active HDV viraemia when clinically indicated.</li><li>Use the performing laboratory&rsquo;s validated assay interpretation and correlate with clinical and epidemiological information.</li></ul></div>`;
 }
 
 function buildHevTotalAntibodyReportBody(test) {
@@ -16532,7 +16549,7 @@ function buildHevTotalAntibodyReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hev-total-antibody-table" data-report-content="hev-total-antibody"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS E VIRUS (HEV) TOTAL ANTIBODY (IgG + IgM)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum or plasma, as validated by the laboratory</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hev-total-antibody-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Total anti-HEV combines IgG and IgM antibody detection and should not be used alone to determine acute HEV infection.</li><li>When recent hepatitis E is suspected, interpret with a separately measured anti-HEV IgM result and clinical timing; HEV RNA may be required in selected situations.</li><li>Interpret with liver tests, symptoms, exposure history, and the performing laboratory&rsquo;s validated assay information.</li></ul></div>`;
+  return `<table class="results-table hev-total-antibody-table" data-report-content="hev-total-antibody"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS E VIRUS (HEV) TOTAL ANTIBODY (IgG + IgM)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum or plasma, as validated by the laboratory</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hev-total-antibody-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Total anti-HEV combines IgG and IgM antibody detection and should not be used alone to determine acute HEV infection.</li><li>When recent hepatitis E is suspected, interpret with a separately measured anti-HEV IgM result and clinical timing; HEV RNA may be required in selected situations.</li><li>Interpret with liver tests, symptoms, exposure history, and the performing laboratory&rsquo;s validated assay information.</li></ul></div>`;
 }
 
 function buildHevAntibodyIggReportBody(test) {
@@ -16550,7 +16567,7 @@ function buildHevAntibodyIggReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hev-antibody-igg-table" data-report-content="hev-antibody-igg"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS E VIRUS (HEV) ANTIBODY IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hev-antibody-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive anti-HEV IgG result indicates antibody detection and is commonly consistent with previous exposure; it must not alone establish current or recent hepatitis E infection.</li><li>When recent hepatitis E is suspected, interpret with a separately measured anti-HEV IgM result, exposure timing, liver tests, and symptoms.</li><li>HEV RNA testing may be required in selected situations, including when active infection needs clarification.</li><li>A non-reactive result may occur before seroconversion after recent exposure or in immunocompromised patients.</li></ul></div>`;
+  return `<table class="results-table hev-antibody-igg-table" data-report-content="hev-antibody-igg"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS E VIRUS (HEV) ANTIBODY IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hev-antibody-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive anti-HEV IgG result indicates antibody detection and is commonly consistent with previous exposure; it must not alone establish current or recent hepatitis E infection.</li><li>When recent hepatitis E is suspected, interpret with a separately measured anti-HEV IgM result, exposure timing, liver tests, and symptoms.</li><li>HEV RNA testing may be required in selected situations, including when active infection needs clarification.</li><li>A non-reactive result may occur before seroconversion after recent exposure or in immunocompromised patients.</li></ul></div>`;
 }
 
 function buildHevAntibodyIgmReportBody(test) {
@@ -16568,7 +16585,7 @@ function buildHevAntibodyIgmReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hev-antibody-igm-table" data-report-content="hev-antibody-igm"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS E VIRUS (HEV) ANTIBODY IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hev-antibody-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive anti-HEV IgM result may support recent hepatitis E when aligned with symptoms, liver tests, and exposure timing; it must not alone confirm acute infection.</li><li>Interpret with anti-HEV IgG and consider HEV RNA testing when active infection needs clarification.</li><li>False-reactive or persistent antibody results can occur; the laboratory&rsquo;s validated assay and the complete clinical assessment take precedence.</li><li>A non-reactive result may occur before seroconversion after recent exposure or in immunocompromised patients.</li></ul></div>`;
+  return `<table class="results-table hev-antibody-igm-table" data-report-content="hev-antibody-igm"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS E VIRUS (HEV) ANTIBODY IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hev-antibody-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive anti-HEV IgM result may support recent hepatitis E when aligned with symptoms, liver tests, and exposure timing; it must not alone confirm acute infection.</li><li>Interpret with anti-HEV IgG and consider HEV RNA testing when active infection needs clarification.</li><li>False-reactive or persistent antibody results can occur; the laboratory&rsquo;s validated assay and the complete clinical assessment take precedence.</li><li>A non-reactive result may occur before seroconversion after recent exposure or in immunocompromised patients.</li></ul></div>`;
 }
 
 function buildHlaB27ReportBody(test) {
@@ -16582,7 +16599,7 @@ function buildHlaB27ReportBody(test) {
     ["Clinical indication", field(["Clinical Indication", "Clinical Context", "Indication"]), "Clinical information supplied with the request", ""],
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
-  return `<table class="results-table hla-b27-table" data-report-content="hla-b27"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HLA-B27</strong></td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hla-b27-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>HLA-B27 is a genetic marker. A positive result can support assessment of spondyloarthritis in an appropriate clinical setting, but does not establish a diagnosis by itself.</li><li>HLA-B27 occurs in some healthy people, and a negative result does not exclude spondyloarthritis or other inflammatory disease.</li><li>Interpret with symptoms, examination, imaging, inflammatory markers, and specialist assessment where appropriate.</li></ul></div>`;
+  return `<table class="results-table hla-b27-table" data-report-content="hla-b27"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HLA-B27</strong></td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hla-b27-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>HLA-B27 is a genetic marker. A positive result can support assessment of spondyloarthritis in an appropriate clinical setting, but does not establish a diagnosis by itself.</li><li>HLA-B27 occurs in some healthy people, and a negative result does not exclude spondyloarthritis or other inflammatory disease.</li><li>Interpret with symptoms, examination, imaging, inflammatory markers, and specialist assessment where appropriate.</li></ul></div>`;
 }
 
 function buildHangingDropPreparationReportBody(test) {
@@ -16596,7 +16613,7 @@ function buildHangingDropPreparationReportBody(test) {
     ["Method / magnification", field(["Method / Magnification", "Method", "Magnification"]), "State the method used", ""],
     ["Correlation / follow-up", field(["Correlation / Follow-up", "Culture Correlation", "Comments"]), "Culture or molecular confirmation when indicated", ""],
   ];
-  return `<table class="results-table hanging-drop-table" data-report-content="hanging-drop-preparation"><thead><tr><th style="width:38%">Report element</th><th style="width:22%">Result</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HANGING DROP PREPARATION</strong></td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hanging-drop-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Report direct microscopy observations only. Motility must be distinguished from Brownian movement and fluid flow artefact.</li><li>A hanging-drop observation alone does not identify an organism or confirm an infectious diagnosis; correlate with culture, antigen, or molecular testing when indicated.</li><li>Document specimen quality, timing, and any limitation that could affect microscopy.</li></ul></div>`;
+  return `<table class="results-table hanging-drop-table" data-report-content="hanging-drop-preparation"><thead><tr><th style="width:38%">Report element</th><th style="width:22%">Result</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HANGING DROP PREPARATION</strong></td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hanging-drop-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Report direct microscopy observations only. Motility must be distinguished from Brownian movement and fluid flow artefact.</li><li>A hanging-drop observation alone does not identify an organism or confirm an infectious diagnosis; correlate with culture, antigen, or molecular testing when indicated.</li><li>Document specimen quality, timing, and any limitation that could affect microscopy.</li></ul></div>`;
 }
 
 function buildVdrlReportBody(test) {
@@ -16648,7 +16665,7 @@ function buildKahnTestReportBody(test) {
     ["Previous Non-treponemal Test / Titre, if available", previous, "For clinical comparison only"],
     ["Interpretation / Comments", comments, "Correlate with clinical history and confirmatory testing"],
   ];
-  return `<table class="results-table kahn-test-table" data-report-content="kahn-test"><thead><tr><th style="width:38%">Investigation</th><th style="width:24%">Result</th><th style="width:38%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>KAHN TEST - NON-TREPONEMAL SEROLOGY</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes kahn-test-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>The Kahn test is a historical non-treponemal flocculation test that detects reagin-type antibodies; it is not specific for <em>Treponema pallidum</em>.</li><li>A reactive result requires correlation with a treponemal-specific confirmatory assay and the clinical history. False-reactive and false-negative results can occur.</li><li>When serial non-treponemal monitoring is requested, use the same validated method and report the laboratory result or titre; do not infer disease stage or treatment response from this result alone.</li></ul></div>`;
+  return `<table class="results-table kahn-test-table" data-report-content="kahn-test"><thead><tr><th style="width:38%">Investigation</th><th style="width:24%">Result</th><th style="width:38%">Reference / note</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="3"><strong>KAHN TEST - NON-TREPONEMAL SEROLOGY</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter)).replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes kahn-test-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>The Kahn test is a historical non-treponemal flocculation test that detects reagin-type antibodies; it is not specific for <em>Treponema pallidum</em>.</li><li>A reactive result requires correlation with a treponemal-specific confirmatory assay and the clinical history. False-reactive and false-negative results can occur.</li><li>When serial non-treponemal monitoring is requested, use the same validated method and report the laboratory result or titre; do not infer disease stage or treatment response from this result alone.</li></ul></div>`;
 }
 
 function buildHavIggReportBody(test) {
@@ -16695,7 +16712,7 @@ function buildHavTotalReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hav-total-table" data-report-content="hav-total"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS A TOTAL ANTIBODY (ANTI-HAV, IgG + IgM)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum specimen, unless otherwise validated by the laboratory</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hav-total-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Total anti-HAV measures combined IgG and IgM antibodies. A reactive total result alone does not distinguish current or recent infection from past infection or vaccination.</li><li>When acute hepatitis A is clinically suspected, interpret a total anti-HAV result with anti-HAV IgM and the clinical presentation; do not use total antibody alone to diagnose acute illness.</li><li>Use the performing laboratory&rsquo;s validated assay-specific result interpretation. A nonreactive result does not exclude very early exposure when clinical suspicion remains.</li></ul></div>`;
+  return `<table class="results-table hav-total-table" data-report-content="hav-total"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS A TOTAL ANTIBODY (ANTI-HAV, IgG + IgM)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum specimen, unless otherwise validated by the laboratory</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hav-total-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Total anti-HAV measures combined IgG and IgM antibodies. A reactive total result alone does not distinguish current or recent infection from past infection or vaccination.</li><li>When acute hepatitis A is clinically suspected, interpret a total anti-HAV result with anti-HAV IgM and the clinical presentation; do not use total antibody alone to diagnose acute illness.</li><li>Use the performing laboratory&rsquo;s validated assay-specific result interpretation. A nonreactive result does not exclude very early exposure when clinical suspicion remains.</li></ul></div>`;
 }
 
 function buildHavIgmReportBody(test) {
@@ -16747,7 +16764,7 @@ function buildHepatitisCRnaPcrQuantitativeReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hcv-rna-quantitative-table" data-report-content="hcv-rna-quantitative"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS C VIRUS (HCV) RNA PCR - QUANTITATIVE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Use the specimen validated for the stated molecular assay</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hcv-rna-quantitative-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>An undetected result means HCV RNA was not detected in this specimen by the stated assay. Detected below the lower quantification limit is not equivalent to undetected.</li><li>A quantified result is reported in the assay&rsquo;s units and range. Compare serial values only when collection context, method, and units are documented.</li><li>An invalid, inhibited, or inconclusive result requires repeat collection or testing according to the performing laboratory&rsquo;s procedure.</li><li>Interpret HCV RNA with the HCV antibody result, exposure timing, clinical context, and treatment history. A single RNA result must not alone determine disease stage or treatment decisions.</li></ul></div>`;
+  return `<table class="results-table hcv-rna-quantitative-table" data-report-content="hcv-rna-quantitative"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS C VIRUS (HCV) RNA PCR - QUANTITATIVE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Use the specimen validated for the stated molecular assay</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hcv-rna-quantitative-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>An undetected result means HCV RNA was not detected in this specimen by the stated assay. Detected below the lower quantification limit is not equivalent to undetected.</li><li>A quantified result is reported in the assay&rsquo;s units and range. Compare serial values only when collection context, method, and units are documented.</li><li>An invalid, inhibited, or inconclusive result requires repeat collection or testing according to the performing laboratory&rsquo;s procedure.</li><li>Interpret HCV RNA with the HCV antibody result, exposure timing, clinical context, and treatment history. A single RNA result must not alone determine disease stage or treatment decisions.</li></ul></div>`;
 }
 
 function buildHcvRapidScreeningReportBody(test) {
@@ -16795,7 +16812,7 @@ function buildHcvAntibodyIggReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hcv-antibody-igg-table" data-report-content="hcv-antibody-igg"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS C VIRUS (HCV) ANTIBODY IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hcv-antibody-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive HCV antibody IgG result indicates antibody detection and may reflect current infection, past resolved infection, or a biologic false-reactive result.</li><li>HCV RNA nucleic-acid testing is needed to determine whether current viraemia is present after a reactive antibody result.</li><li>A non-reactive result may occur before seroconversion after recent exposure or in some immunocompromised patients. Consider HCV RNA testing when clinically indicated.</li><li>This antibody result must not alone establish current infection, disease stage, or treatment response.</li></ul></div>`;
+  return `<table class="results-table hcv-antibody-igg-table" data-report-content="hcv-antibody-igg"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS C VIRUS (HCV) ANTIBODY IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hcv-antibody-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive HCV antibody IgG result indicates antibody detection and may reflect current infection, past resolved infection, or a biologic false-reactive result.</li><li>HCV RNA nucleic-acid testing is needed to determine whether current viraemia is present after a reactive antibody result.</li><li>A non-reactive result may occur before seroconversion after recent exposure or in some immunocompromised patients. Consider HCV RNA testing when clinically indicated.</li><li>This antibody result must not alone establish current infection, disease stage, or treatment response.</li></ul></div>`;
 }
 
 function buildHcvAntibodyIgmReportBody(test) {
@@ -16813,7 +16830,7 @@ function buildHcvAntibodyIgmReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hcv-antibody-igm-table" data-report-content="hcv-antibody-igm"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS C VIRUS (HCV) ANTIBODY IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hcv-antibody-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive HCV antibody IgM result must not be used alone to diagnose recent or acute HCV infection; HCV IgM may persist or be present in chronic infection.</li><li>HCV RNA nucleic-acid testing is needed to determine whether current viraemia is present.</li><li>A non-reactive result may occur before seroconversion after recent exposure or in immunocompromised patients.</li><li>Interpret with total or IgG antibody, HCV RNA, exposure timing, and the clinical context.</li></ul></div>`;
+  return `<table class="results-table hcv-antibody-igm-table" data-report-content="hcv-antibody-igm"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS C VIRUS (HCV) ANTIBODY IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hcv-antibody-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive HCV antibody IgM result must not be used alone to diagnose recent or acute HCV infection; HCV IgM may persist or be present in chronic infection.</li><li>HCV RNA nucleic-acid testing is needed to determine whether current viraemia is present.</li><li>A non-reactive result may occur before seroconversion after recent exposure or in immunocompromised patients.</li><li>Interpret with total or IgG antibody, HCV RNA, exposure timing, and the clinical context.</li></ul></div>`;
 }
 
 function buildHcvTotalAntibodyReportBody(test) {
@@ -16831,7 +16848,7 @@ function buildHcvTotalAntibodyReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hcv-total-antibody-table" data-report-content="hcv-total-antibody"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS C VIRUS (HCV) TOTAL ANTIBODY (IgM + IgG)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hcv-total-antibody-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive total anti-HCV result indicates HCV antibody detection; it does not by itself distinguish current infection, resolved past infection, or a biologic false-positive result.</li><li>HCV RNA / nucleic-acid testing is needed to determine whether current viraemia is present after a reactive antibody result.</li><li>A non-reactive antibody result can occur before seroconversion after recent exposure or in selected immunocompromised patients. Correlate with exposure timing and request HCV RNA testing when clinically indicated.</li></ul></div>`;
+  return `<table class="results-table hcv-total-antibody-table" data-report-content="hcv-total-antibody"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS C VIRUS (HCV) TOTAL ANTIBODY (IgM + IgG)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hcv-total-antibody-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive total anti-HCV result indicates HCV antibody detection; it does not by itself distinguish current infection, resolved past infection, or a biologic false-positive result.</li><li>HCV RNA / nucleic-acid testing is needed to determine whether current viraemia is present after a reactive antibody result.</li><li>A non-reactive antibody result can occur before seroconversion after recent exposure or in selected immunocompromised patients. Correlate with exposure timing and request HCV RNA testing when clinically indicated.</li></ul></div>`;
 }
 
 function buildHepatitisBViralDnaQualitativeReportBody(test) {
@@ -16851,7 +16868,7 @@ function buildHepatitisBViralDnaQualitativeReportBody(test) {
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
   const result = value(qualitative);
-  return `<table class="results-table hbv-dna-qualitative-table" data-report-content="hbv-dna-qualitative"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS B VIRUS (HBV) DNA - QUALITATIVE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Use the specimen validated for the stated molecular assay</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(result)?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hbv-dna-qualitative-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A detected qualitative HBV DNA result indicates HBV DNA was found in this specimen by the stated assay; it does not provide a viral-load value.</li><li>A not-detected result is limited by specimen quality and the assay&rsquo;s detection limit. It does not by itself exclude hepatitis B infection or intermittent low-level viraemia.</li><li>An invalid, inhibited, or indeterminate result requires repeat collection or repeat testing according to the performing laboratory&rsquo;s procedure.</li><li>Interpret with hepatitis-B serology, clinical context, and treatment history. A single detectable result must not alone determine acute versus chronic infection, infectivity, or treatment decisions.</li></ul></div>`;
+  return `<table class="results-table hbv-dna-qualitative-table" data-report-content="hbv-dna-qualitative"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS B VIRUS (HBV) DNA - QUALITATIVE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Use the specimen validated for the stated molecular assay</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(result)?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hbv-dna-qualitative-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A detected qualitative HBV DNA result indicates HBV DNA was found in this specimen by the stated assay; it does not provide a viral-load value.</li><li>A not-detected result is limited by specimen quality and the assay&rsquo;s detection limit. It does not by itself exclude hepatitis B infection or intermittent low-level viraemia.</li><li>An invalid, inhibited, or indeterminate result requires repeat collection or repeat testing according to the performing laboratory&rsquo;s procedure.</li><li>Interpret with hepatitis-B serology, clinical context, and treatment history. A single detectable result must not alone determine acute versus chronic infection, infectivity, or treatment decisions.</li></ul></div>`;
 }
 
 function buildHbsAgReportBody(test) {
@@ -16902,7 +16919,7 @@ function buildHbsAgQuantitativeReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hbsag-quantitative-table" data-report-content="hbsag-quantitative"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS B SURFACE ANTIGEN (HBsAg), QUANTITATIVE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum specimen, unless otherwise validated by the laboratory</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hbsag-quantitative-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret quantitative HBsAg using the performing laboratory&rsquo;s assay-specific units, measuring range, and reference or decision limits.</li><li>A quantitative HBsAg result alone does not establish acute versus chronic infection, infectivity, treatment eligibility, or treatment response. Interpret it with the complete hepatitis B serology and HBV DNA when clinically indicated.</li><li>For serial monitoring, compare results only when assay method, units, and collection context are documented; do not derive a trend from a single measurement.</li></ul></div>`;
+  return `<table class="results-table hbsag-quantitative-table" data-report-content="hbsag-quantitative"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS B SURFACE ANTIGEN (HBsAg), QUANTITATIVE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum specimen, unless otherwise validated by the laboratory</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hbsag-quantitative-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Interpret quantitative HBsAg using the performing laboratory&rsquo;s assay-specific units, measuring range, and reference or decision limits.</li><li>A quantitative HBsAg result alone does not establish acute versus chronic infection, infectivity, treatment eligibility, or treatment response. Interpret it with the complete hepatitis B serology and HBV DNA when clinically indicated.</li><li>For serial monitoring, compare results only when assay method, units, and collection context are documented; do not derive a trend from a single measurement.</li></ul></div>`;
 }
 
 function getAntiHbcIgmStatus(value) {
@@ -16959,7 +16976,7 @@ function buildHepatitisBProfileReportBody(test) {
   const rows = definitions.map(([label, aliases, defaultRange, defaultUnit]) => {
     const result = getInfectiousResult(test, aliases);
     const value = String(result.value || "").trim() || "-";
-    const range = result.normal_range || defaultRange;
+    const range = reportReference(result, defaultRange);
     const unit = result.unit || defaultUnit;
     return `<tr><td><strong>${escapeHtml(label)}</strong><div class="single-analyte-method">CMIA</div></td><td>${escapeHtml(value)}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr>`;
   }).join("");
@@ -17004,7 +17021,7 @@ function buildHepatitisBVirusTreatmentFollowUpReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hbv-treatment-follow-up-table" data-report-content="hbv-treatment-follow-up"><thead><tr><th style="width:38%">Monitoring element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS B VIRUS (HBV) TREATMENT FOLLOW-UP</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "As validated for the molecular assay")}</td><td colspan="2">Use the specimen validated for the stated molecular assay</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? escapeHtml(value(parameter) || "-") : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hbv-treatment-follow-up-notes"><div class="report-note-heading">Monitoring note :</div><ul><li>HBV DNA results support virologic monitoring only when interpreted with the treatment regimen, adherence, serial collection dates, liver tests, and complete hepatitis-B serology.</li><li>For trend assessment, compare quantitative results using the same validated assay and units where possible; a result below the lower quantification limit is not the same as an undetected result.</li><li>A single HBV DNA result must not alone determine treatment response, treatment failure, infectivity, liver disease stage, or a treatment change.</li><li>Clinical management and any treatment decision remain the responsibility of the treating clinician using applicable guidance and the complete patient record.</li></ul></div>`;
+  return `<table class="results-table hbv-treatment-follow-up-table" data-report-content="hbv-treatment-follow-up"><thead><tr><th style="width:38%">Monitoring element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS B VIRUS (HBV) TREATMENT FOLLOW-UP</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "As validated for the molecular assay")}</td><td colspan="2">Use the specimen validated for the stated molecular assay</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? escapeHtml(value(parameter) || "-") : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hbv-treatment-follow-up-notes"><div class="report-note-heading">Monitoring note :</div><ul><li>HBV DNA results support virologic monitoring only when interpreted with the treatment regimen, adherence, serial collection dates, liver tests, and complete hepatitis-B serology.</li><li>For trend assessment, compare quantitative results using the same validated assay and units where possible; a result below the lower quantification limit is not the same as an undetected result.</li><li>A single HBV DNA result must not alone determine treatment response, treatment failure, infectivity, liver disease stage, or a treatment change.</li><li>Clinical management and any treatment decision remain the responsibility of the treating clinician using applicable guidance and the complete patient record.</li></ul></div>`;
 }
 
 function buildHepatitisProfileReportBody(test) {
@@ -17025,7 +17042,7 @@ function buildHepatitisProfileReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hepatitis-profile-table" data-report-content="hepatitis-profile"><thead><tr><th style="width:38%">Profile component</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hepatitis-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This profile records only the viral-hepatitis markers actually performed; a blank or not-performed component must not be interpreted as a negative result.</li><li>Antibody, antigen, and nucleic-acid results answer different clinical questions. A reactive screening or antibody result does not by itself establish current viraemia, disease stage, or the timing of infection.</li><li>Interpret each reported marker with symptoms, liver tests, exposure timing, vaccination and treatment history, and the laboratory&rsquo;s validated algorithm.</li><li>Any confirmation, molecular testing, repeat collection, or clinical follow-up should follow the treating clinician and applicable laboratory or public-health guidance.</li></ul></div>`;
+  return `<table class="results-table hepatitis-profile-table" data-report-content="hepatitis-profile"><thead><tr><th style="width:38%">Profile component</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HEPATITIS PROFILE</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hepatitis-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This profile records only the viral-hepatitis markers actually performed; a blank or not-performed component must not be interpreted as a negative result.</li><li>Antibody, antigen, and nucleic-acid results answer different clinical questions. A reactive screening or antibody result does not by itself establish current viraemia, disease stage, or the timing of infection.</li><li>Interpret each reported marker with symptoms, liver tests, exposure timing, vaccination and treatment history, and the laboratory&rsquo;s validated algorithm.</li><li>Any confirmation, molecular testing, repeat collection, or clinical follow-up should follow the treating clinician and applicable laboratory or public-health guidance.</li></ul></div>`;
 }
 
 function buildHsv2IggReportBody(test) {
@@ -17044,7 +17061,7 @@ function buildHsv2IggReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hsv2-igg-table" data-report-content="hsv2-igg"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HERPES SIMPLEX VIRUS TYPE 2 (HSV-2) IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hsv2-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive type-specific HSV-2 IgG result indicates antibody detection; it does not establish the timing of infection, identify an active lesion, or prove the site of infection.</li><li>A non-reactive result can occur before antibodies develop after a recent exposure. Equivocal or low-positive results must be interpreted using the performing laboratory&rsquo;s validated assay and confirmation policy.</li><li>When compatible lesions are present, direct testing of the lesion by a validated molecular assay or culture may be clinically more informative than serum antibody testing.</li><li>Interpret with symptoms, examination findings, exposure history, and the treating clinician&rsquo;s assessment.</li></ul></div>`;
+  return `<table class="results-table hsv2-igg-table" data-report-content="hsv2-igg"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HERPES SIMPLEX VIRUS TYPE 2 (HSV-2) IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hsv2-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive type-specific HSV-2 IgG result indicates antibody detection; it does not establish the timing of infection, identify an active lesion, or prove the site of infection.</li><li>A non-reactive result can occur before antibodies develop after a recent exposure. Equivocal or low-positive results must be interpreted using the performing laboratory&rsquo;s validated assay and confirmation policy.</li><li>When compatible lesions are present, direct testing of the lesion by a validated molecular assay or culture may be clinically more informative than serum antibody testing.</li><li>Interpret with symptoms, examination findings, exposure history, and the treating clinician&rsquo;s assessment.</li></ul></div>`;
 }
 
 function buildHsv2IgmReportBody(test) {
@@ -17063,7 +17080,7 @@ function buildHsv2IgmReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hsv2-igm-table" data-report-content="hsv2-igm"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HERPES SIMPLEX VIRUS TYPE 2 (HSV-2) IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hsv2-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>HSV IgM assays are not type-specific and a reactive HSV IgM result must not be used alone to diagnose a new HSV-2 infection or to date an infection.</li><li>HSV IgM can be reactive during recurrent episodes and can be nonspecific. Interpret only with the performing laboratory&rsquo;s validated assay limitations and the complete clinical context.</li><li>When compatible lesions are present, direct testing of the lesion by a validated molecular assay or culture is preferred for diagnosis.</li><li>Type-specific HSV IgG, where clinically appropriate, and lesion testing answer different questions from HSV IgM.</li></ul></div>`;
+  return `<table class="results-table hsv2-igm-table" data-report-content="hsv2-igm"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HERPES SIMPLEX VIRUS TYPE 2 (HSV-2) IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hsv2-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>HSV IgM assays are not type-specific and a reactive HSV IgM result must not be used alone to diagnose a new HSV-2 infection or to date an infection.</li><li>HSV IgM can be reactive during recurrent episodes and can be nonspecific. Interpret only with the performing laboratory&rsquo;s validated assay limitations and the complete clinical context.</li><li>When compatible lesions are present, direct testing of the lesion by a validated molecular assay or culture is preferred for diagnosis.</li><li>Type-specific HSV IgG, where clinically appropriate, and lesion testing answer different questions from HSV IgM.</li></ul></div>`;
 }
 
 function buildHsv1IggReportBody(test) {
@@ -17082,7 +17099,7 @@ function buildHsv1IggReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hsv1-igg-table" data-report-content="hsv1-igg"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HERPES SIMPLEX VIRUS TYPE 1 (HSV-1) IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hsv1-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive type-specific HSV-1 IgG result indicates antibody detection; it does not establish the timing of infection, identify an active lesion, or determine whether infection is oral or genital.</li><li>A non-reactive result can occur before antibodies develop after a recent exposure. Equivocal or low-positive results must be interpreted using the performing laboratory&rsquo;s validated assay and confirmation policy.</li><li>When compatible lesions are present, direct testing of the lesion by a validated molecular assay or culture may be clinically more informative than serum antibody testing.</li><li>Interpret with symptoms, examination findings, exposure history, and the treating clinician&rsquo;s assessment.</li></ul></div>`;
+  return `<table class="results-table hsv1-igg-table" data-report-content="hsv1-igg"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HERPES SIMPLEX VIRUS TYPE 1 (HSV-1) IgG</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hsv1-igg-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive type-specific HSV-1 IgG result indicates antibody detection; it does not establish the timing of infection, identify an active lesion, or determine whether infection is oral or genital.</li><li>A non-reactive result can occur before antibodies develop after a recent exposure. Equivocal or low-positive results must be interpreted using the performing laboratory&rsquo;s validated assay and confirmation policy.</li><li>When compatible lesions are present, direct testing of the lesion by a validated molecular assay or culture may be clinically more informative than serum antibody testing.</li><li>Interpret with symptoms, examination findings, exposure history, and the treating clinician&rsquo;s assessment.</li></ul></div>`;
 }
 
 function buildHsv1IgmReportBody(test) {
@@ -17101,7 +17118,7 @@ function buildHsv1IgmReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Comments", "Comment"]), ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hsv1-igm-table" data-report-content="hsv1-igm"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HERPES SIMPLEX VIRUS TYPE 1 (HSV-1) IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hsv1-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>HSV IgM assays are not type-specific and a reactive HSV IgM result must not be used alone to diagnose a new HSV-1 infection or to date an infection.</li><li>HSV IgM can be reactive during recurrent episodes and can be nonspecific. Interpret only with the performing laboratory&rsquo;s validated assay limitations and the complete clinical context.</li><li>When compatible lesions are present, direct testing of the lesion by a validated molecular assay or culture is preferred for diagnosis.</li><li>Type-specific HSV IgG, where clinically appropriate, and lesion testing answer different questions from HSV IgM.</li></ul></div>`;
+  return `<table class="results-table hsv1-igm-table" data-report-content="hsv1-igm"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HERPES SIMPLEX VIRUS TYPE 1 (HSV-1) IgM</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum / Plasma")}</td><td colspan="2">Serum or plasma, as validated by the performing laboratory</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${index === 0 ? `<span class="${getQualitativeResultStatus(value(parameter))?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>` : escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hsv1-igm-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>HSV IgM assays are not type-specific and a reactive HSV IgM result must not be used alone to diagnose a new HSV-1 infection or to date an infection.</li><li>HSV IgM can be reactive during recurrent episodes and can be nonspecific. Interpret only with the performing laboratory&rsquo;s validated assay limitations and the complete clinical context.</li><li>When compatible lesions are present, direct testing of the lesion by a validated molecular assay or culture is preferred for diagnosis.</li><li>Type-specific HSV IgG, where clinically appropriate, and lesion testing answer different questions from HSV IgM.</li></ul></div>`;
 }
 
 function buildHomocystineReportBody(test, specimenKind) {
@@ -17134,7 +17151,7 @@ function buildHomocystineReportBody(test, specimenKind) {
   const title = urine ? "HOMOCYSTINE - URINE" : "HOMOCYSTINE - BLOOD";
   const marker = urine ? "homocystine-urine" : "homocystine-blood";
   const specimen = String(test?.sample_type || "").trim() || (urine ? "Urine" : "Blood specimen validated by laboratory");
-  return `<table class="results-table ${marker}-table" data-report-content="${marker}"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>${title}</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(specimen)}</td><td colspan="2">Use the validated specimen, collection, and handling procedure</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || (index === 0 ? "Laboratory-reported unit" : ""))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes ${marker}-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This format preserves the catalogue term “Homocystine”. Confirm the exact analyte, specimen, unit, and reference interval with the performing laboratory; do not treat it as interchangeable with a different assay.</li><li>Use the laboratory-validated interval printed with the result. Specimen type, collection conditions, handling, and method can affect interpretation.</li><li>Interpret with the clinical indication and any related studies actually performed. This result alone does not establish a diagnosis or treatment decision.</li></ul></div>`;
+  return `<table class="results-table ${marker}-table" data-report-content="${marker}"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>${title}</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(specimen)}</td><td colspan="2">Use the validated specimen, collection, and handling procedure</td></tr>${rows.map(([label, parameter, note], index) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || (index === 0 ? "Laboratory-reported unit" : ""))}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes ${marker}-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This format preserves the catalogue term “Homocystine”. Confirm the exact analyte, specimen, unit, and reference interval with the performing laboratory; do not treat it as interchangeable with a different assay.</li><li>Use the laboratory-validated interval printed with the result. Specimen type, collection conditions, handling, and method can affect interpretation.</li><li>Interpret with the clinical indication and any related studies actually performed. This result alone does not establish a diagnosis or treatment decision.</li></ul></div>`;
 }
 
 function buildHypertensionProfileReportBody(test) {
@@ -17154,7 +17171,7 @@ function buildHypertensionProfileReportBody(test) {
     ["Blood pressure / medication context, if provided", field(["Blood Pressure / Medication Context, if provided", "Blood Pressure Context", "Medication Context"]), "Clinical information supplied with the request"],
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), ""],
   ];
-  return `<table class="results-table hypertension-profile-table" data-report-content="hypertension-profile"><thead><tr><th style="width:38%">Profile component</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HYPERTENSION PROFILE</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hypertension-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This profile records only components actually performed. A blank or not-performed component must not be interpreted as a normal or negative result.</li><li>Laboratory results complement, but do not replace, repeated blood-pressure measurement, clinical assessment, medication review, and risk assessment.</li><li>Abnormal kidney, electrolyte, metabolic, urine, endocrine, or lipid findings require interpretation in their own clinical and laboratory context. This profile alone does not establish the cause of hypertension or a treatment plan.</li></ul></div>`;
+  return `<table class="results-table hypertension-profile-table" data-report-content="hypertension-profile"><thead><tr><th style="width:38%">Profile component</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HYPERTENSION PROFILE</strong></td></tr>${rows.map(([label, parameter, note]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim())}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hypertension-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This profile records only components actually performed. A blank or not-performed component must not be interpreted as a normal or negative result.</li><li>Laboratory results complement, but do not replace, repeated blood-pressure measurement, clinical assessment, medication review, and risk assessment.</li><li>Abnormal kidney, electrolyte, metabolic, urine, endocrine, or lipid findings require interpretation in their own clinical and laboratory context. This profile alone does not establish the cause of hypertension or a treatment plan.</li></ul></div>`;
 }
 
 function buildMantouxReportBody(test) {
@@ -17233,7 +17250,7 @@ function buildHivIAndIiReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table hiv-i-ii-table" data-report-content="hiv-i-ii"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HIV I &amp; II SCREENING</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Specimen type accepted by the validated assay</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hiv-i-ii-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive screening result is preliminary and requires testing with the laboratory&rsquo;s validated supplemental HIV diagnostic algorithm.</li><li>Where a reactive screening result has a negative or indeterminate differentiation result, nucleic-acid testing is used to resolve possible acute infection.</li><li>A non-reactive result does not exclude very recent infection; assess exposure timing and use the appropriate validated test when acute infection is suspected.</li></ul></div>`;
+  return `<table class="results-table hiv-i-ii-table" data-report-content="hiv-i-ii"><thead><tr><th style="width:38%">Analyte / report element</th><th style="width:22%">Result</th><th style="width:28%">Reference interval / note</th><th style="width:12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HIV I &amp; II SCREENING</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Specimen type accepted by the validated assay</td></tr>${rows.map(([label, parameter, note, unit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\r?\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || unit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes hiv-i-ii-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>A reactive screening result is preliminary and requires testing with the laboratory&rsquo;s validated supplemental HIV diagnostic algorithm.</li><li>Where a reactive screening result has a negative or indeterminate differentiation result, nucleic-acid testing is used to resolve possible acute infection.</li><li>A non-reactive result does not exclude very recent infection; assess exposure timing and use the appropriate validated test when acute infection is suspected.</li></ul></div>`;
 }
 
 function buildReferenceRangeAnalyteReportBody(test, {
@@ -17246,7 +17263,7 @@ function buildReferenceRangeAnalyteReportBody(test, {
 }) {
   const result = getInfectiousResult(test, aliases);
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : defaultRange;
+  const range = reportReference(result, defaultRange, "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : defaultUnit;
   const status = getReferenceStatus(value, range);
   const showStatus = status && status.label !== "Normal";
@@ -17314,7 +17331,7 @@ function buildImmunoglobulinGAMPanelReportBody(test, { profile = false } = {}) {
   const notes = profile
     ? "Interpret IgG, IgA, and IgM using the performing laboratory&rsquo;s age- and method-specific reference intervals and the patient&rsquo;s clinical context. Total IgE, when ordered, has its own assay-specific interval and must be interpreted with the clinical allergy context."
     : "Interpret IgG, IgA, and IgM using the performing laboratory&rsquo;s age- and method-specific reference intervals and the patient&rsquo;s clinical context.";
-  return `<table class="results-table immunoglobulin-gam-panel-table" data-report-content="${reportType}"><thead><tr><th style="width:40%">Investigation</th><th style="width:25%">Result</th><th style="width:22%">Reference Value</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>${sectionTitle}</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Serum" : value(specimen))}</td><td colspan="2">Serum</td></tr>${resultRows.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || "Laboratory-validated, age- and method-specific reference interval")}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || (label.includes("IgE") ? "Laboratory reporting unit" : "mg/dL"))}</td></tr>`).join("")}<tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Clinical Context / Indication</strong></td><td colspan="3">${escapeHtml(value(indication))}</td></tr><tr><td><strong>Serum Protein Electrophoresis / Immunofixation Correlation, if performed</strong></td><td colspan="3">${escapeHtml(value(correlation))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes immunoglobulin-gam-panel-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>${notes}</li><li>Increased or decreased quantitative immunoglobulin results are not diagnostic by themselves and may require correlation with clinical findings and other laboratory studies.</li><li>When a monoclonal protein is suspected, serum protein electrophoresis and immunofixation are generally required to characterize the pattern; results from different assay methods may not be interchangeable.</li></ul></div>`;
+  return `<table class="results-table immunoglobulin-gam-panel-table" data-report-content="${reportType}"><thead><tr><th style="width:40%">Investigation</th><th style="width:25%">Result</th><th style="width:22%">Reference Value</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>${sectionTitle}</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Serum" : value(specimen))}</td><td colspan="2">Serum</td></tr>${resultRows.map(([label, parameter]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter))}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated, age- and method-specific reference interval"))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || (label.includes("IgE") ? "Laboratory reporting unit" : "mg/dL"))}</td></tr>`).join("")}<tr><td><strong>Method / Analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Clinical Context / Indication</strong></td><td colspan="3">${escapeHtml(value(indication))}</td></tr><tr><td><strong>Serum Protein Electrophoresis / Immunofixation Correlation, if performed</strong></td><td colspan="3">${escapeHtml(value(correlation))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes immunoglobulin-gam-panel-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>${notes}</li><li>Increased or decreased quantitative immunoglobulin results are not diagnostic by themselves and may require correlation with clinical findings and other laboratory studies.</li><li>When a monoclonal protein is suspected, serum protein electrophoresis and immunofixation are generally required to characterize the pattern; results from different assay methods may not be interchangeable.</li></ul></div>`;
 }
 
 function buildImmunoglobulinProfileReportBody(test) {
@@ -17333,7 +17350,7 @@ function buildIndiaInkPreparationReportBody(test) {
   const method = field(["Microscopy Method / Reader", "Method / Reader", "Method"]);
   const comments = field(["Interpretation / Comments", "Interpretation", "Comments", "Remarks"]);
 
-  return `<table class="results-table india-ink-preparation-table" data-report-content="india-ink-preparation"><thead><tr><th style="width:40%">Report element</th><th style="width:25%">Result</th><th style="width:22%">Reference / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>INDIA INK PREPARATION - DIRECT MICROSCOPY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "CSF" : value(specimen))}</td><td colspan="2">CSF preferred; other specimen only if validated by laboratory</td></tr><tr><td><strong>India Ink Microscopy Result</strong></td><td>${escapeHtml(value(result))}</td><td>${escapeHtml(String(result?.normal_range || "").trim() || "No encapsulated yeast seen")}</td><td></td></tr><tr><td><strong>Microscopic Observation / Morphology</strong></td><td colspan="3">${escapeHtml(value(observation))}</td></tr><tr><td><strong>Concentration / Centrifugation, if performed</strong></td><td colspan="3">${escapeHtml(value(concentration))}</td></tr><tr><td><strong>Cryptococcal Antigen (CrAg), if performed</strong></td><td colspan="3">${escapeHtml(value(crag))}</td></tr><tr><td><strong>Fungal Culture, if performed</strong></td><td colspan="3">${escapeHtml(value(culture))}</td></tr><tr><td><strong>Microscopy Method / Reader</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes india-ink-preparation-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>India ink preparation is a direct microscopic examination used to look for encapsulated yeast, particularly in cerebrospinal fluid.</li><li>A negative India ink preparation does not exclude cryptococcal infection, particularly when the organism burden is low or the specimen is suboptimal.</li><li>When clinical suspicion remains, correlate with cryptococcal antigen testing and fungal culture according to the laboratory&rsquo;s validated procedure.</li></ul></div>`;
+  return `<table class="results-table india-ink-preparation-table" data-report-content="india-ink-preparation"><thead><tr><th style="width:40%">Report element</th><th style="width:25%">Result</th><th style="width:22%">Reference / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>INDIA INK PREPARATION - DIRECT MICROSCOPY</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "CSF" : value(specimen))}</td><td colspan="2">CSF preferred; other specimen only if validated by laboratory</td></tr><tr><td><strong>India Ink Microscopy Result</strong></td><td>${escapeHtml(value(result))}</td><td>${escapeHtml(reportReference(result, "No encapsulated yeast seen"))}</td><td></td></tr><tr><td><strong>Microscopic Observation / Morphology</strong></td><td colspan="3">${escapeHtml(value(observation))}</td></tr><tr><td><strong>Concentration / Centrifugation, if performed</strong></td><td colspan="3">${escapeHtml(value(concentration))}</td></tr><tr><td><strong>Cryptococcal Antigen (CrAg), if performed</strong></td><td colspan="3">${escapeHtml(value(crag))}</td></tr><tr><td><strong>Fungal Culture, if performed</strong></td><td colspan="3">${escapeHtml(value(culture))}</td></tr><tr><td><strong>Microscopy Method / Reader</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes india-ink-preparation-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>India ink preparation is a direct microscopic examination used to look for encapsulated yeast, particularly in cerebrospinal fluid.</li><li>A negative India ink preparation does not exclude cryptococcal infection, particularly when the organism burden is low or the specimen is suboptimal.</li><li>When clinical suspicion remains, correlate with cryptococcal antigen testing and fungal culture according to the laboratory&rsquo;s validated procedure.</li></ul></div>`;
 }
 
 function buildJointFluidAfbStainReportBody(test) {
@@ -17350,7 +17367,7 @@ function buildJointFluidAfbStainReportBody(test) {
   const identification = field(["Identification / Susceptibility, if available", "Identification / Susceptibility", "Identification"]);
   const comments = field(["Interpretation / Comments", "Interpretation", "Comments", "Remarks"]);
 
-  return `<table class="results-table joint-fluid-afb-stain-table" data-report-content="joint-fluid-afb-stain"><thead><tr><th style="width:40%">Report element</th><th style="width:25%">Result</th><th style="width:22%">Reference / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>JOINT FLUID - ACID-FAST BACILLI (AFB) STAIN</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Joint (synovial) fluid" : value(specimen))}</td><td colspan="2">Joint (synovial) fluid</td></tr><tr><td><strong>Joint / Aspiration Site</strong></td><td colspan="3">${escapeHtml(value(site))}</td></tr><tr><td><strong>AFB Smear Result</strong></td><td>${escapeHtml(value(smearResult))}</td><td>${escapeHtml(String(smearResult?.normal_range || "").trim() || "No acid-fast bacilli seen")}</td><td></td></tr><tr><td><strong>AFB Smear Grade, if positive</strong></td><td colspan="3">${escapeHtml(value(grade))}</td></tr><tr><td><strong>Microscopic Findings / Morphology</strong></td><td colspan="3">${escapeHtml(value(morphology))}</td></tr><tr><td><strong>Stain Method</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Mycobacterial Culture, if performed</strong></td><td colspan="3">${escapeHtml(value(culture))}</td></tr><tr><td><strong>Mycobacterium tuberculosis Complex Molecular Test, if performed</strong></td><td colspan="3">${escapeHtml(value(molecular))}</td></tr><tr><td><strong>Identification / Susceptibility, if available</strong></td><td colspan="3">${escapeHtml(value(identification))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes joint-fluid-afb-stain-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>AFB smear microscopy detects acid-fast organisms but is not species-specific and does not by itself confirm <em>Mycobacterium tuberculosis</em> complex.</li><li>A negative AFB smear does not exclude mycobacterial infection, particularly in paucibacillary or extrapulmonary specimens.</li><li>Correlate with mycobacterial culture and validated molecular testing where clinically indicated; culture supports organism identification and susceptibility testing.</li></ul></div>`;
+  return `<table class="results-table joint-fluid-afb-stain-table" data-report-content="joint-fluid-afb-stain"><thead><tr><th style="width:40%">Report element</th><th style="width:25%">Result</th><th style="width:22%">Reference / note</th><th style="width:13%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>JOINT FLUID - ACID-FAST BACILLI (AFB) STAIN</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Joint (synovial) fluid" : value(specimen))}</td><td colspan="2">Joint (synovial) fluid</td></tr><tr><td><strong>Joint / Aspiration Site</strong></td><td colspan="3">${escapeHtml(value(site))}</td></tr><tr><td><strong>AFB Smear Result</strong></td><td>${escapeHtml(value(smearResult))}</td><td>${escapeHtml(reportReference(smearResult, "No acid-fast bacilli seen"))}</td><td></td></tr><tr><td><strong>AFB Smear Grade, if positive</strong></td><td colspan="3">${escapeHtml(value(grade))}</td></tr><tr><td><strong>Microscopic Findings / Morphology</strong></td><td colspan="3">${escapeHtml(value(morphology))}</td></tr><tr><td><strong>Stain Method</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr><tr><td><strong>Mycobacterial Culture, if performed</strong></td><td colspan="3">${escapeHtml(value(culture))}</td></tr><tr><td><strong>Mycobacterium tuberculosis Complex Molecular Test, if performed</strong></td><td colspan="3">${escapeHtml(value(molecular))}</td></tr><tr><td><strong>Identification / Susceptibility, if available</strong></td><td colspan="3">${escapeHtml(value(identification))}</td></tr><tr><td><strong>Interpretation / Comments</strong></td><td colspan="3">${escapeHtml(value(comments))}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes joint-fluid-afb-stain-notes"><div class="report-note-heading">Interpretive notes :</div><ul><li>AFB smear microscopy detects acid-fast organisms but is not species-specific and does not by itself confirm <em>Mycobacterium tuberculosis</em> complex.</li><li>A negative AFB smear does not exclude mycobacterial infection, particularly in paucibacillary or extrapulmonary specimens.</li><li>Correlate with mycobacterial culture and validated molecular testing where clinically indicated; culture supports organism identification and susceptibility testing.</li></ul></div>`;
 }
 
 function buildImmunoglobulinIggReportBody(test) {
@@ -17467,7 +17484,7 @@ function getAntiBTitreStatus(value) {
 function buildAntiBTitreReportBody(test) {
   const result = getInfectiousResult(test, ["ANTI B TITRE, IgG", "Anti B Titre, IgG", "Anti B Titer, IgG", "Anti-B Titre", "Anti B Titre", "Result"]);
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "1:1 - 1:256";
+  const range = reportReference(result, "1:1 - 1:256", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "Titre";
   const status = getAntiBTitreStatus(value);
 
@@ -17505,7 +17522,7 @@ function getAntiATitreStatus(value) {
 function buildAntiATitreReportBody(test) {
   const result = getInfectiousResult(test, ["ANTI A TITRE, IgM", "Anti A Titre, IgM", "Anti A Titer, IgM", "Anti-A Titre", "Anti A Titre", "Result"]);
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "1:2 - 1:1024";
+  const range = reportReference(result, "1:2 - 1:1024", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "Titre";
   const status = getAntiATitreStatus(value);
 
@@ -17596,7 +17613,7 @@ function buildDengueFeverPanelReportBody(test) {
   const rows = definitions.map((definition) => {
     const result = getInfectiousResult(test, definition.aliases);
     const value = String(result.value || "").trim() || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : "Index";
     const status = getDenguePanelStatus(value, definition.key);
     return `<tr><td><strong>${definition.label}</strong><div class="single-analyte-method">ELISA</div></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="single-analyte-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr>`;
@@ -17670,7 +17687,7 @@ function buildAntiHbsReportBody(test) {
   const aliases = ["Anti- HBs, SERUM", "Anti-HBs", "Anti HBs", "HBsAb", "Result"];
   const result = getInfectiousResult(test, aliases);
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "< 10.00";
+  const range = reportReference(result, "< 10.00", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mIU/mL";
 
   return `
@@ -17865,7 +17882,7 @@ function buildRibosomePAntibodiesReportBody(test) {
 function buildVitaminEReportBody(test) {
   const result = findReportParameter(test, ["Vitamin E (Tocopherol)", "Vitamin E", "Tocopherol", "Result"]) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "5.00 - 18.00";
+  const range = reportReference(result, "5.00 - 18.00", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mg/L";
   const status = getReferenceStatus(value, range);
 
@@ -17896,7 +17913,7 @@ function buildVitaminB9ReportBody(test) {
   const rows = parameters.map((definition) => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : "ng/mL";
     const status = getReferenceStatus(value, range);
     return `<tr><td><strong>${definition.name}</strong><div class="single-analyte-method">CLIA</div></td><td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="single-analyte-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr>`;
@@ -18006,7 +18023,7 @@ function buildHdlLdlRatioReportBody(test) {
     ? (hdlValue / ldlValue).toFixed(2)
     : "";
   const ratioValue = suppliedRatio || calculatedRatio || "-";
-  return `<table class="results-table hdl-ldl-ratio-table" data-report-content="hdl-ldl-ratio"><thead><tr><th style="width:40%">Analyte</th><th style="width:24%">Result</th><th style="width:22%">Reference interval / note</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HDL : LDL RATIO</strong></td></tr><tr><td><strong>HDL cholesterol</strong></td><td>${escapeHtml(value(hdl) || "-")}</td><td>${escapeHtml(String(hdl?.normal_range || "").trim() || "Laboratory-validated interval")}</td><td>${escapeHtml(String(hdl?.unit || "").trim() || "mg/dL")}</td></tr><tr><td><strong>LDL cholesterol</strong></td><td>${escapeHtml(value(ldl) || "-")}</td><td>${escapeHtml(String(ldl?.normal_range || "").trim() || "Laboratory-validated interval")}</td><td>${escapeHtml(String(ldl?.unit || "").trim() || "mg/dL")}</td></tr><tr><td><strong>HDL : LDL ratio</strong></td><td>${escapeHtml(ratioValue)}</td><td>${escapeHtml(String(ratio?.normal_range || "").trim() || "No universal decision limit; interpret with the complete lipid profile and cardiovascular risk")}</td><td>Ratio</td></tr><tr><td><strong>Method / comments</strong></td><td colspan="3">${escapeHtml(value(field(["Method / Comments", "Method", "Comments", "Comment"])) || "-").replace(/\r?\n/g, "<br />")}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes hdl-ldl-ratio-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>The ratio is calculated from the HDL and LDL concentrations reported above; it is not a substitute for either measurement.</li><li>Use the laboratory&rsquo;s HDL and LDL methods and reference intervals. Interpret cardiovascular risk using the complete lipid profile and the patient&rsquo;s overall clinical risk factors.</li><li>Do not use this ratio alone to diagnose cardiovascular disease or determine lipid-lowering treatment.</li></ul></div>`;
+  return `<table class="results-table hdl-ldl-ratio-table" data-report-content="hdl-ldl-ratio"><thead><tr><th style="width:40%">Analyte</th><th style="width:24%">Result</th><th style="width:22%">Reference interval / note</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>HDL : LDL RATIO</strong></td></tr><tr><td><strong>HDL cholesterol</strong></td><td>${escapeHtml(value(hdl) || "-")}</td><td>${escapeHtml(reportReference(hdl, "Laboratory-validated interval"))}</td><td>${escapeHtml(String(hdl?.unit || "").trim() || "mg/dL")}</td></tr><tr><td><strong>LDL cholesterol</strong></td><td>${escapeHtml(value(ldl) || "-")}</td><td>${escapeHtml(reportReference(ldl, "Laboratory-validated interval"))}</td><td>${escapeHtml(String(ldl?.unit || "").trim() || "mg/dL")}</td></tr><tr><td><strong>HDL : LDL ratio</strong></td><td>${escapeHtml(ratioValue)}</td><td>${escapeHtml(reportReference(ratio, "No universal decision limit; interpret with the complete lipid profile and cardiovascular risk"))}</td><td>Ratio</td></tr><tr><td><strong>Method / comments</strong></td><td colspan="3">${escapeHtml(value(field(["Method / Comments", "Method", "Comments", "Comment"])) || "-").replace(/\r?\n/g, "<br />")}</td></tr></tbody></table><div class="single-analyte-notes report-template-notes hdl-ldl-ratio-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>The ratio is calculated from the HDL and LDL concentrations reported above; it is not a substitute for either measurement.</li><li>Use the laboratory&rsquo;s HDL and LDL methods and reference intervals. Interpret cardiovascular risk using the complete lipid profile and the patient&rsquo;s overall clinical risk factors.</li><li>Do not use this ratio alone to diagnose cardiovascular disease or determine lipid-lowering treatment.</li></ul></div>`;
 }
 
 function buildHdlCholesterolReportBody(test) {
@@ -18150,7 +18167,7 @@ function buildComprehensiveMetabolicPanelReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : definition.unit;
     const status = getReferenceStatus(value, range);
 
@@ -18186,7 +18203,7 @@ function buildElectrolyteProfileReportBody(test) {
   const rows = definitions.map(definition => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : definition.unit;
     const status = getReferenceStatus(value, range);
 
@@ -18383,7 +18400,7 @@ function buildAgRatioReportBody(test) {
   const rows = definitions.map((definition) => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.range;
+    const range = reportReference(result, definition.range, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : definition.unit;
     const status = getReferenceStatus(value, range);
     return `
@@ -18534,7 +18551,7 @@ function buildUrineAcetoneReportBody(test) {
           <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(String(test?.sample_type || "").trim() || "Urine")}</td></tr>
           <tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${narrative(collection)}</td></tr>
           <tr class="thyroid-antibodies-section"><td colspan="4"><strong>URINE ACETONE / KETONE SCREEN</strong></td></tr>
-          <tr><td><strong>Urine Acetone / Ketone Screen</strong></td><td>${narrative(result)}</td><td>${escapeHtml(String(result.normal_range || "").trim() || "Negative (qualitative screen)")}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr>
+          <tr><td><strong>Urine Acetone / Ketone Screen</strong></td><td>${narrative(result)}</td><td>${escapeHtml(reportReference(result, "Negative (qualitative screen)"))}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr>
           <tr><td><strong>Grade / Semiquantitative Category, if reported</strong></td><td colspan="3">${narrative(grade)}</td></tr>
           <tr><td><strong>Method / Reagent</strong></td><td colspan="3">${narrative(method)}</td></tr>
           <tr><td><strong>Specimen Quality / Handling</strong></td><td colspan="3">${narrative(quality)}</td></tr>
@@ -18569,7 +18586,7 @@ function build24HourUrineUreaReportBody(test) {
   const end = field(["Collection End Date / Time", "Collection End", "End Date / Time"]);
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Collection Completeness / Comments", "Collection Completeness", "Comments", "Remarks"]);
-  const row = (label, parameter, unit, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${narrative(parameter)}</td><td>${escapeHtml(String(parameter.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
+  const row = (label, parameter, unit, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${narrative(parameter)}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
   return `
     <div class="urine-urea-24-hour-report" data-report-content="urine-urea-24-hour">
       <table class="results-table single-analyte-table urine-urea-24-hour-table">
@@ -18623,7 +18640,7 @@ function buildUrethralDischargeCultureSensitivityReportBody(test) {
           ${row("Report Status", ["Report Status", "Culture Report Status"])}
           <tr class="thyroid-antibodies-section"><td colspan="3"><strong>MICROSCOPY AND CULTURE</strong></td></tr>
           ${row("Direct Gram Stain, if performed", ["Direct Gram Stain, if performed", "Direct Gram Stain", "Gram Stain", "Direct Smear"])}
-          <tr><td><strong>Culture Status / Result</strong></td><td>${narrative(result)}</td><td>${escapeHtml(String(result.normal_range || "").trim() || "No pathogenic organism isolated; interpret with culture scope")}</td></tr>
+          <tr><td><strong>Culture Status / Result</strong></td><td>${narrative(result)}</td><td>${escapeHtml(reportReference(result, "No pathogenic organism isolated; interpret with culture scope"))}</td></tr>
           ${row("Culture Method / Scope", ["Culture Method / Scope", "Culture Method", "Method", "Culture Scope"])}
           ${row("Organism(s) Isolated", ["Organism(s) Isolated", "Organism Isolated", "Organism", "Isolate"])}
           ${row("Growth Quantity / Significance", ["Growth Quantity / Significance", "Growth Quantity", "Culture Quantity", "Significance"])}
@@ -18667,7 +18684,7 @@ function buildUrethralSwabAfbReportBody(test) {
           <tr class="single-analyte-sample-row"><td><strong>Specimen / Collection Site</strong></td><td colspan="2">${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Urethral swab")}</td></tr>
           ${row("Collection Date / Time", ["Collection Date / Time", "Collection Date and Time", "Collection Time"])}
           <tr class="thyroid-antibodies-section"><td colspan="3"><strong>DIRECT AFB MICROSCOPY</strong></td></tr>
-          <tr><td><strong>AFB Smear Microscopy Result</strong></td><td>${narrative(result)}</td><td>${escapeHtml(String(result.normal_range || "").trim() || "No acid-fast bacilli seen")}</td></tr>
+          <tr><td><strong>AFB Smear Microscopy Result</strong></td><td>${narrative(result)}</td><td>${escapeHtml(reportReference(result, "No acid-fast bacilli seen"))}</td></tr>
           <tr><td><strong>AFB Smear Grade / Quantitation</strong></td><td>${narrative(grade)}</td><td>Use the laboratory-validated method and grading scheme</td></tr>
           ${row("Stain Method", ["Stain Method", "Stain / Method", "Method"])}
           ${row("Smear Preparation / Processing", ["Smear Preparation / Processing", "Smear Preparation", "Processing Notes"])}
@@ -18703,7 +18720,7 @@ function build24HourUrineUricAcidReportBody(test) {
   const concentration = field(["Urine Uric Acid Concentration", "Uric Acid Concentration, Urine"]);
   const volume = field(["Total Urine Volume", "Urine Volume", "Total Volume"]);
   const duration = field(["Collection Duration", "Collection Duration (Hours)", "Duration"]);
-  const row = (label, parameter, unit, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${narrative(parameter)}</td><td>${escapeHtml(String(parameter.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
+  const row = (label, parameter, unit, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${narrative(parameter)}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
   const textRow = (label, aliases) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${narrative(field(aliases))}</td></tr>`;
   return `
     <div class="urine-uric-acid-24-hour-report" data-report-content="urine-uric-acid-24-hour">
@@ -18754,7 +18771,7 @@ function buildRandomUrineUricAcidReportBody(test) {
           <tr class="single-analyte-sample-row"><td><strong>Specimen / Collection Type</strong></td><td colspan="3">${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Random urine")}</td></tr>
           ${textRow("Collection Date / Time", ["Collection Date / Time", "Collection Date and Time", "Collection Time"])}
           <tr class="thyroid-antibodies-section"><td colspan="4"><strong>URINE URIC ACID CONCENTRATION</strong></td></tr>
-          <tr><td><strong>Uric Acid, Random Urine</strong></td><td>${narrative(result)}</td><td>${escapeHtml(String(result.normal_range || "").trim() || "Laboratory-validated random urine interval or interpretive comment")}</td><td>${escapeHtml(String(result.unit || "").trim() || "mg/dL")}</td></tr>
+          <tr><td><strong>Uric Acid, Random Urine</strong></td><td>${narrative(result)}</td><td>${escapeHtml(reportReference(result, "Laboratory-validated random urine interval or interpretive comment"))}</td><td>${escapeHtml(String(result.unit || "").trim() || "mg/dL")}</td></tr>
           ${textRow("Method / Analyzer", ["Method / Analyzer", "Method", "Analyzer"])}
           ${textRow("Interpretation / Comments", ["Interpretation / Comments", "Interpretation", "Comments", "Comment", "Remarks"])}
         </tbody>
@@ -18784,7 +18801,7 @@ function buildUrinary17KetosteroidReportBody(test) {
   const text = parameter => escapeHtml(String(parameter?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
   const row = (label, aliases, unit, range = "") => {
     const parameter = field(aliases);
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(String(parameter.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
   };
   const textRow = (label, aliases) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(field(aliases))}</td></tr>`;
   return `
@@ -18836,7 +18853,7 @@ function buildUrinaryVmaReportBody(test) {
   const text = parameter => escapeHtml(String(parameter?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
   const row = (label, aliases, unit, range = "") => {
     const parameter = field(aliases);
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(String(parameter.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
   };
   const textRow = (label, aliases) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(field(aliases))}</td></tr>`;
   const specimen = field(["Specimen / Collection Type", "Specimen", "Collection Type"]);
@@ -18894,7 +18911,7 @@ function buildUrineObtThreeDayReportBody(test) {
     const collection = field([`Day ${day} Collection Date / Time`, `Day ${day} Collection Date`, `Day ${day} Date`]);
     const result = field([`Day ${day} Urine Blood / OBT Result`, `Day ${day} Urine OBT`, `Day ${day} OBT Result`, `Day ${day} Result`]);
     const grade = field([`Day ${day} Grade, if reported`, `Day ${day} Grade`]);
-    return `<tr><td><strong>Day ${day}</strong></td><td>${text(collection)}</td><td>${text(result)}${result.unit ? `<div>${escapeHtml(result.unit)}</div>` : ""}</td><td>${text(grade)}</td><td>${escapeHtml(String(result.normal_range || "").trim() || "Negative / Not detected; assay-specific")}</td></tr>`;
+    return `<tr><td><strong>Day ${day}</strong></td><td>${text(collection)}</td><td>${text(result)}${result.unit ? `<div>${escapeHtml(result.unit)}</div>` : ""}</td><td>${text(grade)}</td><td>${escapeHtml(reportReference(result, "Negative / Not detected; assay-specific"))}</td></tr>`;
   }).join("");
   const textRow = (label, aliases) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(field(aliases))}</td></tr>`;
   const legacy = field(["Result", "Urine OBT", "Urine Occult Blood"]);
@@ -18941,7 +18958,7 @@ function buildUrinePorphobilinogenReportBody(test) {
   const row = (label, aliases, unit = "", range = "", optional = false) => {
     const parameter = field(aliases);
     if (optional && !String(parameter.value ?? "").trim()) return "";
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(String(parameter.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
   };
   const textRow = (label, aliases) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(field(aliases))}</td></tr>`;
   const specimen = field(["Specimen / Collection Type", "Specimen", "Collection Type"]);
@@ -19003,10 +19020,10 @@ function buildUrinePregnancyReportBody(test) {
           <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(String(test?.sample_type || "").trim() || "Urine")}</td></tr>
           ${textRow("Collection Date / Time", ["Collection Date / Time", "Collection Date", "Collection Time"])}
           <tr class="thyroid-antibodies-section"><td colspan="4"><strong>URINE hCG - QUALITATIVE</strong></td></tr>
-          <tr><td><strong>Urine hCG, Qualitative Result</strong></td><td>${text(result)}</td><td>${escapeHtml(String(result.normal_range || "").trim() || "Negative / hCG not detected (assay-specific)")}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr>
+          <tr><td><strong>Urine hCG, Qualitative Result</strong></td><td>${text(result)}</td><td>${escapeHtml(reportReference(result, "Negative / hCG not detected (assay-specific)"))}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr>
           ${textRow("Method / Assay", ["Method / Assay", "Method / Reagent", "Method", "Assay"])}
           ${textRow("Kit / Platform", ["Kit / Platform", "Kit", "Platform"])}
-          ${String(cutOff.value ?? "").trim() ? `<tr><td><strong>Assay Cut-off / Detection Limit</strong></td><td>${text(cutOff)}</td><td>${escapeHtml(String(cutOff.normal_range || "").trim() || "Manufacturer / laboratory-validated limit")}</td><td>${escapeHtml(String(cutOff.unit || "").trim() || "mIU/mL")}</td></tr>` : ""}
+          ${String(cutOff.value ?? "").trim() ? `<tr><td><strong>Assay Cut-off / Detection Limit</strong></td><td>${text(cutOff)}</td><td>${escapeHtml(reportReference(cutOff, "Manufacturer / laboratory-validated limit"))}</td><td>${escapeHtml(String(cutOff.unit || "").trim() || "mIU/mL")}</td></tr>` : ""}
           ${textRow("Control / Test Validity, if applicable", ["Control / Test Validity, if applicable", "Control / Test Validity", "Control Status", "Test Validity"])}
           ${textRow("Clinical Details / Testing Timing", ["Clinical Details / Testing Timing", "Clinical Details", "Testing Timing"])}
           ${textRow("Laboratory Interpretation", ["Laboratory Interpretation", "Interpretation", "Impression"])}
@@ -19043,7 +19060,7 @@ function buildUrineProteinAlbuminReportBody(test) {
   const protein = field(["Urine Protein", "Protein, Urine", "Urine Total Protein", "Total Protein, Urine"]);
   const albumin = field(["Urine Albumin", "Albumin, Urine"]);
   const recorded = parameter => String(parameter.value ?? "").trim().length > 0;
-  const measurementRow = (label, parameter, range) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(String(parameter.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit || "").trim())}</td></tr>`;
+  const measurementRow = (label, parameter, range) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit || "").trim())}</td></tr>`;
   const grade = field(["Grade / Semiquantitative Category, if reported", "Grade", "Semiquantitative Category"]);
   const specimen = field(["Specimen / Collection Type", "Specimen", "Collection Type"]);
   const textRow = (label, aliases) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(field(aliases))}</td></tr>`;
@@ -19095,7 +19112,7 @@ function build24HourUrineProteinReportBody(test) {
   const text = parameter => escapeHtml(String(parameter?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
   const row = (label, aliases, unit, range = "") => {
     const parameter = field(aliases);
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(String(parameter.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
   };
   const textRow = (label, aliases) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(field(aliases))}</td></tr>`;
   return `
@@ -19206,7 +19223,7 @@ function buildUrineRoutineReportBody(test) {
   }
   return `<div class="urine-routine-report" data-report-content="urine-routine-examination">
     <table class="results-table urine-routine-table"><tbody>${rows.join('\n')}</tbody></table>
-    <div class="report-template-notes urine-routine-notes"><strong>Note:</strong> Please correlate with the clinical conditions.</div>
+    <div class="report-template-notes urine-routine-notes"><strong>Note:</strong> Please interpret these findings with the clinical history and the laboratory's reference ranges.</div>
   </div>`;
 }
 
@@ -19218,7 +19235,7 @@ function buildUrineReCultureSensitivityReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim() || unit)}</td></tr>`;
+  const measurement = (label, p, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim() || unit)}</td></tr>`;
   const row = (label, aliases, range = "", unit = "", optional = false) => {
     const parameter = field([label, ...aliases]);
     return optional && !String(parameter.value ?? "").trim() ? "" : measurement(label, parameter, range, unit);
@@ -19284,7 +19301,7 @@ function buildUrineReducingSubstancesReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -19346,7 +19363,7 @@ function buildUrineSugarReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -19409,7 +19426,7 @@ function buildUrineUrobilinogenReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -19474,7 +19491,7 @@ function buildUrinePhReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -19537,7 +19554,7 @@ function buildUroflowmetryReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim() || unit)}</td></tr>`;
+  const measurement = (label, p, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim() || unit)}</td></tr>`;
   const row = (label, aliases, range, unit, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : measurement(label, p, range, unit);
@@ -19614,7 +19631,7 @@ function buildVaginalCervicalSwabReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -19678,7 +19695,7 @@ function buildVaginalSwabAfbStainReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -19742,7 +19759,7 @@ function buildVaginalSwabGramStainReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const row = (label, aliases, range = "", optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : measurement(label, p, range);
@@ -19818,7 +19835,7 @@ function buildValproateLevelReportBody(test) {
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
   const recorded = p => String(p.value ?? "").trim().length > 0;
-  const measurement = (label, p, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim() || unit)}</td></tr>`;
+  const measurement = (label, p, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim() || unit)}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !recorded(p) ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -19888,7 +19905,7 @@ function buildVanDenBerghReactionReportBody(test) {
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
   const recorded = p => String(p.value ?? "").trim().length > 0;
-  const measurement = (label, p, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim() || unit)}</td></tr>`;
+  const measurement = (label, p, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim() || unit)}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !recorded(p) ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -19960,7 +19977,7 @@ function buildWeilFelixReportBody(test) {
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
   const recorded = p => String(p.value ?? "").trim().length > 0;
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !recorded(p) ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -20032,7 +20049,7 @@ function buildWellWomenProfileReportBody(test) {
     return { ...definition, parameter: parameter || {} };
   });
   const section = label => `<tr class="thyroid-antibodies-section"><td colspan="4"><strong>${escapeHtml(label)}</strong></td></tr>`;
-  const measurement = (label, parameter, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(String(parameter.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
+  const measurement = (label, parameter, range = "", unit = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(parameter)}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit || "").trim() || unit)}</td></tr>`;
   const narrative = item => `<tr><td><strong>${escapeHtml(item.parameterName)}</strong></td><td colspan="3">${text(item.parameter)}</td></tr>`;
   const rows = resolved.filter(item => item.section === 'context').map(narrative);
   const measurements = resolved.filter(item => !['context', 'summary'].includes(item.section) && recorded(item.parameter));
@@ -20089,7 +20106,7 @@ function build17HydroxyprogesteroneReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   // Context is useful when recorded, but printing empty context rows needlessly
   // pushes this single-analyte report onto additional pages.
   const textRow = (label, aliases, optional = true) => {
@@ -20142,7 +20159,7 @@ function buildWoundSwabGramStainReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -20207,7 +20224,7 @@ function buildWoundSwabAfbStainReportBody(test) {
     return parameter || {};
   };
   const text = p => escapeHtml(String(p?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(String(p.normal_range || "").trim() || range)}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
+  const measurement = (label, p, range = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${text(p)}</td><td>${escapeHtml(reportReference(p, range))}</td><td>${escapeHtml(String(p.unit || "").trim())}</td></tr>`;
   const textRow = (label, aliases, optional = false) => {
     const p = field([label, ...aliases]);
     return optional && !String(p.value ?? "").trim() ? "" : `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(p)}</td></tr>`;
@@ -20592,7 +20609,7 @@ function buildIronReportBody(test) {
 function buildLacticAcidReportBody(test) {
   const result = findReportParameter(test, ["Lactate, Plasma", "Lactate", "Lactic Acid", "Result"]) || {};
   const value = result.value || "-";
-  const status = getReferenceStatus(value, result.normal_range || "4.5 - 19.8");
+  const status = getReferenceStatus(value, reportReference(result, "4.5 - 19.8"));
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mg/dL";
 
   return `
@@ -20703,9 +20720,7 @@ function buildRandomUrineAlphaAmylaseReportBody(test) {
   ]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A"
-    ? result.normal_range
-    : "Male: 16 - 491; Female: 21 - 447";
+  const range = reportReference(result, "Male: 16 - 491; Female: 21 - 447", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "U/L";
   const commentsValue = String(comments.value || "").trim();
 
@@ -20758,9 +20773,7 @@ function buildTimedUrineAmylaseReportBody(test) {
   const duration = findReportParameter(test, ["Collection Duration", "Collection Time", "Timing Interval"]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const excretionValue = String(excretion.value || "").trim() || "-";
-  const excretionRange = excretion.normal_range && excretion.normal_range !== "N/A"
-    ? excretion.normal_range
-    : "Male: 0 - 18; Female: 0 - 17";
+  const excretionRange = reportReference(excretion, "Male: 0 - 18; Female: 0 - 17", "N/A");
   const excretionUnit = excretion.unit && excretion.unit !== "N/A" ? excretion.unit : "U/hour";
   const concentrationValue = String(concentration.value || "").trim() || "-";
   const concentrationUnit = concentration.unit && concentration.unit !== "N/A" ? concentration.unit : "U/L";
@@ -20842,7 +20855,7 @@ function buildGgtReportBody(test) {
     ["Interpretation / comments", field(["Interpretation / Comments", "Interpretation", "Comments", "Comment"]), "", ""],
   ];
   const specimen = field(["Specimen", "Specimen Type"]);
-  return `<table class="results-table ggt-table" data-report-content="ggt"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GAMMA-GLUTAMYL TRANSFERASE (GGT)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum enzyme activity, unless another specimen is specifically validated and stated</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(String(parameter?.normal_range || "").trim() || note)}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes ggt-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Apply the laboratory&rsquo;s validated age-, sex-, and method-specific reference interval; do not substitute a generic reference range.</li><li>GGT is interpreted with the clinical history and other liver or biliary investigations. An isolated result does not establish the cause of an abnormality.</li><li>Medication exposure and recent alcohol intake can affect GGT activity and should be considered by the requesting clinician where relevant.</li></ul></div>`;
+  return `<table class="results-table ggt-table" data-report-content="ggt"><thead><tr><th style="width: 38%">Analyte / report element</th><th style="width: 22%">Result</th><th style="width: 28%">Reference interval / note</th><th style="width: 12%">Unit</th></tr></thead><tbody><tr class="thyroid-antibodies-section"><td colspan="4"><strong>GAMMA-GLUTAMYL TRANSFERASE (GGT)</strong></td></tr><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) || String(test?.sample_type || "").trim() || "Serum")}</td><td colspan="2">Serum enzyme activity, unless another specimen is specifically validated and stated</td></tr>${rows.map(([label, parameter, note, defaultUnit]) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-").replace(/\n/g, "<br />")}</td><td>${escapeHtml(reportReference(parameter, note))}</td><td>${escapeHtml(String(parameter?.unit || "").trim() || defaultUnit)}</td></tr>`).join("")}</tbody></table><div class="single-analyte-notes report-template-notes ggt-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>Apply the laboratory&rsquo;s validated age-, sex-, and method-specific reference interval; do not substitute a generic reference range.</li><li>GGT is interpreted with the clinical history and other liver or biliary investigations. An isolated result does not establish the cause of an abnormality.</li><li>Medication exposure and recent alcohol intake can affect GGT activity and should be considered by the requesting clinician where relevant.</li></ul></div>`;
 }
 
 function buildChlorideReportBody(test) {
@@ -20870,7 +20883,7 @@ function buildCreatinineReportBody(test) {
 function buildIonizedCalciumReportBody(test) {
   const result = findReportParameter(test, ["iCalcium, Serum", "Ionized Calcium", "Calcium, Ionized", "iCalcium", "Result"]) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "1.16 - 1.32";
+  const range = reportReference(result, "1.16 - 1.32", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mmol/L";
   const status = getReferenceStatus(value, range);
 
@@ -20906,7 +20919,7 @@ function getFlecainideStatus(value, range) {
 function buildFlecainideReportBody(test) {
   const result = findReportParameter(test, ["Flecainide, Serum", "Serum Flecainide", "Flecainide", "Result"]) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "0.2 - 1.0";
+  const range = reportReference(result, "0.2 - 1.0", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "µg/mL";
   const status = getFlecainideStatus(value, range);
 
@@ -20971,7 +20984,7 @@ function getPhenobarbitalStatus(value, range) {
 function buildPhenobarbitalReportBody(test) {
   const result = findReportParameter(test, ["Phenobarbitone", "Phenobarbitole", "Phenobarbital", "Phenobarbitone, Serum", "Phenobarbitole, Serum", "Phenobarbital, Serum", "Result"]) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "15.00 - 40.00";
+  const range = reportReference(result, "15.00 - 40.00", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "µg/mL";
   const status = getPhenobarbitalStatus(value, range);
 
@@ -21018,9 +21031,7 @@ function buildAldosteroneReportBody(test) {
   const collectionTime = findReportParameter(test, ["Collection Time", "Time of Collection"]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A"
-    ? result.normal_range
-    : "≤ 21.0 (≥ 11 years, a.m.)";
+  const range = reportReference(result, "≤ 21.0 (≥ 11 years, a.m.)", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "ng/dL";
   const posture = String(collectionPosture.value || "").trim() || "Not stated";
   const time = String(collectionTime.value || "").trim() || "Not stated";
@@ -21065,7 +21076,7 @@ function buildAmmoniaReportBody(test) {
   const handling = findReportParameter(test, ["Specimen Handling / Processing Note", "Specimen Handling", "Processing Note", "Specimen Condition"]) || {};
   const comments = findReportParameter(test, ["Comments", "Comment", "Remarks"]) || {};
   const value = String(result.value || "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "≤ 30";
+  const range = reportReference(result, "≤ 30", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "µmol/L";
   const handlingValue = String(handling.value || "").trim();
   const commentsValue = String(comments.value || "").trim();
@@ -21223,7 +21234,7 @@ function buildTibcReportBody(test) {
 function buildLegacySerumOsmolalityReportBody(test) {
   const result = findReportParameter(test, ["Osmolality", "Serum Osmolality", "Osmolality, Serum", "Result"]) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "278.00 - 298.00";
+  const range = reportReference(result, "278.00 - 298.00", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mOsm/kgH2O";
   const status = getReferenceStatus(value, range);
 
@@ -21280,7 +21291,7 @@ function buildLegacySerumOsmolalityReportBody(test) {
 function buildSerumOsmolalityReportBody(test) {
   const result = findReportParameter(test, ["Osmolality", "Serum Osmolality", "Osmolality, Serum", "Result"]) || {};
   const value = String(result.value ?? "").trim() || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "Laboratory-validated reference interval";
+  const range = reportReference(result, "Laboratory-validated reference interval", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "mOsm/kg H2O";
   const status = getReferenceStatus(value, range);
 
@@ -21325,7 +21336,7 @@ function buildArterialBloodGasReportBody(test) {
   const rows = definitions.map(({ label, aliases, range: defaultRange, unit: defaultUnit }) => {
     const result = findReportParameter(test, aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : defaultRange;
+    const range = reportReference(result, defaultRange, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : defaultUnit;
     return `
       <tr>
@@ -21353,7 +21364,7 @@ function buildArterialBloodGasReportBody(test) {
 function buildManganeseBloodReportBody(test) {
   const result = findReportParameter(test, ["Manganese", "Blood Manganese", "Result"]) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "4.20 - 16.50";
+  const range = reportReference(result, "4.20 - 16.50", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "µg/L";
   const status = getReferenceStatus(value, range);
 
@@ -21400,7 +21411,7 @@ function buildManganeseBloodReportBody(test) {
 function buildSeleniumSerumReportBody(test) {
   const result = findReportParameter(test, ["Selenium", "Serum Selenium", "Result"]) || {};
   const value = result.value || "-";
-  const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : "23.00 - 190.00";
+  const range = reportReference(result, "23.00 - 190.00", "N/A");
   const unit = result.unit && result.unit !== "N/A" ? result.unit : "µg/L";
   const rawStatus = getReferenceStatus(value, range);
   const status = rawStatus?.className === "low-val" ? { ...rawStatus, label: "Deficiency" } : rawStatus;
@@ -21501,7 +21512,7 @@ function buildCreatinine24HourUrineReportBody(test) {
   const rows = definitions.map((definition) => {
     const result = findReportParameter(test, definition.aliases) || {};
     const value = result.value || "-";
-    const range = result.normal_range && result.normal_range !== "N/A" ? result.normal_range : definition.defaultRange;
+    const range = reportReference(result, definition.defaultRange, "N/A");
     const unit = result.unit && result.unit !== "N/A" ? result.unit : definition.defaultUnit;
     const status = range ? getReferenceStatus(value, range) : null;
 
@@ -21538,10 +21549,10 @@ function buildUrineCalcium24HourReportBody(test) {
   const collectionDetails = field(["Collection Completeness / Preservative", "Collection Completeness", "Preservative"]);
   const method = field(["Method / Analyzer", "Method / Instrument", "Method", "Analyzer"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = String(calcium.normal_range ?? "").trim() || "Laboratory-validated, age- and sex-specific reference interval";
+  const range = reportReference(calcium, "Laboratory-validated, age- and sex-specific reference interval");
   const canClassify = !/laboratory-validated|age-|sex-specific|clinical decision/i.test(range);
   const status = canClassify ? getReferenceStatus(value(calcium), range) : null;
-  const row = (label, parameter, unit = "", reference = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || reference || "-")}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
+  const row = (label, parameter, unit = "", reference = "") => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, reference || "-"))}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
   return `
     <table class="results-table single-analyte-table urine-calcium-24h-table" data-report-content="urine-calcium-24-hour">
       <thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Information</th><th style="width:14%">Unit</th></tr></thead>
@@ -21581,7 +21592,7 @@ function buildCapillaryFragilityReportBody(test) {
       <tbody>
         <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">Clinical bedside / skin examination</td></tr>
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>CAPILLARY FRAGILITY ASSESSMENT</strong></td></tr>
-        <tr><td><strong>CAPILLARY FRAGILITY / TOURNIQUET TEST</strong><div class="single-analyte-method">${escapeHtml(value(method) || "Record the laboratory-approved procedure")}</div></td><td>${escapeHtml(value(result) || "-")}</td><td>${escapeHtml(String(result.normal_range ?? "").trim() || "Laboratory-approved interpretation")}</td><td></td></tr>
+        <tr><td><strong>CAPILLARY FRAGILITY / TOURNIQUET TEST</strong><div class="single-analyte-method">${escapeHtml(value(method) || "Record the laboratory-approved procedure")}</div></td><td>${escapeHtml(value(result) || "-")}</td><td>${escapeHtml(reportReference(result, "Laboratory-approved interpretation"))}</td><td></td></tr>
         <tr><td><strong>Petechiae Count</strong></td><td>${escapeHtml(value(petechiae) || "-")}</td><td>Record method, area, and reading time</td><td>${escapeHtml(String(petechiae.unit ?? "").trim() || "count")}</td></tr>
         <tr><td><strong>Test Site / Cuff Pressure</strong></td><td colspan="3">${escapeHtml(value(site) || "-")}</td></tr>
         ${value(comments) ? `<tr><td><strong>Comments</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(comments)).replace(/\r?\n/g, "<br />")}</td></tr>` : ""}
@@ -21602,7 +21613,7 @@ function buildCardiacProfileReportBody(test) {
   ];
   const rows = analytes.map(([label, aliases, unit]) => {
     const parameter = field(aliases);
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || "Laboratory-validated assay interpretation")}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated assay interpretation"))}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
   }).join("");
   const collection = field(["Collection Date / Time", "Collection Time"]);
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
@@ -21632,7 +21643,7 @@ function buildColorectalCancerMonitorProfileReportBody(test) {
   ];
   const rows = analytes.map(([label, aliases, unit, range]) => {
     const parameter = field(aliases);
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || range)}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, range))}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
   }).join("");
   const collection = field(["Collection Date / Time", "Collection Time"]);
   const clinical = field(["Clinical Details / Monitoring Context", "Clinical Details", "Clinical Indication", "Indication"]);
@@ -21664,7 +21675,7 @@ function buildLiverCancerMonitorProfileReportBody(test) {
   ];
   const rows = analytes.map(([label, aliases, unit]) => {
     const parameter = field(aliases);
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(String(parameter.normal_range ?? "").trim() || "Laboratory-validated reference interval / decision limit")}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated reference interval / decision limit"))}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || unit)}</td></tr>`;
   }).join("");
   const collection = field(["Collection Date / Time", "Collection Time"]);
   const context = field(["Monitoring Context / Prior Result, if provided", "Monitoring Context", "Prior Result", "Clinical Details"]);
@@ -21688,7 +21699,7 @@ function buildCeruloplasminReportBody(test) {
   const specimen = field(["Specimen", "Sample"]);
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = String(result.normal_range ?? "").trim() || "Laboratory-validated, age- and sex-specific reference interval";
+  const range = reportReference(result, "Laboratory-validated, age- and sex-specific reference interval");
   const status = /laboratory-validated|age-|sex-specific/i.test(range) ? null : getReferenceStatus(value(result), range);
   return `
     <table class="results-table single-analyte-table ceruloplasmin-table" data-report-content="ceruloplasmin">
@@ -21714,7 +21725,7 @@ function buildUrineCopper24HourReportBody(test) {
   const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = String(result.normal_range ?? "").trim() || "Laboratory-validated reference interval";
+  const range = reportReference(result, "Laboratory-validated reference interval");
   const status = /laboratory-validated/i.test(range) ? null : getReferenceStatus(value(result), range);
   return `
     <table class="results-table single-analyte-table urine-copper-24-hour-table" data-report-content="urine-copper-24-hour">
@@ -21750,7 +21761,7 @@ function buildRandomUrineCopperReportBody(test) {
   const clinical = field(["Clinical Details / Indication", "Clinical Details", "Indication"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
   const row = (label, parameter, fallbackUnit, fallbackRange) => {
-    const range = String(parameter.normal_range ?? "").trim() || fallbackRange;
+    const range = reportReference(parameter, fallbackRange);
     const status = /laboratory-validated|age-|sex-specific/i.test(range) ? null : getReferenceStatus(value(parameter), range);
     return `<tr><td><strong>${escapeHtml(label)}</strong></td><td><span class="${status?.className || ""}">${escapeHtml(value(parameter) || "-")}</span>${status ? ` <span class="single-analyte-status ${status.className}">${status.label}</span>` : ""}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(String(parameter.unit ?? "").trim() || fallbackUnit)}</td></tr>`;
   };
@@ -21793,12 +21804,11 @@ function buildCreatinineClearanceReportBody(test) {
     ? number(urineCreatinine) * number(volume) / number(serumCreatinine) / number(duration) / 60
     : null;
   const clearanceValue = text(clearance) || (calculated === null ? "-" : calculated.toFixed(1));
-  const clearanceRange = clearance.normal_range && clearance.normal_range !== "N/A"
-    ? clearance.normal_range : "Laboratory-validated, age- and sex-specific reference interval";
+  const clearanceRange = reportReference(clearance, "Laboratory-validated, age- and sex-specific reference interval", "N/A");
   const row = (label, parameter, fallbackUnit = "", fallbackRange = "") => {
-    const range = parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : fallbackRange;
+    const range = reportReference(parameter, fallbackRange || "-", "N/A");
     const unit = parameter.unit && parameter.unit !== "N/A" ? parameter.unit : fallbackUnit;
-    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(text(parameter) || "-")}</td><td>${escapeHtml(range || "-")}</td><td>${escapeHtml(unit)}</td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(text(parameter) || "-")}</td><td>${escapeHtml(range)}</td><td>${escapeHtml(unit)}</td></tr>`;
   };
 
   return `
@@ -21840,7 +21850,7 @@ function buildCd3LymphocyteReportBody(test) {
   const method = field(["Method / Analyzer", "Method / Instrument", "Method", "Analyzer"]);
   const viability = field(["Lymphocyte Viability", "Sample Viability", "Viability"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const row = (label, parameter, fallbackUnit) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(text(parameter) || "-")}</td><td>${escapeHtml(parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : "Laboratory-validated, age-specific reference interval")}</td><td>${escapeHtml(parameter.unit && parameter.unit !== "N/A" ? parameter.unit : fallbackUnit)}</td></tr>`;
+  const row = (label, parameter, fallbackUnit) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(text(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated, age-specific reference interval", "N/A"))}</td><td>${escapeHtml(parameter.unit && parameter.unit !== "N/A" ? parameter.unit : fallbackUnit)}</td></tr>`;
 
   return `
     <table class="results-table single-analyte-table cd3-lymphocyte-table">
@@ -21879,7 +21889,7 @@ function buildCd4LymphocyteReportBody(test) {
   const method = field(["Method / Analyzer", "Method / Instrument", "Method", "Analyzer"]);
   const viability = field(["Lymphocyte Viability", "Sample Viability", "Viability"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const row = (label, parameter, fallbackUnit) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(text(parameter) || "-")}</td><td>${escapeHtml(parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : "Laboratory-validated, age-specific reference interval")}</td><td>${escapeHtml(parameter.unit && parameter.unit !== "N/A" ? parameter.unit : fallbackUnit)}</td></tr>`;
+  const row = (label, parameter, fallbackUnit) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(text(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated, age-specific reference interval", "N/A"))}</td><td>${escapeHtml(parameter.unit && parameter.unit !== "N/A" ? parameter.unit : fallbackUnit)}</td></tr>`;
   return `
     <table class="results-table single-analyte-table cd4-lymphocyte-table">
       <thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference Interval</th><th style="width:14%">Unit</th></tr></thead>
@@ -21917,7 +21927,7 @@ function buildCd8LymphocyteReportBody(test) {
   const method = field(["Method / Analyzer", "Method / Instrument", "Method", "Analyzer"]);
   const viability = field(["Lymphocyte Viability", "Sample Viability", "Viability"]);
   const comments = field(["Comments", "Comment", "Remarks"]);
-  const row = (label, parameter, unit) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(text(parameter) || "-")}</td><td>${escapeHtml(parameter.normal_range && parameter.normal_range !== "N/A" ? parameter.normal_range : "Laboratory-validated, age-specific reference interval")}</td><td>${escapeHtml(parameter.unit && parameter.unit !== "N/A" ? parameter.unit : unit)}</td></tr>`;
+  const row = (label, parameter, unit) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(text(parameter) || "-")}</td><td>${escapeHtml(reportReference(parameter, "Laboratory-validated, age-specific reference interval", "N/A"))}</td><td>${escapeHtml(parameter.unit && parameter.unit !== "N/A" ? parameter.unit : unit)}</td></tr>`;
   return `
     <table class="results-table single-analyte-table cd8-lymphocyte-table">
       <thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference Interval</th><th style="width:14%">Unit</th></tr></thead><tbody>
@@ -21943,7 +21953,7 @@ function buildCeaReportBody(test) {
   const cea = field(["Carcinoembryonic Antigen (CEA)", "Carcino Embryonic Antigen", "CEA", "Result"]);
   const specimen = field(["Specimen", "Sample"]); const method = field(["Method / Analyzer", "Method", "Analyzer"]);
   const indication = field(["Clinical Indication", "Clinical Details", "Indication"]); const comments = field(["Comments", "Comment", "Remarks"]);
-  const range = cea.normal_range && cea.normal_range !== "N/A" ? cea.normal_range : "Laboratory-validated reference interval";
+  const range = reportReference(cea, "Laboratory-validated reference interval", "N/A");
   return `<table class="results-table single-analyte-table cea-table"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference Interval</th><th style="width:14%">Unit</th></tr></thead><tbody>
     <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(text(specimen) || test.sample_type || "Serum")}</td></tr>
     <tr><td><strong>Clinical Indication</strong></td><td colspan="3">${escapeHtml(text(indication) || "-")}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>CARCINOEMBRYONIC ANTIGEN (CEA)</strong></td></tr>
@@ -21955,7 +21965,7 @@ function buildCeaReportBody(test) {
 function buildComplementFixationReportBody(test) {
   const field = aliases => findReportParameter(test, aliases) || {}; const text = parameter => String(parameter?.value ?? "").trim();
   const antigen = field(["Target Antigen / Assay", "Target Antigen", "Assay", "Antigen"]); const result = field(["Complement Fixation Result", "CFT Result", "Result"]); const titre = field(["Complement Fixation Titre", "CFT Titre", "Titre"]); const specimen = field(["Specimen", "Sample"]); const method = field(["Method / Laboratory", "Method", "Analyzer"]); const comments = field(["Comments", "Comment", "Remarks"]);
-  return `<table class="results-table single-analyte-table complement-fixation-table"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(text(specimen) || test.sample_type || "Serum")}</td></tr><tr><td><strong>Target Antigen / Assay</strong></td><td colspan="3">${escapeHtml(text(antigen) || "-")}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>COMPLEMENT FIXATION TEST</strong></td></tr><tr><td><strong>COMPLEMENT FIXATION RESULT</strong><div class="single-analyte-method">${escapeHtml(text(method) || "Laboratory-validated complement fixation method")}</div></td><td>${escapeHtml(text(result) || "-")}</td><td>${escapeHtml(result.normal_range || "Laboratory-validated interpretation")}</td><td></td></tr><tr><td><strong>COMPLEMENT FIXATION TITRE</strong></td><td>${escapeHtml(text(titre) || "-")}</td><td>Report when performed</td><td></td></tr>${text(comments) ? `<tr><td><strong>Comments</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(text(comments)).replace(/\r?\n/g, "<br />")}</td></tr>` : ""}</tbody></table><div class="single-analyte-notes report-template-notes complement-fixation-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Complement-fixation results must be interpreted for the stated target antigen and the laboratory&rsquo;s validated method; a CFT result alone does not identify the underlying disease.</li><li>Titre reporting, positivity thresholds, and serial-result interpretation are assay-specific. Compare serial values only when the same target antigen and method are used.</li><li>Controls and specimen suitability are essential for a valid complement-fixation assay. Correlate with clinical findings and other requested microbiology or serology tests.</li></ul></div>`;
+  return `<table class="results-table single-analyte-table complement-fixation-table"><thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(text(specimen) || test.sample_type || "Serum")}</td></tr><tr><td><strong>Target Antigen / Assay</strong></td><td colspan="3">${escapeHtml(text(antigen) || "-")}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>COMPLEMENT FIXATION TEST</strong></td></tr><tr><td><strong>COMPLEMENT FIXATION RESULT</strong><div class="single-analyte-method">${escapeHtml(text(method) || "Laboratory-validated complement fixation method")}</div></td><td>${escapeHtml(text(result) || "-")}</td><td>${escapeHtml(reportReference(result, "Laboratory-validated interpretation"))}</td><td></td></tr><tr><td><strong>COMPLEMENT FIXATION TITRE</strong></td><td>${escapeHtml(text(titre) || "-")}</td><td>Report when performed</td><td></td></tr>${text(comments) ? `<tr><td><strong>Comments</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(text(comments)).replace(/\r?\n/g, "<br />")}</td></tr>` : ""}</tbody></table><div class="single-analyte-notes report-template-notes complement-fixation-notes"><div class="report-note-heading">Interpretation :</div><ul><li>Complement-fixation results must be interpreted for the stated target antigen and the laboratory&rsquo;s validated method; a CFT result alone does not identify the underlying disease.</li><li>Titre reporting, positivity thresholds, and serial-result interpretation are assay-specific. Compare serial values only when the same target antigen and method are used.</li><li>Controls and specimen suitability are essential for a valid complement-fixation assay. Correlate with clinical findings and other requested microbiology or serology tests.</li></ul></div>`;
 }
 
 function buildBilateralConjunctivalSwabReportBody(test) {
@@ -21971,7 +21981,7 @@ function buildBilateralConjunctivalSwabReportBody(test) {
       <tr class="thyroid-antibodies-section"><td colspan="4"><strong>${escapeHtml(eye.toUpperCase())} EYE CONJUNCTIVAL SWAB</strong></td></tr>
       <tr><td><strong>Specimen / Site</strong></td><td colspan="3">${escapeHtml(value(site) || `${eye} conjunctival swab`)}</td></tr>
       <tr><td><strong>Direct Microscopy / Gram Stain</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(microscopy) || "-").replace(/\r?\n/g, "<br />")}</td></tr>
-      <tr><td><strong>Culture Result</strong></td><td>${escapeHtml(value(culture) || "-")}</td><td>${escapeHtml(String(culture.normal_range ?? "").trim() || "Laboratory-validated interpretation")}</td><td></td></tr>
+      <tr><td><strong>Culture Result</strong></td><td>${escapeHtml(value(culture) || "-")}</td><td>${escapeHtml(reportReference(culture, "Laboratory-validated interpretation"))}</td><td></td></tr>
       <tr><td><strong>Organism(s) Isolated</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(organism) || "-").replace(/\r?\n/g, "<br />")}</td></tr>
       <tr><td><strong>Antimicrobial Susceptibility</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(susceptibility) || "-").replace(/\r?\n/g, "<br />")}</td></tr>`;
   };
@@ -22012,7 +22022,7 @@ function buildRightConjunctivalSwabCultureReportBody(test) {
         <tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${escapeHtml(value(collection) || "-")}</td></tr>
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>RIGHT EYE CONJUNCTIVAL SWAB</strong></td></tr>
         <tr><td><strong>Direct Microscopy / Gram Stain</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(microscopy) || "-").replace(/\r?\n/g, "<br />")}</td></tr>
-        <tr><td><strong>Culture Result</strong></td><td>${escapeHtml(value(culture) || "-")}</td><td>${escapeHtml(String(culture.normal_range ?? "").trim() || "Laboratory-validated interpretation")}</td><td></td></tr>
+        <tr><td><strong>Culture Result</strong></td><td>${escapeHtml(value(culture) || "-")}</td><td>${escapeHtml(reportReference(culture, "Laboratory-validated interpretation"))}</td><td></td></tr>
         <tr><td><strong>Organism(s) Isolated</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(organism) || "-").replace(/\r?\n/g, "<br />")}</td></tr>
         <tr><td><strong>Antimicrobial Susceptibility</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(susceptibility) || "-").replace(/\r?\n/g, "<br />")}</td></tr>
         <tr><td><strong>Method / Laboratory</strong></td><td colspan="3">${escapeHtml(value(method) || "Laboratory-validated direct microscopy and culture")}</td></tr>
@@ -22041,7 +22051,7 @@ function buildConjunctivalSwabCultureReportBody(test) {
         <tr><td><strong>Collection Date / Time</strong></td><td colspan="3">${escapeHtml(value(collection) || "-")}</td></tr>
         <tr class="thyroid-antibodies-section"><td colspan="4"><strong>CONJUNCTIVAL SWAB CULTURE</strong></td></tr>
         <tr><td><strong>Direct Microscopy / Gram Stain</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(microscopy) || "-").replace(/\r?\n/g, "<br />")}</td></tr>
-        <tr><td><strong>Culture Result</strong></td><td>${escapeHtml(value(culture) || "-")}</td><td>${escapeHtml(String(culture.normal_range ?? "").trim() || "Laboratory-validated interpretation")}</td><td></td></tr>
+        <tr><td><strong>Culture Result</strong></td><td>${escapeHtml(value(culture) || "-")}</td><td>${escapeHtml(reportReference(culture, "Laboratory-validated interpretation"))}</td><td></td></tr>
         <tr><td><strong>Organism(s) Isolated</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(organism) || "-").replace(/\r?\n/g, "<br />")}</td></tr>
         <tr><td><strong>Antimicrobial Susceptibility</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(susceptibility) || "-").replace(/\r?\n/g, "<br />")}</td></tr>
         <tr><td><strong>Method / Laboratory</strong></td><td colspan="3">${escapeHtml(value(method) || "Laboratory-validated direct microscopy and culture")}</td></tr>
@@ -22059,7 +22069,9 @@ function buildCbcReportBody(test, variant) {
   let currentSection = null;
   const rows = getCbcParameters(variant).map(definition => {
     const result = findCbcResult(test, definition);
-    const normalRange = result?.normal_range || definition.normalRange;
+    if (result && (result.include_in_report === 0 || result.include_in_report === false)) return '';
+    if (variant === 'standard' && definition.section === 'ESR (ERYTHROCYTE SEDIMENTATION RATE)' && !result) return '';
+    const normalRange = reportReference(result, definition.normalRange || "-");
     const unit = result?.unit || definition.unit;
     const value = result?.value || "-";
     const status = getCbcStatus(result?.value, normalRange);
@@ -22077,12 +22089,15 @@ function buildCbcReportBody(test, variant) {
       ? ` <span class="cbc-status ${status.className}">${status.label}</span>`
       : "";
 
+    const label = variant === 'standard' && definition.section === 'ESR (ERYTHROCYTE SEDIMENTATION RATE)' && result
+      && ['esr', 'erythrocytesedimentationrate'].includes(normalizeParameterName(result.parameter_name))
+      ? result.parameter_name : definition.label;
     return `
       ${sectionRow}
       <tr>
-        <td><div class="cbc-investigation">${escapeHtml(definition.label)}</div>${method}</td>
+        <td><div class="cbc-investigation">${escapeHtml(label)}</div>${method}</td>
         <td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${statusText}</td>
-        <td>${escapeHtml(normalRange || "-")}</td>
+        <td>${escapeHtml(normalRange)}</td>
         <td>${escapeHtml(unit || "")}</td>
       </tr>
     `;
@@ -22167,7 +22182,7 @@ function buildSelectedParameterReportBody(tests) {
     .map(parameter => {
       const { isAbnormal, colorClass } = checkResultRange(parameter.value, parameter.normal_range, parameter);
       const value = escapeHtml(parameter.value || '-').replace(/\r?\n/g, '<br />');
-      return `<tr><td>${escapeHtml(parameter.parameter_name || '')}</td><td>${isAbnormal ? `<span class="${colorClass}">${value}</span>` : value}</td><td>${escapeHtml(parameter.normal_range || '-')}</td><td>${escapeHtml(parameter.unit || '')}</td></tr>`;
+      return `<tr><td>${escapeHtml(parameter.parameter_name || '')}</td><td>${isAbnormal ? `<span class="${colorClass}">${value}</span>` : value}</td><td>${escapeHtml(reportReference(parameter, '-'))}</td><td>${escapeHtml(parameter.unit || '')}</td></tr>`;
     })).join('');
   return `<table class="results-table"><thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -22254,6 +22269,18 @@ function buildSelectedParameterDescriptions(reportData) {
   return descriptions.join('\n');
 }
 
+// The visit and its portal link stay together. Only the printed layout splits.
+function combinedUrinePages(test) {
+  const rows = test.parameters || [];
+  if (!urineCulture.matchesCombined(test) || test.is_outside || !urineCulture.formatOf(rows)) return [test];
+  return [
+    { ...test, name: 'Urine RE', code: 'URINERE', report_body: '', additional_report_text: '', additional_report_rows_json: null,
+      parameters: rows.filter(p => !urineCulture.isCultureField(p)) },
+    { ...test, name: 'Urine Culture', code: 'URINECULTURE', report_body: '',
+      parameters: rows.filter(urineCulture.isCultureField) },
+  ];
+}
+
 function buildReportHtml(reportData) {
   const suppliedTests = Array.isArray(reportData.tests) ? reportData.tests : [];
   activeCustomizedReferenceResultKeys = new Set(
@@ -22263,6 +22290,7 @@ function buildReportHtml(reportData) {
   );
   const reportTests = suppliedTests
     .filter(test => !isBillingOnlyTest(test))
+    .flatMap(combinedUrinePages)
     .map(test => {
       if (!isAfbReportForSpecimenEntry(test)) return test;
       const enteredSpecimen = getEnteredAfbSpecimen(test);
@@ -22297,9 +22325,7 @@ function buildReportHtml(reportData) {
 
   const businessName = String(reportData.businessName || "Your Diagnostic Centre");
   const embeddedPreview = reportData.embeddedPreview === true;
-  const showPrintControls = reportData.showPrintControls === true;
   const readOnlyView = reportData.readOnlyView === true;
-  const reportPrintEndpoint = String(reportData.reportPrintEndpoint || "");
   const reportActionControls = buildReportActionControls({
     show: reportData.showReportActions === true && readOnlyView,
     visitId: reportData.reportActionVisitId,
@@ -22464,7 +22490,7 @@ function buildReportHtml(reportData) {
   const sputumAfbTest = singleTest && isSputumAfbTest(singleTest) ? singleTest : null;
   const stoolCultureTest = singleTest && isStoolCultureTest(singleTest) ? singleTest : null;
   const urineReCultureSensitivityTest = singleTest && isUrineReCultureSensitivityTest(singleTest) && !String(singleTest.report_body || "").trim() ? singleTest : null;
-  const urineCultureTest = singleTest && isUrineCultureTest(singleTest) ? singleTest : null;
+  const cultureFormat = urineCulture.matches(singleTest) && urineCulture.formatOf(singleTest.parameters);
   const malariaParasiteIdentificationTest = singleTest && isMalariaParasiteIdentificationTest(singleTest) ? singleTest : null;
   const mycobacteriumCombinedPanelTest = singleTest && isMycobacteriumCombinedPanelTest(singleTest) ? singleTest : null;
   const ovaAndParasiteTest = singleTest && isOvaAndParasiteTest(singleTest) ? singleTest : null;
@@ -22608,6 +22634,7 @@ function buildReportHtml(reportData) {
 
   const testTitle = reportData.tests.length > 0 
     ? reportData.tests.map(t => {
+        if (cultureFormat) return urineCulture.templates[cultureFormat].title;
         if (getCombinationDefinition(t)) return escapeHtml(t.name);
         if (getCellReportDefinition(t)) return escapeHtml(t.name);
         const name = t.name.toUpperCase();
@@ -23394,6 +23421,16 @@ function buildReportHtml(reportData) {
           text-decoration: underline;
         }
         
+        .cs-findings { margin: 14px 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+        .cs-detail { display: grid; grid-template-columns: 21% 1fr; gap: 12px; margin-bottom: 6px; }
+        .cs-detail > b:first-child::after { content: ":"; float: right; }
+        .cs-impression { text-align: center; margin: 20px auto; max-width: 92%; font-size: 18px; }
+        .cs-sensitivity { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 14px; line-height: 1.2; overflow-wrap: anywhere; }
+        .cs-sensitivity th { border-block: 1px solid; padding: 5px; text-align: left; }
+        .cs-sensitivity td { padding: 2px 5px; border-bottom: 1px solid #ddd; }
+        .cs-sensitivity :is(th,td):nth-child(even) { width: 15%; text-align: center; font-weight: bold; }
+        .cs-sensitivity :is(th,td):nth-child(3) { border-left: 1px solid #aaa; padding-left: 12px; }
+        .cs-note { text-align: center; font-size: 13px; font-weight: 600; margin: 10px 0; }
         table.results-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
         table.results-table th { 
           border-top: 1.5px solid #000; 
@@ -24228,13 +24265,7 @@ function buildReportHtml(reportData) {
     </head>
     <body class="${readOnlyView ? "report-read-only" : ""}">
       ${letterheadDataUrl ? `<img class="letterhead-background" src="${letterheadDataUrl}" alt="" />` : ""}
-      ${showPrintControls ? `
-        <div class="report-print-controls" data-report-print-endpoint="${escapeHtml(reportPrintEndpoint)}">
-          <span>Quick print</span>
-          <button type="button" data-print-style="letterhead">Print with letterhead</button>
-          <button type="button" data-print-style="plain">Print without letterhead</button>
-        </div>
-      ` : ""}
+      ${buildQuickPrintControls(reportData)}
       ${reportActionControls}
       ${readOnlyView ? `<div class="view-only-print-notice">Printing is disabled while viewing a report. Please return to Lab LMS and use the Print Report button.</div>` : ""}
       <table class="report-pagination-table report-pagination-source" role="presentation">
@@ -24277,7 +24308,7 @@ function buildReportHtml(reportData) {
 
         <div class="test-title">${testTitle}</div>
 
-        ${!reportData._renderUnfilteredTemplate && !(reportData.tests.length === 1 && isUrineRoutineTest(reportData.tests[0]) && !String(reportData.tests[0].report_body || "").trim()) && reportData.tests.some(test => (test.parameters || []).some(parameter => parameter.include_in_report === 0 || parameter.include_in_report === false)) ? buildSelectedParameterReportBody(reportData.tests) + buildSelectedParameterDescriptions(reportData) : urineReCultureSensitivityTest ? buildUrineReCultureSensitivityReportBody(urineReCultureSensitivityTest) : gndCultureTest ? buildGndCultureReportBody(gndCultureTest) : cDiffToxinTest ? buildClostridioidesDifficileToxinReportBody(cDiffToxinTest) : totalCholesterolTest ? buildTotalCholesterolReportBody(totalCholesterolTest) : urineChloride24HourTest ? build24HourUrineChlorideReportBody(urineChloride24HourTest) : serumChlorideTest ? buildSerumChlorideReportBody(serumChlorideTest) : randomUrineChlorideTest ? buildRandomUrineChlorideReportBody(randomUrineChlorideTest) : chlamydiaAntigenTest ? buildChlamydiaAntigenReportBody(chlamydiaAntigenTest) : chlamydiaAntibodyIggIgmTest ? buildChlamydiaAntibodyIggIgmReportBody(chlamydiaAntibodyIggIgmTest) : chikungunyaIgmTest ? buildChikungunyaIgmReportBody(chikungunyaIgmTest) : chikungunyaIggTest ? buildChikungunyaIggReportBody(chikungunyaIggTest) : cervicalSwabAfbStainTest ? buildCervicalSwabAfbStainReportBody(cervicalSwabAfbStainTest) : cervicalSwabGramStainTest ? buildCervicalSwabGramStainReportBody(cervicalSwabGramStainTest) : cervicalPapSmearTest ? buildCervicalPapSmearReportBody(cervicalPapSmearTest) : bronchialPapTest ? buildBronchialPapCytologyReportBody(bronchialPapTest) : beta2GlycoproteinPanelTest ? buildBeta2GlycoproteinPanelReportBody(beta2GlycoproteinPanelTest) : toxoplasmaAntibodiesPanelTest ? buildToxoplasmaAntibodiesPanelReportBody(toxoplasmaAntibodiesPanelTest) : torchProfileTest ? buildTorchProfileReportBody(torchProfileTest) : tnfAlphaTest ? buildTnfAlphaReportBody(tnfAlphaTest) : rheumatoidFactorTest ? buildRheumatoidFactorReportBody(rheumatoidFactorTest) : asoTiterTest ? buildAsoTiterReportBody(asoTiterTest) : hsCrpTest ? buildHsCrpReportBody(hsCrpTest) : typhidotTest ? buildTyphidotReportBody(typhidotTest) : vdrlTest ? buildVdrlReportBody(vdrlTest) : havIggTest ? buildHavIggReportBody(havIggTest) : havIgmTest ? buildHavIgmReportBody(havIgmTest) : hcvRapidScreeningTest ? buildHcvRapidScreeningReportBody(hcvRapidScreeningTest) : rtPcrTest ? buildRtPcrReportBody(rtPcrTest) : tpmtTest ? buildTpmtGenotypingReportBody(tpmtTest) : cysticFibrosisNewbornTest ? buildCysticFibrosisNewbornScreenReportBody(cysticFibrosisNewbornTest) : kftTest ? buildKftReportBody(kftTest) : factorIiTest ? buildFactorIiReportBody(factorIiTest) : karyotypeTest ? buildKaryotypeReportBody(karyotypeTest) : lipidProfileTest ? buildLipidProfileReportBody(lipidProfileTest) : lftTest ? buildLftReportBody(lftTest) : hba1cTest ? buildHba1cReportBody(hba1cTest) : vitaminDTest ? buildVitaminDReportBody(vitaminDTest) : vitaminCTest ? buildVitaminCReportBody(vitaminCTest) : vitaminB12Test ? buildVitaminB12ReportBody(vitaminB12Test) : randomBloodSugarTest ? buildRandomBloodSugarReportBody(randomBloodSugarTest) : fastingBloodSugarTest ? buildFastingBloodSugarTest(fastingBloodSugarTest) : bTypeNatriureticPeptideTest ? buildBTypeNatriureticPeptideReportBody(bTypeNatriureticPeptideTest) : creatineKinaseTest ? buildCreatineKinaseReportBody(creatineKinaseTest) : beta2MicroglobulinTest ? buildBeta2MicroglobulinReportBody(beta2MicroglobulinTest) : altSgptTest ? buildAltSgptReportBody(altSgptTest) : dnphTest ? buildDnphReportBody(dnphTest) : diabeticProfileTest ? buildDiabeticProfileReportBody(diabeticProfileTest) : extendedDiabeticProfileTest ? buildDiabeticProfileReportBody(extendedDiabeticProfileTest, { extended: true }) : diabeticRenalProfileTest ? buildDiabeticRenalProfileReportBody(diabeticRenalProfileTest) : earSwabGramStainTest ? buildEarSwabGramStainReportBody(earSwabGramStainTest) : earSwabAfbStainTest ? buildEarSwabAfbStainReportBody(earSwabAfbStainTest) : fshPrlTest ? buildFshPrlReportBody(fshPrlTest) : fshLhPrlTest ? buildFshPrlReportBody(fshLhPrlTest, { includeLh: true }) : factorIiMutationTest ? buildFactorIiMutationReportBody(factorIiMutationTest) : factorViiiImmunodepletedTest ? buildFactorViiiImmunodepletedReportBody(factorViiiImmunodepletedTest) : femaleInfertilityProfileTest ? buildFemaleInfertilityProfileReportBody(femaleInfertilityProfileTest) : fernTest ? buildFernTestReportBody(fernTest) : wuchereriaBancroftiAntigenTest ? buildWuchereriaBancroftiAntigenReportBody(wuchereriaBancroftiAntigenTest) : filariaAntigenTest ? buildFilariaAntigenReportBody(filariaAntigenTest) : fluidAspirationCytologyTest ? buildFluidAspirationCytologyReportBody(fluidAspirationCytologyTest) : foetalHaemoglobinByHplcTest ? buildFoetalHaemoglobinByHplcReportBody(foetalHaemoglobinByHplcTest) : foetalHaemoglobinTest ? buildFoetalHaemoglobinReportBody(foetalHaemoglobinTest) : freeBetaHcgTest ? buildFreeBetaHcgReportBody(freeBetaHcgTest) : freeCholesterolTest ? buildFreeCholesterolReportBody(freeCholesterolTest) : freeEstradiolTest ? buildFreeEstradiolReportBody(freeEstradiolTest) : freePsaTest ? buildFreePsaReportBody(freePsaTest) : freeTestosteroneTest ? buildFreeTestosteroneReportBody(freeTestosteroneTest) : gad65AntibodyTest ? buildGad65AntibodyReportBody(gad65AntibodyTest) : gh90MinutesAfterGlucoseTest ? buildGh90MinutesAfterGlucoseReportBody(gh90MinutesAfterGlucoseTest) : ghFastingGlucoseTest ? buildGhFastingGlucoseReportBody(ghFastingGlucoseTest) : growthHormoneTest ? buildGrowthHormoneReportBody(growthHormoneTest) : glucoseToleranceTest ? buildGlucoseToleranceTestReportBody(glucoseToleranceTest) : gastrinLevelTest ? buildGastrinLevelReportBody(gastrinLevelTest) : fungusCultureTest ? buildFungusCultureReportBody(fungusCultureTest) : fungusCultureSensitivityTest ? buildFungusCultureSensitivityReportBody(fungusCultureSensitivityTest) : prealbuminTest ? buildPrealbuminReportBody(prealbuminTest) : haptoglobinTest ? buildHaptoglobinReportBody(haptoglobinTest) : gramStainBacterialVaginosisTest ? buildGramStainBacterialVaginosisReportBody(gramStainBacterialVaginosisTest) : aldolaseTest ? buildAldolaseReportBody(aldolaseTest) : urineProteinCreatinineRatioTest ? buildUrineProteinCreatinineRatioReportBody(urineProteinCreatinineRatioTest) : albuminCreatinineRatioTest ? buildAlbuminCreatinineRatioReportBody(albuminCreatinineRatioTest) : postPrandialBloodSugarTest ? buildPostPrandialBloodSugarReportBody(postPrandialBloodSugarTest) : tacrolimusTest ? buildTacrolimusReportBody(tacrolimusTest) : phosphorusTest ? buildPhosphorusReportBody(phosphorusTest) : alkalinePhosphataseTest ? buildAlkalinePhosphataseReportBody(alkalinePhosphataseTest) : clotRetractionTest ? buildClotRetractionReportBody(clotRetractionTest) : vitaminETest ? buildVitaminETest(vitaminETest) : vitaminB9Test ? buildVitaminB9ReportBody(vitaminB9Test) : vitaminKTest ? buildVitaminKReportBody(vitaminKTest) : ldlCholesterolTest ? buildLdlCholesterolReportBody(ldlCholesterolTest) : hdlCholesterolTest ? buildHdlCholesterolReportBody(hdlCholesterolTest) : indirectBilirubinTest ? buildIndirectBilirubinReportBody(indirectBilirubinTest) : calciumTest ? buildCalciumReportBody(calciumTest) : ferritinTest ? buildFerritinReportBody(ferritinTest) : cPeptideTest ? buildCPeptideReportBody(cPeptideTest) : vldlCholesterolTest ? buildVldlCholesterolReportBody(vldlCholesterolTest) : comprehensiveMetabolicPanelTest ? buildComprehensiveMetabolicPanelReportBody(comprehensiveMetabolicPanelTest) : electrolyteProfileTest ? buildElectrolyteProfileTest(electrolyteProfileTest) : potassiumTest ? buildPotassiumReportBody(potassiumTest) : astSgotTest ? buildAstSgotReportBody(astSgotTest) : globulinTest ? buildGlobulinReportBody(globulinTest) : albuminTest ? buildAlbuminReportBody(albuminTest) : digoxinTest ? buildDigoxinReportBody(digoxinTest) : randomUrineCopperTest ? buildRandomUrineCopperReportBody(randomUrineCopperTest) : bunTest ? buildBunReportBody(bunTest) : cbcTest ? buildCbcReportBody(cbcTest, cbcVariant) : bloodGroupTest ? buildBloodGroupReportBody(bloodGroupTest) : dDimerTest ? buildDDimerReportBody(dDimerTest) : sickleCellMutationTest ? buildSickleCellMutationAnalysisReportBody(sickleCellMutationTest) : rbcTest ? buildRbcReportBody(rbcTest) : plateletTest ? buildPlateletReportBody(plateletTest) : tlcTest ? buildTlcReportBody(tlcTest) : absoluteCountTest ? buildAbsoluteCountReportBody(absoluteCountTest, absoluteCountTemplate) : mchcTest ? buildMchcReportBody(mchcTest) : mchTest ? buildMchReportBody(mchTest) : mcvTest ? buildMcvReportBody(mcvTest) : mpvTest ? buildMpvReportBody(mpvTest) : hctPcvTest ? buildHctPcvReportBody(hctPcvTest) : esrTest ? buildEsrReportBody(esrTest) : pdwTest ? buildPdwReportBody(pdwTest) : hemoglobinTest ? buildHemoglobinReportBody(hemoglobinTest, reportData.patient.gender) : ptTest ? buildProthrombinTimeReportBody(ptTest) : apttTest ? buildApttReportBody(apttTest) : dlcTest ? buildDlcReportBody(dlcTest) : indirectCoombsTest ? buildIndirectCoombsReportBody(indirectCoombsTest) : directCoombsTest ? buildDirectCoombsReportBody(directCoombsTest) : fibrinogenTest ? buildFibrinogenReportBody(fibrinogenTest) : reticulocyteTest ? buildReticulocyteReportBody(reticulocyteTest) : clottingTimeTest ? buildClottingTimeReportBody(clottingTimeTest) : bleedingTimeTest ? buildBleedingTimeReportBody(bleedingTimeTest) : coagulationProfileTest ? buildCoagulationProfileReportBody(coagulationProfileTest) : factorVTest ? buildFactorVReportBody(factorVTest) : factorViiTest ? buildFactorViiReportBody(factorViiTest) : factorIxTest ? buildFactorIxTest(factorIxTest) : factorXTest ? buildFactorXTest(factorXTest) : factorXiTest ? buildFactorXiReportBody(factorXiTest) : factorViiiTest ? buildFactorViiiReportBody(factorViiiTest) : peripheralSmearTest ? buildPeripheralBloodSmearReportBody(peripheralSmearTest) : factorXiiTest ? buildFactorXiiReportBody(factorXiiTest) : factorXiiiTest ? buildFactorXiiiTest(factorXiiiTest) : `
+        ${cultureFormat ? buildUrineCultureBody(singleTest, cultureFormat) : !reportData._renderUnfilteredTemplate && !(reportData.tests.length === 1 && isUrineRoutineTest(reportData.tests[0]) && !String(reportData.tests[0].report_body || "").trim()) && !(reportData.tests.length === 1 && getCbcVariant(reportData.tests[0].name) === 'standard' && !String(reportData.tests[0].report_body || '').trim()) && reportData.tests.some(test => (test.parameters || []).some(parameter => parameter.include_in_report === 0 || parameter.include_in_report === false)) ? buildSelectedParameterReportBody(reportData.tests) + buildSelectedParameterDescriptions(reportData) : urineReCultureSensitivityTest ? buildUrineReCultureSensitivityReportBody(urineReCultureSensitivityTest) : gndCultureTest ? buildGndCultureReportBody(gndCultureTest) : cDiffToxinTest ? buildClostridioidesDifficileToxinReportBody(cDiffToxinTest) : totalCholesterolTest ? buildTotalCholesterolReportBody(totalCholesterolTest) : urineChloride24HourTest ? build24HourUrineChlorideReportBody(urineChloride24HourTest) : serumChlorideTest ? buildSerumChlorideReportBody(serumChlorideTest) : randomUrineChlorideTest ? buildRandomUrineChlorideReportBody(randomUrineChlorideTest) : chlamydiaAntigenTest ? buildChlamydiaAntigenReportBody(chlamydiaAntigenTest) : chlamydiaAntibodyIggIgmTest ? buildChlamydiaAntibodyIggIgmReportBody(chlamydiaAntibodyIggIgmTest) : chikungunyaIgmTest ? buildChikungunyaIgmReportBody(chikungunyaIgmTest) : chikungunyaIggTest ? buildChikungunyaIggReportBody(chikungunyaIggTest) : cervicalSwabAfbStainTest ? buildCervicalSwabAfbStainReportBody(cervicalSwabAfbStainTest) : cervicalSwabGramStainTest ? buildCervicalSwabGramStainReportBody(cervicalSwabGramStainTest) : cervicalPapSmearTest ? buildCervicalPapSmearReportBody(cervicalPapSmearTest) : bronchialPapTest ? buildBronchialPapCytologyReportBody(bronchialPapTest) : beta2GlycoproteinPanelTest ? buildBeta2GlycoproteinPanelReportBody(beta2GlycoproteinPanelTest) : toxoplasmaAntibodiesPanelTest ? buildToxoplasmaAntibodiesPanelReportBody(toxoplasmaAntibodiesPanelTest) : torchProfileTest ? buildTorchProfileReportBody(torchProfileTest) : tnfAlphaTest ? buildTnfAlphaReportBody(tnfAlphaTest) : rheumatoidFactorTest ? buildRheumatoidFactorReportBody(rheumatoidFactorTest) : asoTiterTest ? buildAsoTiterReportBody(asoTiterTest) : hsCrpTest ? buildHsCrpReportBody(hsCrpTest) : typhidotTest ? buildTyphidotReportBody(typhidotTest) : vdrlTest ? buildVdrlReportBody(vdrlTest) : havIggTest ? buildHavIggReportBody(havIggTest) : havIgmTest ? buildHavIgmReportBody(havIgmTest) : hcvRapidScreeningTest ? buildHcvRapidScreeningReportBody(hcvRapidScreeningTest) : rtPcrTest ? buildRtPcrReportBody(rtPcrTest) : tpmtTest ? buildTpmtGenotypingReportBody(tpmtTest) : cysticFibrosisNewbornTest ? buildCysticFibrosisNewbornScreenReportBody(cysticFibrosisNewbornTest) : kftTest ? buildKftReportBody(kftTest) : factorIiTest ? buildFactorIiReportBody(factorIiTest) : karyotypeTest ? buildKaryotypeReportBody(karyotypeTest) : lipidProfileTest ? buildLipidProfileReportBody(lipidProfileTest) : lftTest ? buildLftReportBody(lftTest) : hba1cTest ? buildHba1cReportBody(hba1cTest) : vitaminDTest ? buildVitaminDReportBody(vitaminDTest) : vitaminCTest ? buildVitaminCReportBody(vitaminCTest) : vitaminB12Test ? buildVitaminB12ReportBody(vitaminB12Test) : randomBloodSugarTest ? buildRandomBloodSugarReportBody(randomBloodSugarTest) : fastingBloodSugarTest ? buildFastingBloodSugarTest(fastingBloodSugarTest) : bTypeNatriureticPeptideTest ? buildBTypeNatriureticPeptideReportBody(bTypeNatriureticPeptideTest) : creatineKinaseTest ? buildCreatineKinaseReportBody(creatineKinaseTest) : beta2MicroglobulinTest ? buildBeta2MicroglobulinReportBody(beta2MicroglobulinTest) : altSgptTest ? buildAltSgptReportBody(altSgptTest) : dnphTest ? buildDnphReportBody(dnphTest) : diabeticProfileTest ? buildDiabeticProfileReportBody(diabeticProfileTest) : extendedDiabeticProfileTest ? buildDiabeticProfileReportBody(extendedDiabeticProfileTest, { extended: true }) : diabeticRenalProfileTest ? buildDiabeticRenalProfileReportBody(diabeticRenalProfileTest) : earSwabGramStainTest ? buildEarSwabGramStainReportBody(earSwabGramStainTest) : earSwabAfbStainTest ? buildEarSwabAfbStainReportBody(earSwabAfbStainTest) : fshPrlTest ? buildFshPrlReportBody(fshPrlTest) : fshLhPrlTest ? buildFshPrlReportBody(fshLhPrlTest, { includeLh: true }) : factorIiMutationTest ? buildFactorIiMutationReportBody(factorIiMutationTest) : factorViiiImmunodepletedTest ? buildFactorViiiImmunodepletedReportBody(factorViiiImmunodepletedTest) : femaleInfertilityProfileTest ? buildFemaleInfertilityProfileReportBody(femaleInfertilityProfileTest) : fernTest ? buildFernTestReportBody(fernTest) : wuchereriaBancroftiAntigenTest ? buildWuchereriaBancroftiAntigenReportBody(wuchereriaBancroftiAntigenTest) : filariaAntigenTest ? buildFilariaAntigenReportBody(filariaAntigenTest) : fluidAspirationCytologyTest ? buildFluidAspirationCytologyReportBody(fluidAspirationCytologyTest) : foetalHaemoglobinByHplcTest ? buildFoetalHaemoglobinByHplcReportBody(foetalHaemoglobinByHplcTest) : foetalHaemoglobinTest ? buildFoetalHaemoglobinReportBody(foetalHaemoglobinTest) : freeBetaHcgTest ? buildFreeBetaHcgReportBody(freeBetaHcgTest) : freeCholesterolTest ? buildFreeCholesterolReportBody(freeCholesterolTest) : freeEstradiolTest ? buildFreeEstradiolReportBody(freeEstradiolTest) : freePsaTest ? buildFreePsaReportBody(freePsaTest) : freeTestosteroneTest ? buildFreeTestosteroneReportBody(freeTestosteroneTest) : gad65AntibodyTest ? buildGad65AntibodyReportBody(gad65AntibodyTest) : gh90MinutesAfterGlucoseTest ? buildGh90MinutesAfterGlucoseReportBody(gh90MinutesAfterGlucoseTest) : ghFastingGlucoseTest ? buildGhFastingGlucoseReportBody(ghFastingGlucoseTest) : growthHormoneTest ? buildGrowthHormoneReportBody(growthHormoneTest) : glucoseToleranceTest ? buildGlucoseToleranceTestReportBody(glucoseToleranceTest) : gastrinLevelTest ? buildGastrinLevelReportBody(gastrinLevelTest) : fungusCultureTest ? buildFungusCultureReportBody(fungusCultureTest) : fungusCultureSensitivityTest ? buildFungusCultureSensitivityReportBody(fungusCultureSensitivityTest) : prealbuminTest ? buildPrealbuminReportBody(prealbuminTest) : haptoglobinTest ? buildHaptoglobinReportBody(haptoglobinTest) : gramStainBacterialVaginosisTest ? buildGramStainBacterialVaginosisReportBody(gramStainBacterialVaginosisTest) : aldolaseTest ? buildAldolaseReportBody(aldolaseTest) : urineProteinCreatinineRatioTest ? buildUrineProteinCreatinineRatioReportBody(urineProteinCreatinineRatioTest) : albuminCreatinineRatioTest ? buildAlbuminCreatinineRatioReportBody(albuminCreatinineRatioTest) : postPrandialBloodSugarTest ? buildPostPrandialBloodSugarReportBody(postPrandialBloodSugarTest) : tacrolimusTest ? buildTacrolimusReportBody(tacrolimusTest) : phosphorusTest ? buildPhosphorusReportBody(phosphorusTest) : alkalinePhosphataseTest ? buildAlkalinePhosphataseReportBody(alkalinePhosphataseTest) : clotRetractionTest ? buildClotRetractionReportBody(clotRetractionTest) : vitaminETest ? buildVitaminETest(vitaminETest) : vitaminB9Test ? buildVitaminB9ReportBody(vitaminB9Test) : vitaminKTest ? buildVitaminKReportBody(vitaminKTest) : ldlCholesterolTest ? buildLdlCholesterolReportBody(ldlCholesterolTest) : hdlCholesterolTest ? buildHdlCholesterolReportBody(hdlCholesterolTest) : indirectBilirubinTest ? buildIndirectBilirubinReportBody(indirectBilirubinTest) : calciumTest ? buildCalciumReportBody(calciumTest) : ferritinTest ? buildFerritinReportBody(ferritinTest) : cPeptideTest ? buildCPeptideReportBody(cPeptideTest) : vldlCholesterolTest ? buildVldlCholesterolReportBody(vldlCholesterolTest) : comprehensiveMetabolicPanelTest ? buildComprehensiveMetabolicPanelReportBody(comprehensiveMetabolicPanelTest) : electrolyteProfileTest ? buildElectrolyteProfileTest(electrolyteProfileTest) : potassiumTest ? buildPotassiumReportBody(potassiumTest) : astSgotTest ? buildAstSgotReportBody(astSgotTest) : globulinTest ? buildGlobulinReportBody(globulinTest) : albuminTest ? buildAlbuminReportBody(albuminTest) : digoxinTest ? buildDigoxinReportBody(digoxinTest) : randomUrineCopperTest ? buildRandomUrineCopperReportBody(randomUrineCopperTest) : bunTest ? buildBunReportBody(bunTest) : cbcTest ? buildCbcReportBody(cbcTest, cbcVariant) : bloodGroupTest ? buildBloodGroupReportBody(bloodGroupTest) : dDimerTest ? buildDDimerReportBody(dDimerTest) : sickleCellMutationTest ? buildSickleCellMutationAnalysisReportBody(sickleCellMutationTest) : rbcTest ? buildRbcReportBody(rbcTest) : plateletTest ? buildPlateletReportBody(plateletTest) : tlcTest ? buildTlcReportBody(tlcTest) : absoluteCountTest ? buildAbsoluteCountReportBody(absoluteCountTest, absoluteCountTemplate) : mchcTest ? buildMchcReportBody(mchcTest) : mchTest ? buildMchReportBody(mchTest) : mcvTest ? buildMcvReportBody(mcvTest) : mpvTest ? buildMpvReportBody(mpvTest) : hctPcvTest ? buildHctPcvReportBody(hctPcvTest) : esrTest ? buildEsrReportBody(esrTest) : pdwTest ? buildPdwReportBody(pdwTest) : hemoglobinTest ? buildHemoglobinReportBody(hemoglobinTest, reportData.patient.gender) : ptTest ? buildProthrombinTimeReportBody(ptTest) : apttTest ? buildApttReportBody(apttTest) : dlcTest ? buildDlcReportBody(dlcTest) : indirectCoombsTest ? buildIndirectCoombsReportBody(indirectCoombsTest) : directCoombsTest ? buildDirectCoombsReportBody(directCoombsTest) : fibrinogenTest ? buildFibrinogenReportBody(fibrinogenTest) : reticulocyteTest ? buildReticulocyteReportBody(reticulocyteTest) : clottingTimeTest ? buildClottingTimeReportBody(clottingTimeTest) : bleedingTimeTest ? buildBleedingTimeReportBody(bleedingTimeTest) : coagulationProfileTest ? buildCoagulationProfileReportBody(coagulationProfileTest) : factorVTest ? buildFactorVReportBody(factorVTest) : factorViiTest ? buildFactorViiReportBody(factorViiTest) : factorIxTest ? buildFactorIxTest(factorIxTest) : factorXTest ? buildFactorXTest(factorXTest) : factorXiTest ? buildFactorXiReportBody(factorXiTest) : factorViiiTest ? buildFactorViiiReportBody(factorViiiTest) : peripheralSmearTest ? buildPeripheralBloodSmearReportBody(peripheralSmearTest) : factorXiiTest ? buildFactorXiiReportBody(factorXiiTest) : factorXiiiTest ? buildFactorXiiiTest(factorXiiiTest) : `
         <table class="results-table">
           <thead>
             <tr>
@@ -24344,7 +24375,7 @@ function buildReportHtml(reportData) {
                   <tr>
                     <td style="padding-left: ${paddingLeft}">${escapeHtml(param.parameter_name)}</td>
                     <td style="font-weight: ${isAbnormal ? 'bold' : 'normal'}">${valDisplay}</td>
-                    <td>${escapeHtml(param.normal_range || "-")}</td>
+                    <td>${escapeHtml(reportReference(param, "-"))}</td>
                     <td>${escapeHtml(param.unit || "")}</td>
                   </tr>
                 `);
@@ -24486,7 +24517,31 @@ function buildReportHtml(reportData) {
           <tr><td><div class="report-pagination-footer-space"></div></td></tr>
         </tfoot>
       </table>
-      ${showPrintControls ? `
+      ${readOnlyView ? `
+        <script>
+          document.addEventListener("keydown", (event) => {
+            if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "p") {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              window.alert("Use the Print Report button in Lab LMS to print this report.");
+            }
+          }, true);
+        </script>
+      ` : ""}
+      <script data-report-pagination="true">${REPORT_PAGINATION_SCRIPT}</script>
+    </body>
+    </html>
+  `, [singleTest])), reportData.tests), singleTest);
+}
+
+function buildQuickPrintControls({ showPrintControls, reportPrintEndpoint = "" }) {
+  if (!showPrintControls) return "";
+  return `
+        <div class="report-print-controls" data-report-print-endpoint="${escapeHtml(reportPrintEndpoint)}">
+          <span>Quick print</span>
+          <button type="button" data-print-style="letterhead">Print with letterhead</button>
+          <button type="button" data-print-style="plain">Print without letterhead</button>
+        </div>
         <script>
           (() => {
             const controls = document.querySelector(".report-print-controls");
@@ -24537,22 +24592,7 @@ function buildReportHtml(reportData) {
             }
           })();
         </script>
-      ` : ""}
-      ${readOnlyView ? `
-        <script>
-          document.addEventListener("keydown", (event) => {
-            if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "p") {
-              event.preventDefault();
-              event.stopImmediatePropagation();
-              window.alert("Use the Print Report button in Lab LMS to print this report.");
-            }
-          }, true);
-        </script>
-      ` : ""}
-      <script data-report-pagination="true">${REPORT_PAGINATION_SCRIPT}</script>
-    </body>
-    </html>
-  `, [singleTest])), reportData.tests), singleTest);
+      `;
 }
 
 function buildReportActionControls({ show, visitId, patientPhone = "", canDownload, canShareWhatsApp, sharePaymentPending = false }) {
@@ -24714,6 +24754,7 @@ function buildMultiTestReportHtml(reportData, tests) {
     </head>
     <body class="multi-report${readOnlyView ? " report-read-only" : ""}">
       ${repeatingLetterheadMarkup}
+      ${buildQuickPrintControls(reportData)}
       ${reportActionControls}
       ${readOnlyView ? `<div class="view-only-print-notice">Printing is disabled while viewing a report. Please return to Lab LMS and use the Print Report button.</div>` : ""}
       ${pageBodies.map((body) => `<section class="multi-report-page">${body}</section>`).join("\n")}

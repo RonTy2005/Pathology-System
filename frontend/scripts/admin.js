@@ -146,6 +146,7 @@ const ROLE_DEFAULTS = {
     "manage_patients",
     "manage_billing",
     "collect_due_payments",
+    "edit_patient_entries",
     "delete_patients",
     "view_reports",
     "download_reports",
@@ -164,6 +165,7 @@ const ROLE_DEFAULTS = {
 
 const PERMISSION_LABELS = [
   ["manage_patients", "Patient registration (New Patient workspace)"],
+  ["edit_patient_entries", "Edit patient entries (add or remove tests, edit prices and collection charges)"],
   ["manage_billing", "Billing and bill access"],
   ["collect_due_payments", "Bill collection (collect outstanding due amounts)"],
   ["delete_patients", "Delete patients"],
@@ -383,9 +385,11 @@ function canOpenWindow(hash) {
   if (hash === "#window-test-catalog") return canManageTests();
   if (hash === "#window-employee-management") return hasPermission('manage_users');
   if (isCatalogueWorkspaceUser()) return false;
+  if (hash === "#window-new-visit") return isAdminRole() && hasPermission("manage_patients");
   if (hash === "#window-patient-management") {
     return hasAccessControl("edit_patient_details")
       || hasPermission("manage_patients")
+      || hasPermission("edit_patient_entries")
       || hasPermission("manage_billing");
   }
   if (SUPERADMIN_ONLY_WINDOWS.has(hash)) return isSuperadminRole();
@@ -408,6 +412,8 @@ function configureSectionAccess() {
     if (SUPERADMIN_ONLY_WINDOWS.has(hash)) link.hidden = !isSuperadminRole();
     else if (ADMIN_ONLY_WINDOWS.has(hash)) link.hidden = !isAdminRole();
   });
+  const newPatientLink = document.getElementById("adminNewPatientLink");
+  if (newPatientLink) newPatientLink.hidden = !canOpenWindow("#window-new-visit");
   const patientManagementLink = document.getElementById("adminPatientManagementLink");
   if (patientManagementLink) patientManagementLink.hidden = !canOpenWindow("#window-patient-management");
   const testCatalogLink = document.getElementById("adminTestCatalogLink");
@@ -1639,10 +1645,8 @@ function openTaskWindow(hash) {
     windowElement.hidden = windowElement !== target;
   });
   target.hidden = false;
-  if (hash === "#window-patient-management") {
-    const frame = document.getElementById("adminPatientManagementFrame");
-    if (frame && !frame.hasAttribute("src")) frame.src = frame.dataset.src;
-  }
+  const frame = target.querySelector("iframe[data-src]");
+  if (frame && !frame.hasAttribute("src")) frame.src = frame.dataset.src;
   
   setActiveNavLink(hash);
   updateWorkspaceEmptyState();
@@ -1802,6 +1806,14 @@ function initializeSectionNavigation() {
   });
 
   configureSectionAccess();
+  document.addEventListener("labshield:session-updated", () => {
+    configureSectionAccess();
+    const registration = document.getElementById("window-new-visit");
+    if (registration && !canOpenWindow("#window-new-visit")) {
+      document.getElementById("adminNewPatientFrame").removeAttribute("src");
+      if (!registration.hidden) openTaskWindow("#window-overview");
+    }
+  });
 
   const defaultHash = isCatalogueWorkspaceUser() ? (canManageTests() ? "#window-test-catalog" : "#window-employee-management") : "#window-overview";
   const requestedHash = window.location.hash || defaultHash;
@@ -2753,25 +2765,7 @@ async function loadTests() {
 function renderTestList(query = "") {
   if (!testList) return;
   const canEditTests = canManageTests();
-  const normalizedQuery = normalizeSearchText(query);
-
-  const filteredTests = testsCache.filter((test) => {
-    if (!normalizedQuery) return true;
-    const name = normalizeSearchText(test.name);
-    const code = normalizeSearchText(test.code);
-    const category = normalizeSearchText(test.category);
-    return name.includes(normalizedQuery) || code.includes(normalizedQuery) || category.includes(normalizedQuery);
-  }).sort((left, right) => {
-    if (!normalizedQuery) return String(left.name || "").localeCompare(String(right.name || ""));
-    const rank = (test) => {
-      const name = normalizeSearchText(test.name);
-      const code = normalizeSearchText(test.code);
-      if (name === normalizedQuery || code === normalizedQuery) return 0;
-      if (name.startsWith(normalizedQuery) || code.startsWith(normalizedQuery)) return 1;
-      return 2;
-    };
-    return rank(left) - rank(right) || String(left.name || "").localeCompare(String(right.name || ""));
-  });
+  const filteredTests = searchCatalogue(testsCache, query);
 
   if (!filteredTests.length) {
     testList.innerHTML = `<div class="empty-state">No tests found matching "${escapeHtml(query)}".</div>`;

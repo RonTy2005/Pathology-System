@@ -5,6 +5,8 @@ const { getBusinessSettings } = require("../services/businessSettingsService");
 const { logAction } = require("../services/logService");
 const { getPublicPortalAvailability } = require("../services/publicPortalAvailabilityService");
 const { buildReportHtml } = require("../utils/reportFormatter");
+const { filterUrineRoutineSampleParameters } = require('../utils/urineRoutinePreview');
+const { prepareCombinedUrinePreview } = require('../services/combinedUrineService');
 const { buildBillHtml } = require("../utils/billFormatter");
 const { buildImagingTextReportHtml } = require("../utils/imagingTextReportFormatter");
 const {
@@ -215,7 +217,7 @@ patientPortalRouter.get("/sample/test/:testId/report", async (req, res, next) =>
           return {
             ...component,
             test_id: component.id,
-            parameters: componentParameters.map((parameter) => ({
+            parameters: filterUrineRoutineSampleParameters(component, componentParameters).map((parameter) => ({
               ...parameter,
               value: getCellReportPreviewValue(component, parameter) ?? getSampleParameterValue(parameter),
             })),
@@ -223,11 +225,12 @@ patientPortalRouter.get("/sample/test/:testId/report", async (req, res, next) =>
         }))
       : [{
           ...test,
-          parameters: parameters.map((parameter) => ({
+          parameters: filterUrineRoutineSampleParameters(test, parameters).map((parameter) => ({
             ...parameter,
             value: getCellReportPreviewValue(test, parameter) ?? getSampleParameterValue(parameter),
           })),
         }];
+    await prepareCombinedUrinePreview(previewTests);
     const businessSettings = await getBusinessSettings({
       includeLetterhead: true,
       includeBusinessLogo: true,

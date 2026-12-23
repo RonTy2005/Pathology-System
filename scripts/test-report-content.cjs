@@ -1538,6 +1538,35 @@ test('Hepatitis C RNA PCR (Quantitative) retains quantitative and logarithmic vi
   );
 });
 
+test('standard CBC uses the requested sections and preserves selected and historical results', () => {
+  const params = [
+    { parameter_name: 'Hb(Haemoglobin)', value: '10.6', normal_range: 'Lab Hb range' },
+    { parameter_name: 'Erythrocytes', value: '3.53' },
+    { parameter_name: 'Leukocytes', value: '6600' },
+    { parameter_name: 'Neutrophils', value: '61' },
+    { parameter_name: 'Monocytes', value: '2' },
+    { parameter_name: 'Eosinophils', value: '4' },
+    { parameter_name: 'PCV (Packed Cell Volume)', value: '31.8' },
+    { parameter_name: 'Platelet Count', value: '1.89' },
+    { parameter_name: 'ESR, 1st hour (Westergren method)', value: '29', unit: 'mm/hr', normal_range: 'Lab ESR range' },
+  ];
+  const html = buildReportHtml(sampleReport({ name: 'CBC (Complete Blood Count)', parameters: params }));
+  const body = html.match(/<table class="results-table cbc-table"[\s\S]*?<\/table>/)?.[0];
+  assert.ok(body);
+  const positions = ['TOTAL COUNT', 'Hemoglobin (Hb)', 'Total RBC Count', 'Total WBC Count', 'DIFFERENTIAL COUNT', 'Neutrophils', 'Monocytes', 'Eosinophils', 'RED BLOOD CELL INDICES', 'Packed Cell Volume (PCV)', 'PLATELET COUNT', 'Platelet Count', 'ESR (ERYTHROCYTE SEDIMENTATION RATE)', '1st hour (Westergren method)'].map(text => body.indexOf(text));
+  assert.ok(positions.every((position, index) => position >= 0 && (!index || position > positions[index - 1])), `CBC sections are not in the expected order: ${positions}`);
+  assert.match(body, /Lab Hb range/);
+  assert.match(body, /Lab ESR range/);
+  assert.match(body, />29<\/span>/);
+  const withoutEsr = buildReportHtml(sampleReport({ name: 'CBC (Complete Blood Count)', parameters: params.slice(0, -1) }));
+  assert.doesNotMatch(withoutEsr, /<div class="cbc-investigation">1st hour \(Westergren method\)<\/div>/);
+  const excluded = buildReportHtml(sampleReport({ name: 'CBC (Complete Blood Count)', parameters: params.map(p => p.parameter_name === 'Monocytes' ? { ...p, include_in_report: 0 } : p) }));
+  const excludedBody = excluded.match(/<table class="results-table cbc-table"[\s\S]*?<\/table>/)?.[0];
+  assert.ok(excludedBody);
+  assert.doesNotMatch(excludedBody, /<div class="cbc-investigation">Monocytes<\/div>/);
+  assert.match(excludedBody, /DIFFERENTIAL COUNT/);
+});
+
 test('HD,DC&ESR is a focused haemoglobin, differential count and ESR format', () => {
   const html = buildReportHtml(sampleReport({ name: 'HD,DC&ESR', sample_type: 'Whole Blood', parameters: [
     { parameter_name: 'Hemoglobin (Hb)', value: '13.8', unit: 'g/dL', normal_range: '13.0 - 17.0' },
@@ -4821,6 +4850,7 @@ test('Urine RE uses the compact sectioned report body and preserves entered valu
     assert.match(html, /<div class="test-title">REPORT ON EXAMINATION OF URINE<\/div>/);
     assert.match(html, /data-report-content="urine-routine-examination"/);
     for (const section of ['PHYSICAL EXAMINATION', 'CHEMICAL EXAMINATION', 'MICROSCOPICAL EXAMINATION']) assert.match(html, new RegExp(section));
+    assert.match(html, /Please interpret these findings with the clinical history and the laboratory's reference ranges/);
     assert.match(html, /<td>Sp. Gravity<\/td><td>1.020<\/td>/);
     assert.match(html, /<td>Pus cells<\/td><td>18<\/td><td>cells\/uL/);
     assert.match(html, /<td>R.B.C.<\/td><td>0<\/td>/);

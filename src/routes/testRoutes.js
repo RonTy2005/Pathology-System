@@ -10,9 +10,12 @@ const { getBusinessSettings } = require("../services/businessSettingsService");
 const { getTestReportPreviewUrl } = require("../utils/patientPortal");
 const { getBundleComponentTests } = require("../services/testBundleService");
 const { getFallbackReportParameters } = require("../services/reportSchemaService");
+const { filterUrineRoutineSampleParameters } = require('../utils/urineRoutinePreview');
+const { prepareCombinedUrinePreview } = require('../services/combinedUrineService');
 const { getCellReportPreviewValue } = require("../services/cellReportService");
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
+const { searchCatalogue } = require('../../frontend/scripts/catalogueSearch');
 const { sanitizeRichReportBody } = require("../utils/richReportBody");
 
 function withSampleCloudStatus(html, testId, jobId) {
@@ -50,7 +53,7 @@ function normalizeParameterDefinition(parameter = {}) {
   return {
     parameterName: String(parameter.parameterName || parameter.parameter_name || "").trim(),
     unit: String(parameter.unit || "").trim(),
-    normalRange: String(parameter.normalRange || parameter.normal_range || "").trim(),
+    normalRange: String(parameter.normalRange ?? parameter.normal_range ?? "").trim(),
     boldLowerLimit, boldUpperLimit,
     referenceValueCustomized: parameter.referenceValueCustomized === true
       || parameter.referenceValueCustomized === 1
@@ -131,7 +134,7 @@ function getFormatterReportDescription(test) {
       report: { report_no: "CATALOGUE-PREVIEW", finalized_at: new Date().toISOString() },
       tests: [{
         ...test,
-        parameters: (test.parameters || []).map((parameter) => ({
+        parameters: filterUrineRoutineSampleParameters(test, test.parameters || []).map((parameter) => ({
           ...parameter,
           value: getCellReportPreviewValue(test, parameter) ?? getBundlePreviewValue(parameter),
         })),
@@ -216,6 +219,8 @@ testRouter.post(
   async (req, res, next) => {
     try {
       const test = buildUnsavedTestPreview(req.body);
+      test.parameters = filterUrineRoutineSampleParameters(test, test.parameters);
+      await prepareCombinedUrinePreview([test]);
       if (isBillingOnlyTest(test)) return res.status(400).json({ message: BILLING_ONLY_MESSAGE });
       const businessSettings = await getBusinessSettings({ includeLetterhead: true, includeReportDoctorSignature: true });
       const mockReportData = {
@@ -333,7 +338,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
           category: test.category,
           sample_type: test.sample_type,
           turnaround_hours: test.turnaround_hours,
-          parameters: parameters.map(p => {
+          parameters: filterUrineRoutineSampleParameters(test, parameters).map(p => {
             // Try to provide a "normal" value
             const parameterName = p.parameter_name.toLowerCase();
             const testName = String(test.name || "").toLowerCase();
@@ -792,9 +797,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
               }
             }
             return {
-              parameter_name: p.parameter_name,
-              unit: p.unit,
-              normal_range: p.normal_range,
+              ...p,
               value: getCellReportPreviewValue(test, p) ?? value
             };
           })
@@ -814,7 +817,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
         return {
           ...component,
           test_id: component.id,
-          parameters: componentParameters.map((parameter) => ({
+          parameters: filterUrineRoutineSampleParameters(component, componentParameters).map((parameter) => ({
             ...parameter,
             value: getCellReportPreviewValue(component, parameter) ?? getBundlePreviewValue(parameter),
           })),
@@ -828,6 +831,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
       : req.query.letterhead === "1"
         ? true
         : businessSettings.defaultReportIncludesLetterhead;
+    if (!String(test.report_body || '').trim()) await prepareCombinedUrinePreview(mockReportData.tests);
     const previewData = {
       ...mockReportData,
       isPreview: true,
@@ -876,8 +880,7 @@ testRouter.get("/", async (req, res, next) => {
   try {
     const searchText = String(req.query.query || "").trim();
     const query = `%${searchText}%`;
-    const startsWithQuery = `${searchText}%`;
-    const tests = await all(
+    const candidates = await all(
       `
       SELECT t.*,
              EXISTS(
@@ -896,21 +899,22 @@ testRouter.get("/", async (req, res, next) => {
              ) AS bundle_price
       FROM tests t
       WHERE t.active = 1
-        AND (t.name LIKE ? OR COALESCE(t.code, '') LIKE ? OR COALESCE(t.category, '') LIKE ?)
-      ORDER BY
-        CASE
-          WHEN ? = '' THEN 0
-          WHEN LOWER(COALESCE(t.code, '')) = LOWER(?) OR LOWER(t.name) = LOWER(?) THEN 0
-          WHEN LOWER(COALESCE(t.code, '')) LIKE LOWER(?) OR LOWER(t.name) LIKE LOWER(?) THEN 1
-          ELSE 2
-        END,
-        t.name ASC
+        AND (t.name LIKE ? OR COALESCE(t.code, '') LIKE ? OR COALESCE(t.category, '') LIKE ?
+             OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin')))
+      ORDER BY t.name ASC
       `,
-      [query, query, query, searchText, searchText, searchText, startsWithQuery, startsWithQuery]
+      [query, query, query, searchText.toLowerCase()]
     );
+    const tests = searchText ? searchCatalogue(candidates, searchText) : candidates;
 
     for (const test of tests) {
       test.billing_only = isBillingOnlyTest(test);
+      if (searchText && test.is_bundle) {
+        const components = await getBundleComponentTests(test.id);
+        test.bundle_components = components.map(({ id, name, code, price }) => ({ id, name, code, price }));
+        test.bundle_price = components.reduce((total, item) => total + Number(item.price), 0);
+        test.bundle_item_count = components.length;
+      }
       test.parameters = await all(
         `SELECT p.id, p.parameter_name, p.unit, p.normal_range, p.bold_lower_limit, p.bold_upper_limit, p.reference_value_customized, p.entry_mode, p.calculation_formula, p.calculation_precision, p.display_order,
                 (SELECT d.default_value FROM test_result_defaults d WHERE d.test_id = p.test_id AND d.parameter_name = p.parameter_name COLLATE NOCASE) AS default_result

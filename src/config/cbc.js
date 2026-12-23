@@ -25,6 +25,34 @@ const CBC_ESR_PARAMETER = {
   method: "Capillary photometry",
 };
 
+// Standard CBC layouts can include an explicitly entered Westergren ESR.
+// Its reference interval is intentionally left to each laboratory.
+const CBC_STANDARD_ESR_PARAMETER = {
+  parameterName: "ESR, 1st hour (Westergren method)",
+  label: "1st hour (Westergren method)",
+  aliases: ["ESR", "erythrocyte sedimentation rate", "1st Hr. (Westegren Method)", "1st Hour (Westegren Method)", "1st hour (Westergren method)", "ESR, 1st hour", "ESR Westergren", "ESR (Westergren)"],
+  unit: "mm/hr",
+  normalRange: "",
+  section: "ESR (ERYTHROCYTE SEDIMENTATION RATE)",
+  entryMode: "manual",
+};
+
+const CBC_STANDARD_REPORT_ORDER = [
+  ["Hb(Haemoglobin)", "TOTAL COUNT"], ["Erythrocytes", "TOTAL COUNT"], ["Leukocytes", "TOTAL COUNT"],
+  ["Neutrophils", "DIFFERENTIAL COUNT"], ["Lymphocytes", "DIFFERENTIAL COUNT"], ["Monocytes", "DIFFERENTIAL COUNT"],
+  ["Eosinophils", "DIFFERENTIAL COUNT"], ["Basophils", "DIFFERENTIAL COUNT"],
+  ["PCV (Packed Cell Volume)", "RED BLOOD CELL INDICES"], ["MCV (Mean Corpuscular Volume)", "RED BLOOD CELL INDICES"],
+  ["MCH (Mean Corpuscular Haemoglobin)", "RED BLOOD CELL INDICES"], ["MCHC (Mean Corpuscular Hb. Concentration)", "RED BLOOD CELL INDICES"],
+  ["RDW", "RED BLOOD CELL INDICES"], ["Platelet Count", "PLATELET COUNT"],
+];
+
+function getStandardCbcReportParameters() {
+  return [
+    ...CBC_STANDARD_REPORT_ORDER.map(([name, section]) => ({ ...CBC_COMMON_PARAMETERS.find(parameter => parameter.parameterName === name), section })),
+    CBC_STANDARD_ESR_PARAMETER,
+  ];
+}
+
 const CBC_HB_DLC_ESR_PARAMETERS = [
   CBC_COMMON_PARAMETERS[0],
   ...CBC_COMMON_PARAMETERS.filter(parameter => parameter.section === "DIFFERENTIAL WBC COUNT"),
@@ -95,7 +123,7 @@ function getCbcParameters(variant = "standard") {
   if (variant === "hb-tlc-dlc-esr") return CBC_HB_TLC_DLC_ESR_PARAMETERS;
   if (variant === "esr") return [...CBC_COMMON_PARAMETERS, CBC_ESR_PARAMETER];
   if (variant === "absolute") return [...CBC_COMMON_PARAMETERS, ...CBC_ABSOLUTE_PARAMETERS];
-  return CBC_COMMON_PARAMETERS;
+  return getStandardCbcReportParameters();
 }
 
 function getCbcHeading(variant = "standard") {
@@ -108,6 +136,7 @@ function getCbcHeading(variant = "standard") {
 
 module.exports = {
   CBC_COMMON_PARAMETERS,
+  CBC_STANDARD_ESR_PARAMETER,
   CBC_REPORT_TESTS,
   getCbcHeading,
   getCbcParameters,
