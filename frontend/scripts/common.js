@@ -2441,6 +2441,18 @@ function reportDateInputValue(value) {
   if (Number.isNaN(parsed.getTime())) return '';
   return new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
+function applyFinalReportLock(container, dates, saveAll, finalize, finalized) {
+  const locked = Boolean(finalized) && !(hasPermission('enter_blood_results') && hasAccessControl('multiple_report_edit'));
+  finalize.dataset.reportLocked = String(locked);
+  if (!locked) return;
+  for (const area of [container, dates]) {
+    area.querySelectorAll('input, textarea, select, button').forEach(field => { field.disabled = true; });
+    area.querySelectorAll('[contenteditable="true"]').forEach(field => { field.contentEditable = 'false'; });
+  }
+  saveAll.disabled = true;
+  finalize.disabled = true;
+}
+
 function renderReportDateControls(container, report, canEdit = true, visit = {}) {
   if (!container) return;
   container.innerHTML = `<div class="inline-grid"><label class="field"><span>Received on</span><input type="datetime-local" data-report-received></label><label class="field"><span>Reported on</span><input type="datetime-local" data-report-reported></label></div><p class="helper">Defaults to the registration and reporting times. Changes are saved when the report is finalized.</p>`;

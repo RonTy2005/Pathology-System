@@ -2572,6 +2572,8 @@ async function loadResultsVisit(visitId) {
 
   renderReportDateControls(document.getElementById('resultsReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
+  const canEditResult = test => hasPermission("enter_blood_results") &&
+    (test.status !== "reported" || hasAccessControl("multiple_report_edit"));
   resultsVisitDetails.innerHTML = pathologyTests
     .map(
       (test) => `
@@ -2585,8 +2587,8 @@ async function loadResultsVisit(visitId) {
           </div>
           ${test.status === "reported" ? `<div class="inline-note">Already included in finalized report.</div>` : ""}
           <div class="stack" id="results-parameters-${test.id}"></div>
-          ${renderResultAdditionalText(test, !hasPermission("enter_blood_results") || test.status === "reported")}
-          <button class="secondary-btn" type="submit" ${test.status === "reported" ? "disabled" : ""}>
+          ${renderResultAdditionalText(test, !canEditResult(test))}
+          <button class="secondary-btn" type="submit" ${!canEditResult(test) ? "disabled" : ""}>
             ${test.is_outside ? "Mark as Received / Save" : "Save results"}
           </button>
         </form>
@@ -2595,22 +2597,22 @@ async function loadResultsVisit(visitId) {
     .join("");
 
   for (const test of pathologyTests) {
-    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}`);
+    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}&resultEntry=1`);
     if (request !== resultsVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`results-parameters-${test.id}`);
-    if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && test.status !== "reported")) continue;
+    if (attachCultureEntry(holder, test, matched, canEditResult(test))) continue;
     holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
       .map((parameter) => renderResultParameterField(parameter, test.results || [], test.sputum_dates))
       .join("");
 
-    if (!hasPermission("enter_blood_results") || test.status === "reported") {
-      holder.querySelectorAll('[data-include-in-report]').forEach(box => { box.disabled = true; });
+    if (!canEditResult(test)) {
+      holder.querySelectorAll('input, textarea, select, button').forEach(box => { box.disabled = true; });
     }
 
     attachParameterCalculations(holder);
-    attachUrineResultSuggestions(holder, matched, hasPermission("enter_blood_results") && test.status !== "reported");
-    attachResultDefaults(holder, matched?.parameters, hasPermission("enter_blood_results") && test.status !== "reported");
+    attachUrineResultSuggestions(holder, matched, canEditResult(test));
+    attachResultDefaults(holder, matched?.parameters, canEditResult(test));
   }
 
   resultsVisitDetails.querySelectorAll("[data-result-form]").forEach((form) => {
@@ -2638,8 +2640,10 @@ async function loadResultsVisit(visitId) {
   });
 
   resultsActions.hidden = false;
-  resultsSaveAllBtn.disabled = !hasPermission("enter_blood_results");
+  resultsSaveAllBtn.disabled = !pathologyTests.some(canEditResult);
   resultsFinalizeBtn.disabled = !hasPermission("finalize_reports");
+  applyFinalReportLock(resultsVisitDetails, document.getElementById('resultsReportDates'), resultsSaveAllBtn, resultsFinalizeBtn,
+    reportData?.report?.finalized || data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
   resultsPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   resultsViewReportBtn.disabled = !canViewReports || !reportData?.report?.finalized;
   resultsNextReportBtn.disabled = !hasPermission('enter_blood_results') || !reportData?.report?.finalized;
@@ -2710,6 +2714,7 @@ resultsFinalizeBtn.addEventListener("click", async () => {
     await savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId, true);
     const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (String(activeResultsVisitId) !== String(visitId)) return;
+    applyFinalReportLock(resultsVisitDetails, dateFields, resultsSaveAllBtn, resultsFinalizeBtn, true);
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     resultsPrintBtn.disabled = !hasPermission("print_reports");
     resultsViewReportBtn.disabled = !hasPermission("view_reports");
@@ -2720,7 +2725,7 @@ resultsFinalizeBtn.addEventListener("click", async () => {
     loadReceptionSummary();
   } catch (error) {
     showMessage("resultsMessage", error.message, true);
-  } finally { if (String(activeResultsVisitId) === String(visitId)) resultsFinalizeBtn.disabled = !hasPermission('finalize_reports'); }
+  } finally { if (String(activeResultsVisitId) === String(visitId)) resultsFinalizeBtn.disabled = resultsFinalizeBtn.dataset.reportLocked === 'true' || !hasPermission('finalize_reports'); }
 });
 
 async function printResultsVisit(visitId = activeResultsVisitId) {
@@ -2772,6 +2777,7 @@ resultsSaveAllBtn.addEventListener("click", async () => {
   try {
     let saved = 0;
     for (const form of forms) {
+      if (form.querySelector('button[type="submit"]')?.disabled) continue;
       const visitTestId = Number(form.dataset.visitTestId);
       const parameters = Array.from(form.querySelectorAll("[data-parameter-row]")).map((row) => ({
         parameter_name: row.dataset.parameterName,

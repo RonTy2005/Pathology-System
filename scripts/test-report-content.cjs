@@ -5,7 +5,7 @@ const Module = require('node:module');
 const path = require('node:path');
 const fs = require('node:fs');
 const sqlite3 = require('sqlite3');
-const { buildReportHtml } = require('../src/utils/reportFormatter');
+const { buildReportHtml, orderResultEntryParameters } = require('../src/utils/reportFormatter');
 const { REPORT_CONTENT, getReportContent, buildSupplementaryNotes, supplementReportHtml } = require('../src/services/reportContentService');
 const { COMBINATIONS, getCombinationDefinition, repairKnownCombinationSchemas } = require('../src/services/reportCombinationRepair');
 const { CELL_REPORT_DEFINITIONS, getCellReportDefinition, getCellReportParameters, getCellReportPreviewValue, repairCellReportSchemas } = require('../src/services/cellReportService');
@@ -1723,6 +1723,29 @@ test('Hepatitis E Virus (HEV) Antibody IgM does not overstate acute HEV diagnosi
   );
 });
 
+test('screening notes print once below the results in previews and saved reports', () => {
+  for (const [name, phrase] of [
+    ['HCV (Hepatitis C Virus Rapid Screening Test)', 'antibodies to hepatitis C'],
+    ['HCV Rapid Card Test', 'antibodies to hepatitis C'],
+    ['Anti HCV Antibody', 'antibodies to hepatitis C'],
+    ['HBsAg (Hepatitis B Surface Antigen)', 'immunity to hepatitis B'],
+    ['HIV I & II', 'window period after exposure'],
+    ['HIV 1 & 2 Antibodies Screening Test, Serum', 'window period after exposure'],
+  ]) {
+    for (const isPreview of [true, false]) {
+      const test = { name, sample_type:'Serum', parameters:[{ parameter_name:'Result', value:'Sample' }] };
+      const html = buildReportHtml({ ...sampleReport(test), isPreview });
+      const notes = [...html.matchAll(/<div class="test-summary-note"><strong>Note:<\/strong> (.*?)<\/div>/g)];
+      assert.equal(notes.length, 1, name);
+      assert.ok(notes[0][1].includes(phrase), name);
+      assert.ok(html.lastIndexOf('</table>', notes[0].index) >= 0, name);
+    }
+  }
+  for (const name of ['HCV Total (IgM + IgG)', 'HBsAg Quantitative', 'Blood Group']) {
+    assert.ok(!buildReportHtml(sampleReport({ name, parameters:[] })).includes('class="test-summary-note"'), name);
+  }
+});
+
 for (const { name, field, kind, label, note } of [
   { name: 'HCV (Hepatitis C Virus Rapid Screening Test)', field: 'HCV RAPID SCREENING TEST, SERUM',
     kind: 'hcv-rapid', label: 'HCV antibody screen', note: 'HCV RNA testing is needed' },
@@ -3362,8 +3385,9 @@ test('Lipid Profile automatically calculates and prints HDL : VLDL ratio before 
       calculation_precision: parameter.calculationPrecision,
     })),
     [
+      { parameter_name: 'Total Cholesterol', value: '193' },
       { parameter_name: 'HDL Cholesterol', value: '50' },
-      { parameter_name: 'VLDL Cholesterol', value: '20' },
+      { parameter_name: 'Triglycerides', value: '100' },
     ],
   );
   assert.equal(calculated.find(parameter => parameter.parameter_name === 'HDL : VLDL Ratio').value, '2.50');
@@ -3379,7 +3403,7 @@ test('Lipid Profile automatically calculates and prints HDL : VLDL ratio before 
     })),
     [
       { parameter_name: 'HDL Cholesterol', value: '50' },
-      { parameter_name: 'VLDL Cholesterol', value: '20' },
+      { parameter_name: 'VLDL Cholesterol', value: '20', manualOverride: true },
       { parameter_name: 'HDL : VLDL Ratio', value: '2.40', manualOverride: true },
     ],
   );
@@ -3402,6 +3426,9 @@ test('Lipid Profile automatically calculates and prints HDL : VLDL ratio before 
     parameters: calculated,
   }));
   assert.match(html, /HDL : VLDL Ratio/);
+  assert.match(html, /<strong>LDL Cholesterol<\/strong>.*Calculated[\s\S]*?>123\.00</);
+  assert.match(html, /<strong>VLDL Cholesterol<\/strong>.*Calculated[\s\S]*?>20\.00</);
+  assert.match(html, /<strong>Non-HDL Cholesterol<\/strong>.*Calculated[\s\S]*?>143\.00</);
   assert.match(html, />2\.50</);
   assert.ok(html.indexOf('HDL : VLDL Ratio') < html.indexOf('NLA - 2014'));
 });
@@ -10123,6 +10150,28 @@ test('standard LFT removes GGTP from its editable schema while LFT with GGT reta
 
     await ensureLftTestConfiguration(db);
     await ensureLftTestConfiguration(db);
+    for (const id of [12010,12011]) {
+      const parameters = await db.all("SELECT * FROM test_parameters WHERE test_id=?", [id]);
+      const calculate = (ast,alt) => applyCalculatedParameters(parameters, [
+        { parameter_name: 'AST (SGOT)', value: ast },
+        { parameter_name: 'ALT (SGPT)', value: alt },
+      ]);
+      const results = calculate('35','20');
+      const ratio = rows => rows.find(row=>row.parameter_name==='AST : ALT Ratio');
+      assert.equal(ratio(results).entry_mode,'calculated');
+      assert.equal(ratio(results).value,'1.75');
+      assert.equal(ratio(calculate('35','0')).value,'');
+      assert.equal(ratio(calculate('','20')).value,'');
+      const html=buildReportHtml(sampleReport({name:id===12010?'Liver Function Test (LFT)':'LFT with GGT',parameters:results}));
+      assert.match(html,/AST : ALT Ratio<\/strong>[\s\S]*?>1\.75</);
+      const panel = {name:id===12010?'Liver Function Test (LFT)':'LFT with GGT',parameters:[...parameters].reverse()};
+      const ordered = orderResultEntryParameters(panel);
+      const printed = Array.from(html.matchAll(/<strong>([^<]+)<\/strong><div class="lft-method">/g),match=>match[1]);
+      assert.deepEqual(ordered.map(row=>row.parameter_name),printed);
+      assert.deepEqual(printed.slice(0,3),['Bilirubin Total','Bilirubin Direct','Bilirubin Indirect']);
+      assert.equal(ordered[5].calculation_formula,'{AST (SGOT)} / {ALT (SGPT)}');
+      assert.equal(orderResultEntryParameters({...panel,report_body:'Custom layout'}),panel.parameters);
+    }
 
     assert.equal(
       (await db.get("SELECT COUNT(*) AS count FROM test_parameters WHERE test_id = 12010 AND LOWER(parameter_name) IN ('ggtp', 'ggt')")).count,

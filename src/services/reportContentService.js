@@ -10,6 +10,14 @@ const REPORT_CONTENT = [
     allowMissingSpecimen: true, exactSpecimens: true, ...definition.content,
   })),
   {
+    key: 'serum-na-k-cl',
+    names: ['Na, K & Cl (Sodium, Potassium & Chloride)', 'Na, K & Cl', 'Sodium, Potassium & Chloride'],
+    codes: ['NAKCL'], specimens: ['serum', 'plasma'], allowMissingSpecimen: true,
+    use: 'This panel measures sodium, potassium and chloride to help assess fluid and electrolyte balance.',
+    note: 'Interpret each result with the laboratory reference interval, clinical findings and current medications.',
+    sources: [medline('electrolyte-panel')],
+  },
+  {
     key: 'amylase-lipase-pair',
     names: ['Amylase & Lipase', 'Amylase and Lipase', 'Lipase & Amylase', 'Lipase and Amylase'],
     codes: ['AMYLASE_LIPASE'], specimens: ['serum', 'plasma'], allowMissingSpecimen: true,
@@ -60,7 +68,7 @@ const REPORT_CONTENT = [
     sources: [medline('iron-tests')],
   },
   {
-    key: 'phosphorus', names: ['Phosphorus (Serum)'], codes: ['PHOSPHORUS'], specimens: ['serum', 'plasma'],
+    key: 'phosphorus', names: ['Phosphorus (Serum)', 'PO4 (Inorganic Phosphate)', 'Inorganic Phosphate'], codes: ['PHOSPHORUS', 'PO4'], specimens: ['serum', 'plasma'],
     use: 'Phosphorus testing supports assessment of mineral balance, kidney function and parathyroid-related disorders.',
     rows: [['Increased', 'May occur with impaired kidney excretion or reduced parathyroid activity.'], ['Decreased', 'May occur with reduced intake or absorption, or increased parathyroid activity.']],
     note: 'Interpret with calcium, renal function and, when indicated, vitamin D and parathyroid hormone. Children can have higher physiological values than adults.',

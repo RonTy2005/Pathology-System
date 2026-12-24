@@ -62,6 +62,14 @@ test('technician registration survives a denied finalization and remains searcha
     const finalized=await request(firstToken,'POST',`/api/visits/${created.visit.id}/finalize-report`,{});
     assert.equal(finalized.status,200,JSON.stringify(await finalized.clone().json()));
     assert.equal((await get('SELECT status FROM visits WHERE id=?',[created.visit.id])).status,'reported');
+    const extra=await run("INSERT INTO tests(name,category,price,active) VALUES ('Zeta Test','Biochemistry',50,1)");
+    const ordered=await request(secondToken,'POST','/api/patients',{name:'Order Fixture',age:30,gender:'Male',phone:'',createVisit:true,tests:[{id:extra.id},{id:testRow.id}],paymentMode:'cash'});
+    assert.equal(ordered.status,201);
+    const orderedVisit=(await ordered.json()).visit;
+    const list=await (await request(firstToken,'GET','/api/visits?query=Order%20Fixture')).json();
+    assert.equal(list.visits[0].tests,'Zeta Test, Blood Group');
+    const details=await (await request(firstToken,'GET','/api/visits/'+orderedVisit.id)).json();
+    assert.deepEqual(details.tests.map(test=>test.test_id),[extra.id,testRow.id]);
   } finally {
     if(server)await new Promise(resolve=>server.close(resolve));
     await connection.closeDatabase();

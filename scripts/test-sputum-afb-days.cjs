@@ -11,6 +11,13 @@ const { visitRouter, getReportBundle } = require('../src/routes/visitRoutes');
 const { buildReportHtml } = require('../src/utils/reportFormatter');
 const { sputumDates, sputumAfbDays } = require('../src/config/sputumAfb');
 
+function assertAfbNote(html) {
+  const note = '<div class="test-summary-note"><strong>Note:</strong> A negative sputum smear does not rule out tuberculosis.';
+  assert.equal(html.split(note).length, 2);
+  assert.ok(html.indexOf(note) > html.lastIndexOf('SPUTUM FOR A.F.B'));
+  assert.ok(html.indexOf('<strong>Comments:</strong>') > html.indexOf(note));
+}
+
 test('daily Sputum AFB dates cross calendar boundaries without changing undated tests', () => {
   assert.deepEqual(Object.values(sputumDates(3, '2024-02-28')), ['2024-02-28', '2024-02-29', '2024-03-01']);
   for (const name of ['Sputum AFB Stain', 'Sputum Examination, AFB', 'Sputum Culture (Non AFB)', 'AFB Culture & Sensitivity']) {
@@ -51,6 +58,8 @@ test('the billed Sputum AFB variant controls entry, preview and finalized rows',
       const preview = await request('/tests/builder-report-preview', { name: item.name, code: item.code });
       assert.equal(preview.match(/SPUTUM FOR A\.F\.B/g)?.length, days);
       const qrPreview = await request('/portal/sample/test/' + item.id + '/report');
+      assertAfbNote(preview);
+      assertAfbNote(qrPreview);
       assert.equal(qrPreview.match(/A\.F\.B Not Found\./g)?.length, days);
       assert.doesNotMatch(qrPreview, /Sample value/);
       const { visit } = await request('/patients', { name: 'Sample ' + days, age: 30, gender: 'Female', createVisit: true,
@@ -68,6 +77,7 @@ test('the billed Sputum AFB variant controls entry, preview and finalized rows',
       await request(url + '/finalize-report', {});
       const bundle = await getReportBundle(visit.id);
       const html = buildReportHtml(bundle);
+      assertAfbNote(html);
       assert.equal(html.match(/SPUTUM FOR A\.F\.B/g)?.length, days);
       assert.match(html, /30\.12\.25/);
       assert.match(html, /Finding 1/);
@@ -78,6 +88,7 @@ test('the billed Sputum AFB variant controls entry, preview and finalized rows',
         assert.match(html, /02\.01\.26/);
         bundle.tests[0].parameters[3].include_in_report = 0;
         const filtered = buildReportHtml(bundle);
+        assertAfbNote(filtered);
         assert.doesNotMatch(filtered, /Finding 3|01\.01\.26/);
         assert.match(filtered, /Finding 5/);
       }

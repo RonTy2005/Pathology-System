@@ -80,10 +80,6 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
   const paymentComplete = billData.paymentComplete === true;
   const tests = billData.tests || [];
 
-  // Every receipt uses an A4 page, including short bills.
-  const testsPerFullPage = Number(billData.visit.collection_fee || 0) > 0 ? 6 : 8;
-  const testsPerPage = testsPerFullPage;
-  const totalPages = Math.max(1, Math.ceil(tests.length / testsPerPage));
   const doctorName = billData.doctor ? escapeHtml(billData.doctor.name) : "Not specified";
   const associateName = escapeHtml(billData.visit.associate_label || "Direct at facility");
   const sampleSource = String(billData.visit.sample_source || "lab").toLowerCase() === "associate"
@@ -97,21 +93,18 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
   const paymentMode = escapeHtml(String(billData.visit.payment_mode || "Not recorded").replace(/\b\w/g, (letter) => letter.toUpperCase()));
   const billedAmount = Number(billData.visit.total || 0);
 
-  const pagesHtml = Array.from({ length: totalPages }, (_, pageIndex) => {
-    const firstPage = pageIndex === 0;
-    const lastPage = pageIndex === totalPages - 1;
-    const pageTests = tests.slice(pageIndex * testsPerPage, (pageIndex + 1) * testsPerPage);
-    const testRows = pageTests.map((test, testIndex) => `
+  // Allow Chromium to paginate by rendered height, including wrapped names and codes.
+  const testRows = tests.map((test, testIndex) => `
       <tr>
-        <td class="serial">${pageIndex * testsPerPage + testIndex + 1}</td>
+        <td class="serial">${testIndex + 1}</td>
         <td class="service"><strong>${escapeHtml(test.name)}</strong></td>
         <td class="test-code">${escapeHtml(test.code || "-")}</td>
         <td class="amount">Rs. ${money(test.price)}</td>
       </tr>
     `).join("");
 
-    return `
-      <main class="bill-slip bill-slip-full${lastPage ? " bill-slip-last" : ""}">
+  const pagesHtml = `
+      <main class="bill-slip bill-slip-full bill-slip-last">
         <div class="accent-rule"></div>
         <header class="slip-header">
           <div class="brand-block">
@@ -144,18 +137,17 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
           </div>
         </section>
 
-        ${!firstPage ? `<p class="continued">Booking ${escapeHtml(billData.visit.bill_no)} - continued (page ${pageIndex + 1} of ${totalPages})</p>` : ""}
-
         <table class="items-table">
           <thead>
-            <tr><th class="serial">Sr.</th><th>Services booked</th><th class="test-code">Code</th><th class="amount">Charges</th></tr>
+            <tr><th class="serial">Sr.</th><th>Services booked <span class="bill-reference">${escapeHtml(billData.visit.bill_no)}</span></th><th class="test-code">Code</th><th class="amount">Charges</th></tr>
           </thead>
           <tbody>${testRows}</tbody>
         </table>
 
-        ${lastPage ? `
+        <div class="bill-summary"><div class="bill-summary-content">
           <section class="settlement">
             <div class="receipt-notes">
+              <p><b>Bill ${escapeHtml(billData.visit.bill_no)}</b> · ${patientCode}</p>
               <p><b>Amount in words:</b> Rupees ${numberToWords(billedAmount)}</p>
               <p><b>Payment mode:</b> ${paymentMode}</p>
               <p class="report-note">Reports are released after payment and technical verification.</p>
@@ -181,10 +173,9 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
             ${portalQrUrl ? `<div class="portal-qr"><img src="${escapeHtml(portalQrUrl)}" alt="Scan to view this bill" /><span>Scan to view this bill</span></div>` : ""}
             <div class="signatory"><span>For ${businessName}</span><strong>Authorised signatory</strong></div>
           </footer>
-        ` : `<p class="next-page">Continued on the next booking slip (page ${pageIndex + 1} of ${totalPages})</p>`}
+        </div></div>
       </main>
     `;
-  }).join("");
 
   // This panel belongs only to the public digital copy opened through the
   // bill QR code. It is deliberately outside the printable receipt and uses
@@ -216,12 +207,12 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
       <style>
         :root { --ink: #172033; --muted: #536275; --line: #aac4d8; --accent: #0ea5e9; --accent-soft: #e9f8ff; --danger: #c21f39; --warn: #9a6200; }
         * { box-sizing: border-box; }
-        @page { size: A4 portrait; margin: 0 !important; }
+        @page { size: A4 portrait; margin: 7mm 0 8mm; }
+        @page :first { margin-top: 0; }
         html, body { margin: 0; padding: 0; background: #edf3f1; }
         body { color: var(--ink); font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.35; }
-        .bill-slip { width: 210mm; min-height: 297mm; padding: 5mm 8mm 8mm; background: #fff; position: relative; page-break-after: always; break-after: page; }
+        .bill-slip { width: 210mm; min-height: 297mm; padding: 5mm 8mm 8mm; background: #fff; position: relative; }
         .bill-slip-full { min-height: 297mm; }
-        .bill-slip-last { page-break-after: auto; break-after: auto; }
         .accent-rule { position: absolute; top: 0; left: 0; right: 0; height: 4mm; background: var(--accent); }
         .slip-header { min-height: 31mm; display: flex; align-items: center; justify-content: space-between; gap: 7mm; padding: 1.5mm 0 3mm; border-bottom: 1px solid var(--ink); }
         .brand-block { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; gap: 3mm; overflow-wrap: anywhere; }
@@ -241,13 +232,21 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
         .details-column b { font-weight: 700; }
         .details-column b::after { content: ":"; float: right; }
         .details-column span { overflow-wrap: anywhere; }
-        .continued, .next-page { margin: 1.5mm 0; color: var(--muted); font-size: 9.5px; text-align: center; }
+        .bill-slip { display: flex; flex-direction: column; }
+        .bill-slip > * { flex-shrink: 0; }
+        .items-table thead { display: table-header-group; }
+        .items-table tr, .bill-summary { break-inside: avoid; page-break-inside: avoid; }
+        .bill-summary { margin-top: auto; }
+        .items-table, .items-table tbody tr:last-child { break-after: avoid; }
+        .bill-summary { break-before: avoid; }
         .items-table { width: 100%; border-collapse: collapse; margin-top: 2mm; table-layout: fixed; }
         .items-table th { padding: 1.6mm 1.8mm; border: 1px solid var(--line); background: #f0f0f0; color: var(--ink); font-size: 12px; font-weight: 700; text-align: left; }
         .items-table th.serial, .items-table td.serial { width: 10mm; text-align: center; }
-        .items-table th.test-code, .items-table td.test-code { width: 25mm; }
-        .items-table th.amount, .items-table td.amount { width: 29mm; text-align: right; white-space: nowrap; }
+        .items-table th.test-code, .items-table td.test-code { width: 36mm; }
+        .items-table th.amount, .items-table td.amount { width: 34mm; text-align: right; }
         .items-table td { min-height: 8mm; padding: 1.6mm 1.8mm; border: 1px solid var(--line); vertical-align: middle; font-size: 13px; overflow-wrap: anywhere; word-break: break-word; }
+        .bill-reference { float: right; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+        ${tests.length > 15 ? ".items-table td { padding-block: .85mm; }" : ""}
         .items-table td.service strong { font-size: 13px; }
         .items-table td.test-code { color: var(--muted); font-size: 11.5px; }
         .settlement { display: grid; grid-template-columns: 1fr 57mm; gap: 5mm; align-items: start; margin-top: 2.5mm; }
@@ -269,8 +268,7 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
         .signatory { min-height: 14mm; padding-top: 6mm; border-bottom: 1px solid var(--ink); text-align: center; display: flex; flex-direction: column; gap: 1px; }
         .signatory span { color: var(--muted); font-size: 10px; }
         .signatory strong { color: var(--ink); font-size: 11px; }
-        .shared-link-bill .bill-slip { display: flex; flex-direction: column; }
-        .shared-link-bill .slip-footer { margin-top: auto; }
+
         .patient-portal-actions { width: min(194mm, calc(100% - 28px)); margin: 0 auto 14mm; padding: 18px 20px; border: 1px solid #b7d9e8; border-radius: 14px; background: #fff; box-shadow: 0 7px 28px rgba(30, 30, 30, .12); display: flex; align-items: center; justify-content: space-between; gap: 20px; color: var(--ink); }
         .portal-actions-eyebrow { color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
         .patient-portal-actions h2 { margin: 3px 0 5px; font-size: 20px; line-height: 1.15; }
@@ -286,7 +284,10 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
           .shared-link-bill .items-table td.service strong { font-size: 11px; font-weight: 600; line-height: 1.2; }
         }
         @media (max-width: 700px) { .patient-portal-actions { width: calc(100% - 22px); margin-bottom: 24px; align-items: flex-start; flex-direction: column; } .patient-portal-action-buttons { justify-content: flex-start; min-width: 0; } .portal-action-note { max-width: none; text-align: left; } }
-        @media print { html, body { background: #fff; } .bill-slip { margin: 0; box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .patient-portal-actions { display: none !important; } }
+        @media print {
+          .bill-slip.bill-slip-full { min-height: 288mm; padding-bottom: 0; }
+          .bill-summary-content { display: inline-block; width: 100%; vertical-align: top; }
+          html, body { background: #fff; } .bill-slip { margin: 0; box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .patient-portal-actions { display: none !important; } }
       </style>
     </head>
     <body${sharedLinkView ? ' class="shared-link-bill"' : ""}>${pagesHtml}${portalActionsHtml}</body>

@@ -545,6 +545,7 @@ async function createTables() {
   await ensureColumn("results", "auto_bold", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn("results", "range_direction", "TEXT");
   await ensureColumn("results", "reference_value_customized", "INTEGER NOT NULL DEFAULT 0");
+  await run("CREATE INDEX IF NOT EXISTS idx_visit_tests_visit_order ON visit_tests(visit_id, id)");
   await run("CREATE INDEX IF NOT EXISTS idx_visit_tests_test_id ON visit_tests(test_id, id)");
   await run("CREATE INDEX IF NOT EXISTS idx_results_visit_test_id_id ON results(visit_test_id, id DESC)");
 
@@ -1307,6 +1308,28 @@ async function ensureKaryotypingWithCBandingConfiguration(db = { all, get, run, 
   });
 }
 
+// Run after catalogue restoration. Change only the standard manual output
+// fields, leaving lab formulas, units, precision and stored results alone.
+async function enableLipidProfileCalculations() {
+  const schema = getFallbackReportParameters({ name: "Lipid Profile" });
+  const normalize = name => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const profiles = await all("SELECT id FROM tests WHERE lower(trim(name)) = 'lipid profile'");
+  for (const profile of profiles) {
+    const rows = await all("SELECT * FROM test_parameters WHERE test_id = ?", [profile.id]);
+    const fields = new Map(rows.map(row => [normalize(row.parameter_name), row]));
+    if (fields.size !== rows.length) continue;
+    const mgdl = row => String(row?.unit || "").toLowerCase().replace(/\s/g, "") === "mg/dl";
+    if (!["totalcholesterol", "triglycerides", "hdlcholesterol"].every(key => mgdl(fields.get(key)))) continue;
+    for (const field of schema) {
+      if (!field.calculationFormula?.startsWith("LIPID_")) continue;
+      const row = fields.get(normalize(field.parameterName));
+      if (!mgdl(row) || row.entry_mode !== "manual" || row.calculation_formula?.trim()) continue;
+      await run("UPDATE test_parameters SET entry_mode = 'calculated', calculation_formula = ? WHERE id = ?",
+        [field.calculationFormula, row.id]);
+    }
+  }
+}
+
 async function ensureLipidProfileTestConfiguration() {
   let lipidProfiles = await all(
     "SELECT id FROM tests WHERE LOWER(name) = LOWER(?) ORDER BY id ASC",
@@ -1322,22 +1345,9 @@ async function ensureLipidProfileTestConfiguration() {
     lipidProfiles = [{ id: created.id }];
   }
 
-  const parameters = [
-    { name: "Total Cholesterol", unit: "mg/dL", range: "< 200.00" },
-    { name: "Triglycerides", unit: "mg/dL", range: "< 150.00" },
-    { name: "HDL Cholesterol", unit: "mg/dL", range: "> 40.00" },
-    { name: "LDL Cholesterol", unit: "mg/dL", range: "< 100.00" },
-    { name: "VLDL Cholesterol", unit: "mg/dL", range: "< 30.00" },
-    { name: "Non-HDL Cholesterol", unit: "mg/dL", range: "< 130.00" },
-    {
-      name: "HDL : VLDL Ratio",
-      unit: "Ratio",
-      range: "Calculated: HDL Cholesterol / VLDL Cholesterol",
-      entryMode: "calculated",
-      calculationFormula: "{HDL Cholesterol} / {VLDL Cholesterol}",
-      calculationPrecision: 2,
-    },
-  ];
+  const parameters = getFallbackReportParameters({ name: "Lipid Profile" }).map(field => ({
+    ...field, name: field.parameterName, range: field.normalRange,
+  }));
 
   for (const lipidProfile of lipidProfiles) {
     await run(
@@ -1466,18 +1476,36 @@ async function ensureLithiumTestConfiguration(db = { all, get, run, transaction 
   });
 }
 
-async function ensureLftTestConfiguration(db = { all, get, run }) {
+async function findLftTests(db) {
   const normalNames = ["Liver Function Test (LFT)", "LFT (Liver Function Test)"];
   const ggtNames = ["LFT with GGT", "Liver Function Test (LFT) with GGT"];
   const placeholders = [...normalNames, ...ggtNames].map(() => "LOWER(?)").join(", ");
-  let lftTests = await db.all(
+  return db.all(
     `SELECT id, name, code FROM tests
      WHERE LOWER(name) IN (${placeholders})
         OR UPPER(COALESCE(code, '')) IN ('LFT001', 'LFT', 'LFTWITHGGT')
      ORDER BY id ASC`,
     [...normalNames, ...ggtNames],
   );
+}
 
+async function configureAstAltRatio(db, testId) {
+  const rows = await db.all("SELECT id, parameter_name, unit, calculation_formula FROM test_parameters WHERE test_id = ?", [testId]);
+  const find = names => rows.find(row => names.includes(row.parameter_name.toLowerCase().replace(/[^a-z0-9]/g, "")));
+  const ast = find(["astsgot", "sgotast", "ast", "sgot"]);
+  const alt = find(["altsgpt", "sgptalt", "alt", "sgpt"]);
+  const ratio = find(["astaltratio"]);
+  if (!ast || !alt || !ratio || ratio.calculation_formula?.trim()) return;
+  const unit = row => String(row.unit || "").toLowerCase().replace(/\s/g, "");
+  if (unit(ast) !== unit(alt)) return;
+  await db.run(
+    "UPDATE test_parameters SET entry_mode = 'calculated', calculation_formula = ?, calculation_precision = 2 WHERE id = ?",
+    [`{${ast.parameter_name}} / {${alt.parameter_name}}`, ratio.id]
+  );
+}
+
+async function ensureLftTestConfiguration(db = { all, get, run }) {
+  let lftTests = await findLftTests(db);
   let normalLftTests = lftTests.filter((test) => {
     const name = String(test.name || "").toLowerCase();
     const code = String(test.code || "").toUpperCase();
@@ -1562,6 +1590,7 @@ async function ensureLftTestConfiguration(db = { all, get, run }) {
         [test.id, definition.name, definition.unit, definition.range, index + 1]
       );
     }
+    await configureAstAltRatio(db, test.id);
   }
 
   // The regular LFT deliberately omits GGT/GGTP. It belongs only to the
@@ -10401,6 +10430,34 @@ async function ensureComprehensiveMetabolicPanelTestConfiguration() {
   }
 }
 
+async function addSerumNaKClPanel() {
+  const name = 'Na, K & Cl (Sodium, Potassium & Chloride)';
+  const code = 'NAKCL';
+  const existing = await all("SELECT name, code FROM tests");
+  const compact = text => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (existing.some(test => compact(test.code) === 'nakcl' ||
+    ['nakcl', compact(name), 'sodiumpotassiumchloride'].includes(compact(test.name)))) return;
+
+  // Copy lab settings only on creation. The two panels can then be edited independently.
+  const source = await all(`SELECT p.* FROM test_parameters p WHERE test_id = (
+    SELECT id FROM tests WHERE active=1 AND lower(name) IN ('electrolytes','serum electrolytes','electrolyte profile')
+    ORDER BY id LIMIT 1
+  ) ORDER BY display_order,id`);
+  await transaction(async () => {
+    const created = await run(`INSERT INTO tests(name,code,category,sample_type,price,turnaround_hours,active,created_at)
+      VALUES (?,?,'Biochemistry','Serum',0,24,1,?)`, [name, code, buildNow()]);
+    for (const [index,field] of getFallbackReportParameters({name,code}).entries()) {
+      const original = source.find(row => compact(row.parameter_name) === compact(field.parameterName));
+      const limits = original ? {lower:original.bold_lower_limit, upper:original.bold_upper_limit}
+        : parseSimpleReferenceLimits(field.normalRange);
+      await run(`INSERT INTO test_parameters(test_id,parameter_name,unit,normal_range,reference_value_customized,
+        bold_lower_limit,bold_upper_limit,entry_mode,display_order) VALUES (?,?,?,?,?,?,?,'manual',?)`,
+        [created.id,field.parameterName,original ? original.unit : field.unit,original ? original.normal_range : field.normalRange,
+          original?.reference_value_customized ?? 0,limits?.lower,limits?.upper,index+1]);
+    }
+  });
+}
+
 async function ensureElectrolyteProfileTestConfiguration() {
   let electrolyteTests = await all(
     `SELECT id FROM tests
@@ -10419,9 +10476,9 @@ async function ensureElectrolyteProfileTestConfiguration() {
   }
 
   const parameters = [
-    { name: "Sodium", unit: "mEq/L", range: "136.00 - 145.00" },
-    { name: "Potassium", unit: "mEq/L", range: "3.50 - 5.10" },
-    { name: "Chloride", unit: "mEq/L", range: "98.00 - 107.00" },
+    ...getFallbackReportParameters({code:'NAKCL'}).map(field => ({
+      name: field.parameterName, unit: field.unit, range: field.normalRange,
+    })),
     { name: "Bicarbonate", unit: "mEq/L", range: "22.00 - 28.00" },
     { name: "Calcium", unit: "mg/dL", range: "8.6 - 10.2" },
     { name: "Magnesium", unit: "mg/dL", range: "1.8 - 2.3" },
@@ -14192,7 +14249,26 @@ async function initializeDatabase() {
   await applyOneTimeMigration('standard-cbc-esr-entry-v1', addStandardCbcEsrEntry);
   await applyOneTimeMigration('daily-sputum-afb-v1', addDailySputumAfbTests);
   await applyOneTimeMigration('sputum-culture-tests-v1', addSputumCultureTests);
+  // Existing labs restore their own catalogue after seeding. Upgrade only the ratio.
+  await applyOneTimeMigration('lft-ast-alt-ratio-v1', async () => {
+    for (const test of await findLftTests({ all })) await configureAstAltRatio({ all, run }, test.id);
+  });
+  await applyOneTimeMigration('lipid-profile-calculations-v1', enableLipidProfileCalculations);
   await applyOneTimeMigration('numeric-result-limits-v1', seedNumericBoldLimits);
+  await applyOneTimeMigration('serum-na-k-cl-panel-v1', addSerumNaKClPanel);
+  // Run after restoring lab settings. Explicit urine assays have their own catalogue entries.
+  await applyOneTimeMigration('po4-serum-specimen-v1', async () => {
+    const rows = await all("SELECT id, name, code FROM tests WHERE lower(trim(sample_type)) LIKE '%urine%'");
+    for (const row of rows) {
+      const name = row.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (/urin|24h|24hr/.test(name)) continue;
+      if (String(row.code || '').trim().toUpperCase() === 'PO4' ||
+          ['po4', 'po4inorganicphosphate', 'inorganicphosphatepo4', 'inorganicphosphate',
+            'phosphorusserum', 'inorganicphosphorusserum'].includes(name)) {
+        await run("UPDATE tests SET sample_type = 'Serum' WHERE id = ?", [row.id]);
+      }
+    }
+  });
 }
 
 async function recoverCorruptDatabase() {

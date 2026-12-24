@@ -23,13 +23,14 @@ test("individual bill prices persist across registration, editing, catalogue cha
         route.dispatch({ method: method.toUpperCase(), params: { id }, user, body }, res, reject);
       });
     }
-    const first = await run("INSERT INTO tests(name, price, active) VALUES ('Visit price test A', 100, 1)");
+    const first = await run("INSERT INTO tests(name, price, active) VALUES ('Visit price test Z', 100, 1)");
     const second = await run("INSERT INTO tests(name, price, active) VALUES ('Visit price test B', 50, 1)");
     const patient = { name: "Sample One", age: 31, gender: "Female" };
     const tests = [{ id: first.id, visitPrice: 125.35 }, { id: second.id }];
     const { visit } = await request(visitRouter, { patient, tests, discount: 10, amountPaid: 100.10 });
     const bill = await getBillBundle(visit.id);
     assert.deepEqual(bill.tests.map(t => [t.test_id, t.price]), [[first.id, 125.35], [second.id, 50]]);
+    assert.match(buildBillHtml(bill), /Visit price test Z[\s\S]*Visit price test B/, 'Bill preserves registration order');
     assert.equal(bill.visit.subtotal, 175.35);
     assert.equal(bill.visit.total, 165.35);
     assert.equal(bill.visit.amount_due, 65.25);

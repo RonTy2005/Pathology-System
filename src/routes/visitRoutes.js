@@ -861,6 +861,7 @@ async function getVisitDetails(visitId, user = null) {
       p.phone,
       r.display_received_at AS report_display_received_at,
       r.display_reported_at AS report_display_reported_at,
+      r.finalized AS report_finalized,
       r.finalized_at AS report_actual_finalized_at,
       d.name AS doctor_name,
       d.commission_percent,
@@ -901,7 +902,8 @@ async function getVisitDetails(visitId, user = null) {
     params.push(user.id);
   }
 
-  testQuery += " ORDER BY name ASC";
+  // Registration inserts visit tests sequentially. Keep that order even after edits.
+  testQuery += " ORDER BY vt.id ASC";
 
   let tests = await all(testQuery, params);
   if (user && TECHNICIAN_ROLES.includes(user.role) && hasPermission(user, PERMISSIONS.ENTER_BLOOD_RESULTS)) {
@@ -1017,7 +1019,7 @@ async function getBillBundle(visitId, reader = null) {
     FROM visit_tests vt 
     LEFT JOIN tests t ON t.id = vt.test_id 
     WHERE vt.visit_id = ? 
-    ORDER BY name ASC
+    ORDER BY vt.id ASC
     `,
     [visitId]
   );
@@ -1051,14 +1053,17 @@ visitRouter.get("/", async (req, res, next) => {
         p.phone,
         d.name AS doctor_name,
         COALESCE(v.associate_label, a.name, 'Direct at lab') AS associate_name,
-        GROUP_CONCAT(COALESCE(vt.custom_test_name, t.name), ', ') AS tests,
+        (SELECT GROUP_CONCAT(service_name, ', ') FROM (
+          SELECT COALESCE(item.custom_test_name, catalogue.name) AS service_name
+          FROM visit_tests item LEFT JOIN tests catalogue ON catalogue.id = item.test_id
+          WHERE item.visit_id = v.id ORDER BY item.id
+        )) AS tests,
         MAX(vt.is_outside) AS has_outside
       FROM visits v
       JOIN patients p ON p.id = v.patient_id
       LEFT JOIN doctors d ON d.id = v.doctor_id
       LEFT JOIN associates a ON a.id = v.associate_id
       LEFT JOIN visit_tests vt ON vt.visit_id = v.id
-      LEFT JOIN tests t ON t.id = vt.test_id
       WHERE (v.bill_no LIKE ? OR p.name LIKE ? OR COALESCE(p.phone, '') LIKE ?)
     `;
 
@@ -1184,7 +1189,7 @@ visitRouter.get("/latest-for-patient/:patientId", async (req, res, next) => {
       `SELECT vt.*, vt.id AS visit_test_id, t.id AS test_id, COALESCE(vt.custom_test_name, t.name) AS name, t.code, COALESCE(vt.custom_test_price, t.price) AS price
        FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id
        WHERE vt.visit_id = ?
-       ORDER BY name ASC`,
+       ORDER BY vt.id ASC`,
       [visit.id]
     );
 
@@ -1336,7 +1341,7 @@ visitRouter.delete(
       const remainingTests = await all(
         `SELECT vt.id AS visit_test_id, vt.status, t.id AS test_id, COALESCE(vt.custom_test_name, t.name) AS name, t.code, COALESCE(vt.custom_test_price, t.price) AS price
          FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id
-         WHERE vt.visit_id = ? ORDER BY name ASC`,
+         WHERE vt.visit_id = ? ORDER BY vt.id ASC`,
         [req.params.id]
       );
 
@@ -1892,15 +1897,6 @@ visitRouter.post(
       return res.status(400).json({ message: "Results can only be entered here for pathology tests" });
     }
 
-    const report = await get("SELECT * FROM reports WHERE visit_id = ?", [req.params.id]);
-    if (report?.finalized) {
-      const reportAction = await getReportUserAction(report.id, req.user.id);
-      const allowMultipleEdit = hasAccessControl(req.user, ACCESS_CONTROLS.MULTIPLE_REPORT_EDIT);
-      if (!allowMultipleEdit && reportAction.edit_count >= 1) {
-        return res.status(403).json({ message: "Report editing is allowed only once for this user" });
-      }
-    }
-
     const catalogParameters = visitTest.test_id
       ? await all(
         `SELECT parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, bold_lower_limit, bold_upper_limit
@@ -1959,7 +1955,11 @@ visitRouter.post(
         : null;
     }
 
-    await transaction(async () => {
+    // Check the current report under the write lock, including saves from stale tabs.
+    let report;
+    const saved = await transaction(async () => {
+    report = await get("SELECT id, finalized FROM reports WHERE visit_id = ?", [req.params.id]);
+    if (report?.finalized && !hasAccessControl(req.user, ACCESS_CONTROLS.MULTIPLE_REPORT_EDIT)) return false;
     await run("DELETE FROM results WHERE visit_test_id = ?", [visitTestId]);
 
     for (const parameter of resolvedParameters) {
@@ -2010,7 +2010,9 @@ visitRouter.post(
       hasAdditionalReportText ? additionalReportText : "",
       hasAdditionalReportRows ? normalizedAdditionalReportRows : [],
     );
+    return true;
     });
+    if (!saved) return res.status(403).json({ message: "Editing a finalized report requires multiple report editing permission." });
 
     if (report?.finalized) {
       const reportAction = await getReportUserAction(report.id, req.user.id);
@@ -2078,7 +2080,9 @@ visitRouter.post(
     let referringDoctorCreated = false;
     let linkedDoctorId = visit.doctor_id || null;
 
-    await transaction(async () => {
+    const finalized = await transaction(async () => {
+      const existingReport = await get("SELECT id, finalized FROM reports WHERE visit_id = ?", [req.params.id]);
+      if (existingReport?.finalized && !hasAccessControl(req.user, ACCESS_CONTROLS.MULTIPLE_REPORT_EDIT)) return false;
       if (hasReferringDoctorInput) {
         resolvedReferringDoctor = await resolveReportReferringDoctor(req.body.referringDoctorName);
         if (resolvedReferringDoctor.provided) {
@@ -2087,7 +2091,6 @@ visitRouter.post(
         }
       }
 
-      const existingReport = await get("SELECT * FROM reports WHERE visit_id = ?", [req.params.id]);
       if (existingReport) {
         await run(
           `UPDATE reports SET finalized = 1, finalized_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -2137,7 +2140,9 @@ visitRouter.post(
           ...(hasReportedAt ? { reportedAt } : {}),
         },
       });
+      return true;
     });
+    if (!finalized) return res.status(403).json({ message: "Editing a finalized report requires multiple report editing permission." });
 
     if (referringDoctorCreated && resolvedReferringDoctor?.doctor) {
       await logAction({

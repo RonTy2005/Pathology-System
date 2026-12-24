@@ -9,6 +9,7 @@ async function main() {
   const root = path.resolve(__dirname, '../frontend/scripts');
   const reception = fs.readFileSync(path.join(root, 'reception.js'), 'utf8');
   const entry = reception.slice(reception.indexOf('async function loadResultsVisit('), reception.indexOf('\nasync function saveResultsForm('));
+  const saveAll = reception.slice(reception.indexOf('resultsSaveAllBtn.addEventListener("click"'), reception.indexOf('// Removed duplicate setDefaultResultsDateRange'));
   const server = http.createServer((req, res) => {
     if (req.url === '/common.js' || req.url === '/reportEligibility.js') {
       res.setHeader('Content-Type', 'text/javascript');
@@ -29,14 +30,19 @@ async function main() {
         if (url === '/api/visits/1') return { visit: {}, tests };
         if (url === '/api/visits/1/report') return { report: { finalized: false } };
         if (url.startsWith('/api/tests?query=')) {
-          const name = decodeURIComponent(url.split('=')[1]);
+          const params = new URL(url, location.href).searchParams;
+          if (params.get('resultEntry') !== '1') throw Error('Missing result entry order');
+          const name = params.get('query');
           const test = tests.find(t => t.name === name);
           const names = test.test_id === 1 ? ['Hemoglobin (Hb)'] : ['Glucose, Fasting, Plasma', 'Glucose, Post Prandial, 2 Hours, Plasma'];
           return { tests: [{ id: test.test_id, name, parameters: names.map(parameter_name => ({ parameter_name })) }] };
         }
         return {};
       };
+      const savedIds=[];
+      const saveResultsForm=async form=>savedIds.push(form.dataset.visitTestId);
       ${entry}
+      ${saveAll}
       loadResultsVisit(1).then(() => { window.entryReady = true; }).catch(error => { window.entryError = String(error); });
     </script>`);
   });
@@ -55,6 +61,41 @@ async function main() {
       { id: '11', fields: ['Hemoglobin (Hb)'] },
       { id: '12', fields: ['Glucose, Fasting, Plasma', 'Glucose, Post Prandial, 2 Hours, Plasma'] },
     ]);
+    const locks = await win.webContents.executeJavaScript(`(async()=>{
+      tests[0].status='reported';
+      const states=[];
+      for(const [entry,edit] of [[true,true],[true,false],[false,true]]){
+        hasPermission=()=>entry;
+        hasAccessControl=key=>key==='multiple_report_edit' && edit;
+        await loadResultsVisit(1);
+        const card=document.querySelector('[data-result-form]');
+        states.push(['button[type=submit]','[data-include-in-report]','[data-parameter-row] input:not([type=checkbox])'].map(selector=>card.querySelector(selector).disabled));
+      }
+      return states;
+    })()`);
+    assert.deepEqual(locks,[[false,false,false],[true,true,true],[true,true,true]]);
+    const saved=await win.webContents.executeJavaScript(`(async()=>{
+      hasPermission=()=>true;
+      hasAccessControl=()=>false;
+      await loadResultsVisit(1);
+      document.querySelectorAll('[data-parameter-row] input:not([type=checkbox])').forEach(input=>input.value='10');
+      resultsSaveAllBtn.click();
+      await Promise.resolve();
+      return savedIds;
+    })()`);
+    assert.deepEqual(saved,['12']);
+    const afterFinalize=await win.webContents.executeJavaScript(`(async()=>{
+      const states=[];
+      for(const edit of [false,true]){
+        hasAccessControl=()=>edit;
+        await loadResultsVisit(1);
+        applyFinalReportLock(resultsVisitDetails,resultsReportDates,resultsSaveAllBtn,resultsFinalizeBtn,true);
+        states.push([resultsSaveAllBtn.disabled,resultsFinalizeBtn.disabled,
+          resultsVisitDetails.querySelector('[data-visit-test-id="12"] input:not([type=checkbox])').disabled]);
+      }
+      return states;
+    })()`);
+    assert.deepEqual(afterFinalize,[[true,true,true],[false,false,false]]);
     console.log('Reception result entry shows Hb and both fasting/PP fields together.');
   } finally { win.destroy(); server.close(); app.quit(); }
 }

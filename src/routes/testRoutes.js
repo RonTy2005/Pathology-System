@@ -5,7 +5,7 @@ const { logAction } = require("../services/logService");
 const { PERMISSIONS } = require("../config/constants");
 
 const testRouter = express.Router();
-const { buildReportHtml } = require("../utils/reportFormatter");
+const { buildReportHtml, orderResultEntryParameters } = require("../utils/reportFormatter");
 const { getBusinessSettings } = require("../services/businessSettingsService");
 const { getTestReportPreviewUrl } = require("../utils/patientPortal");
 const { getBundleComponentTests } = require("../services/testBundleService");
@@ -650,7 +650,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
                 creatinine: "1.00",
               };
               value = cmpSampleValues[parameterName] || "Normal";
-            } else if (testName === "electrolyte profile" || testName === "electrolytes" || testName === "serum electrolytes") {
+            } else if (test.code === "NAKCL" || testName === "electrolyte profile" || testName === "electrolytes" || testName === "serum electrolytes") {
               const electrolyteSampleValues = {
                 sodium: "140.00",
                 potassium: "4.00",
@@ -901,10 +901,12 @@ testRouter.get("/", async (req, res, next) => {
       FROM tests t
       WHERE t.active = 1
         AND (t.name LIKE ? OR COALESCE(t.code, '') LIKE ? OR COALESCE(t.category, '') LIKE ?
-             OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin')))
+             OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin'))
+             OR (? IN ('po4', 'inorganic phosphate', 'po4 (inorganic phosphate)')
+                 AND LOWER(TRIM(t.name)) IN ('phosphorus (serum)', 'inorganic phosphorus (serum)')))
       ORDER BY t.name ASC
       `,
-      [query, query, query, searchText.toLowerCase()]
+      [query, query, query, searchText.toLowerCase(), searchText.toLowerCase()]
     );
     const tests = searchText ? searchCatalogue(candidates, searchText) : candidates;
 
@@ -924,6 +926,7 @@ testRouter.get("/", async (req, res, next) => {
          ORDER BY p.display_order ASC, p.id ASC`,
         [test.id]
       );
+      if (req.query.resultEntry === "1") test.parameters = orderResultEntryParameters(test);
       test.standard_report_description = getStandardReportDescription(test);
     }
 

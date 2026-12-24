@@ -18,7 +18,7 @@ test('catalogue permission controls defaults, and ordinary edits preserve them',
   await switchDatabasePath(':memory:');
   try {
     await run('CREATE TABLE tests (id INTEGER PRIMARY KEY, name TEXT UNIQUE, code TEXT UNIQUE, category TEXT, sample_type TEXT, price REAL, turnaround_hours INTEGER, report_body TEXT, active INTEGER)');
-    await run('CREATE TABLE test_parameters (id INTEGER PRIMARY KEY, test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER)');
+    await run('CREATE TABLE test_parameters (id INTEGER PRIMARY KEY, test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER, bold_lower_limit REAL, bold_upper_limit REAL)');
     await run('CREATE TABLE test_result_defaults (test_id INTEGER, parameter_name TEXT COLLATE NOCASE, default_value TEXT, PRIMARY KEY(test_id, parameter_name))');
     await run('CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)');
     await run("INSERT INTO tests VALUES(1,'CBC','CBC','Blood','Blood',100,24,'',1)");

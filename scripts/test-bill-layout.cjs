@@ -10,7 +10,7 @@ test("short bills use a full A4 page with readable typography", () => {
   const html = buildBillHtml(sampleBill(2));
   assert.match(html, /<h1>LabShield Diagnostic Centre<\/h1>/);
   assert.doesNotMatch(html, /Diagnostic Laboratory/, "business category is not printed below the name");
-  assert.match(html, /@page \{ size: A4 portrait; margin: 0 !important; \}/);
+  assert.match(html, /@page \{ size: A4 portrait; margin: 7mm 0 8mm; \}/);
   assert.match(html, /\.bill-slip \{ width: 210mm; min-height: 297mm; padding: 5mm 8mm 8mm;/);
   assert.match(html, /class="bill-slip bill-slip-full bill-slip-last"/);
   assert.match(html, /body \{[^}]*font-size: 14px; line-height: 1\.35;/);
@@ -39,7 +39,7 @@ test('collection fee has room on an A4 receipt and is included in the gross bill
   const fixture=sampleBill(7);
   fixture.visit.collection_fee=75;
   const html=buildBillHtml(fixture);
-  assert.equal((html.match(/class="bill-slip/g)||[]).length,2);
+  assert.equal((html.match(/class="bill-slip/g)||[]).length,1);
   assert.match(html, /Collection fee<\/th><td>Rs\. 75\.00/);
   assert.ok(html.includes(`Gross bill</th><td>Rs. ${(Number(fixture.visit.subtotal)+75).toFixed(2)}`));
 });
@@ -62,8 +62,8 @@ test("WhatsApp bill link reduces only on-screen service names, not printable bil
   assert.match(shared, /<body class="shared-link-bill">/);
   assert.match(shared, /class="bill-slip bill-slip-full bill-slip-last"/);
   assert.match(shared, /@media screen \{[\s\S]*?\.shared-link-bill \.items-table td\.service strong \{ font-size: 11px; font-weight: 600;/);
-  assert.match(shared, /\.shared-link-bill \.bill-slip \{ display: flex; flex-direction: column; \}/);
-  assert.match(shared, /\.shared-link-bill \.slip-footer \{ margin-top: auto; \}/);
+  assert.match(shared, /\.bill-slip \{ display: flex; flex-direction: column; \}/);
+  assert.match(shared, /\.bill-summary \{ margin-top: auto; \}/);
   assert.match(shared, /class="patient-portal-actions"/);
   assert.match(shared, /View report status/);
   assert.match(shared, /View available reports/);

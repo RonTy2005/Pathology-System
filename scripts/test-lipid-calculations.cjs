@@ -68,3 +68,33 @@ test('result entry recalculates in the browser and flags initially unsaved calcu
   assert.equal(rows[4].input.value, '');
   assert.equal(rows[5].input.value, '150.00');
 });
+
+test('new and upgraded Lipid Profiles calculate by default without replacing lab customizations', async () => {
+  const connection = require('../src/db/connection');
+  const { initializeDatabase } = require('../src/db/init');
+  const { all, run } = require('../src/db/helpers');
+  await connection.switchDatabasePath(':memory:');
+  try {
+    const profile = () => all("SELECT p.* FROM test_parameters p JOIN tests t ON t.id=p.test_id WHERE t.name='Lipid Profile' ORDER BY display_order");
+    const calculate = parameters => Object.fromEntries(applyCalculatedParameters(parameters, [
+      {parameter_name:'Total Cholesterol',value:'210'},
+      {parameter_name:'Triglycerides',value:'126'},
+      {parameter_name:'HDL Cholesterol',value:'51'}
+    ]).map(row=>[row.parameter_name,row.value]));
+    await initializeDatabase();
+    const original=await profile();
+    const values=calculate(original);
+    assert.equal(values['LDL Cholesterol'],'133.80');
+    assert.equal(values['VLDL Cholesterol'],'25.20');
+    assert.equal(values['Non-HDL Cholesterol'],'159.00');
+    const id=original[0].test_id;
+    await run("DELETE FROM app_migrations WHERE name='lipid-profile-calculations-v1'");
+    await run("UPDATE test_parameters SET entry_mode='manual', calculation_formula=NULL, normal_range='Lab range' WHERE test_id=? AND calculation_formula LIKE 'LIPID_%'",[id]);
+    await run("UPDATE test_parameters SET entry_mode='calculated', calculation_formula='{Total Cholesterol} - {HDL Cholesterol}' WHERE test_id=? AND parameter_name='Non-HDL Cholesterol'",[id]);
+    await initializeDatabase();
+    const upgraded=await profile();
+    assert.deepEqual(calculate(upgraded),values);
+    assert.equal(upgraded.find(row=>row.parameter_name==='LDL Cholesterol').normal_range,'Lab range');
+    assert.equal(upgraded.find(row=>row.parameter_name==='Non-HDL Cholesterol').calculation_formula,'{Total Cholesterol} - {HDL Cholesterol}');
+  } finally {await connection.closeDatabase();}
+});

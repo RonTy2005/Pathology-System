@@ -132,12 +132,12 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await run("INSERT INTO users VALUES (7, 'Test Technician'), (8, 'Other Technician')");
     await run("INSERT INTO patients VALUES (1, 'SAMPLE', 'Sample Patient', 35, 'Male', '')");
     await run("INSERT INTO visits VALUES (1, 1, NULL, NULL, 'SAMPLE-BILL', 'registered', CURRENT_TIMESTAMP)");
-    await run("INSERT INTO tests (id, name, category) VALUES (1, 'Total Protein', 'Biochemistry'), (2, 'Urine Acetone', 'Biochemistry')");
+    await run("INSERT INTO tests (id, name, category) VALUES (1, 'Total Protein', 'Biochemistry'), (2, 'Albumin', 'Biochemistry')");
     await run("INSERT INTO test_parameters (test_id,parameter_name,unit,normal_range,entry_mode,display_order,bold_lower_limit,bold_upper_limit) VALUES (1,'Total Protein, Serum','g/dL','Lab-specific printed range','manual',1,4,7)");
     await run("INSERT INTO visit_tests (id, visit_id, test_id, assigned_to, status) VALUES (1, 1, 1, 7, 'pending'), (2, 1, 2, 7, 'completed')");
     await run("INSERT INTO reports (id, visit_id, report_no, generated_by, finalized, finalized_at) VALUES (1, 1, 'SAMPLE-RPT', 7, 0, NULL)");
     const { visitRouter, getReportBundle } = require('../src/routes/visitRoutes');
-    const user = { id: 7, role: ROLES.BLOOD_SAMPLE_TECHNICIAN, permissions: [PERMISSIONS.ENTER_BLOOD_RESULTS, PERMISSIONS.FINALIZE_REPORTS], access_controls: ['multiple_report_edit'] };
+    const user = { id: 7, role: ROLES.BLOOD_SAMPLE_TECHNICIAN, permissions: [PERMISSIONS.ENTER_BLOOD_RESULTS, PERMISSIONS.FINALIZE_REPORTS], accessControls: { multiple_report_edit: true } };
     function request(method, path, body = {}, requestUser = user, params = { id: '1' }) {
       const route = visitRouter.stack.find(layer => layer.route?.path === path && layer.route.methods[method]).route;
       return new Promise((resolve, reject) => {
@@ -158,7 +158,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     const receptionist = { ...user, role: ROLES.RECEPTIONIST };
     const otherTechView = await request('get', '/:id', {}, { ...user, id: 8 });
     assert.equal(otherTechView.statusCode, 200);
-    assert.deepEqual(otherTechView.body.tests.map(test => test.id).sort(), [1, 2]);
+    assert.deepEqual(otherTechView.body.tests.map(test => test.name), ['Total Protein', 'Albumin'], 'technician sees registration order');
     assert.equal((await request('post', '/:id/results', payload, receptionist)).statusCode, 200, 'a receptionist with blood result permission can save');
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id = 1')).additional_report_text, payload.additionalReportText);
     assert.equal((await get('SELECT additional_report_rows_json FROM visit_tests WHERE id = 1')).additional_report_rows_json, JSON.stringify(additionalRows));
@@ -255,6 +255,12 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     assert.equal((await get('SELECT status FROM visit_tests WHERE id = 2')).status, 'pending', 'an untouched test is not falsely marked as completed');
     assert.equal((await get('SELECT value FROM results WHERE visit_test_id = 1')).value, '7.2');
     assert.equal((await get('SELECT finalized FROM reports WHERE id = 1')).finalized, 1);
+    const ordinary = {...receptionist, accessControls:{}};
+    for (const actor of [ordinary, {...ordinary,id:8,role:ROLES.BLOOD_SAMPLE_TECHNICIAN}]) {
+      assert.equal((await request('post','/:id/results',payload,actor)).statusCode,403,'first correction is restricted');
+      assert.equal((await request('post','/:id/finalize-report',{reportedAt:receivedAt},actor)).statusCode,403);
+    }
+    assert.equal((await request('get','/:id')).body.visit.report_finalized,1);
     const savedDates = await get('SELECT display_received_at, display_reported_at, finalized_at FROM reports WHERE id = 1');
     assert.equal(savedDates.display_received_at, receivedAt);
     assert.equal(savedDates.display_reported_at, reportedAt);
@@ -270,6 +276,15 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await request('post', '/:id/finalize-report');
     assert.equal((await get('SELECT display_reported_at FROM reports WHERE id = 1')).display_reported_at, reportedAt, 'older clients retain display dates');
     assert.equal((await getReportBundle(1)).tests[0].additional_report_text, payload.additionalReportText);
+    for (const value of ['7.4','7.6']) {
+      const update = { ...payload, parameters: [{ ...payload.parameters[0], value }] };
+      assert.equal((await request('post','/:id/results',update,receptionist)).statusCode,200);
+      assert.equal((await request('post','/:id/finalize-report',{},receptionist)).statusCode,200);
+      const reopened = (await request('get','/:id',{},receptionist)).body.tests;
+      assert.deepEqual(reopened.map(test=>test.id), [1,2,3,4], 'reopened results retain registration order');
+      assert.equal(reopened[0].results[0].value,value);
+    }
+    assert.equal((await request('post','/:id/results',payload,{...user,accessControls:{}})).statusCode,403);
   } finally {
     await connection.closeDatabase();
   }

@@ -1,3 +1,4 @@
+const { FORMULAS: lipidFormulas } = require('../../frontend/scripts/lipid-calculations');
 const { getCellReportParameters } = require('./cellReportService');
 const { WELL_WOMEN_FIELDS, isWellWomenProfileName } = require('./wellWomenProfileService');
 const { isBillingOnlyTest } = require('../../frontend/scripts/reportEligibility');
@@ -33,6 +34,13 @@ function getFallbackReportParameters(test = {}) {
   const normalizedName = normalizeSchemaName(test.name);
   const normalizedCode = normalizeSchemaName(test.code);
 
+  if (normalizedCode === 'nakcl' || ['nakcl', 'nakclsodiumpotassiumchloride', 'sodiumpotassiumchloride'].includes(normalizedName)) {
+    return [
+      createParameter('Sodium', { unit: 'mEq/L', normalRange: '136.00 - 145.00' }),
+      createParameter('Potassium', { unit: 'mEq/L', normalRange: '3.50 - 5.10' }),
+      createParameter('Chloride', { unit: 'mEq/L', normalRange: '98.00 - 107.00' }),
+    ];
+  }
   if (normalizedCode === 'amylaselipase' || ['amylaseandlipase', 'lipaseandamylase', 'amylaselipase', 'lipaseamylase'].includes(normalizedName)) {
     return [createParameter('Amylase', { unit: 'U/L' }), createParameter('Lipase', { unit: 'U/L' })];
   }
@@ -65,9 +73,9 @@ function getFallbackReportParameters(test = {}) {
       createParameter("Total Cholesterol", { unit: "mg/dL", normalRange: "< 200.00" }),
       createParameter("Triglycerides", { unit: "mg/dL", normalRange: "< 150.00" }),
       createParameter("HDL Cholesterol", { unit: "mg/dL", normalRange: "> 40.00" }),
-      createParameter("LDL Cholesterol", { unit: "mg/dL", normalRange: "< 100.00" }),
-      createParameter("VLDL Cholesterol", { unit: "mg/dL", normalRange: "< 30.00" }),
-      createParameter("Non-HDL Cholesterol", { unit: "mg/dL", normalRange: "< 130.00" }),
+      createParameter("LDL Cholesterol", { entryMode: "calculated", calculationFormula: lipidFormulas.LDL, unit: "mg/dL", normalRange: "< 100.00" }),
+      createParameter("VLDL Cholesterol", { entryMode: "calculated", calculationFormula: lipidFormulas.VLDL, unit: "mg/dL", normalRange: "< 30.00" }),
+      createParameter("Non-HDL Cholesterol", { entryMode: "calculated", calculationFormula: lipidFormulas.NON_HDL, unit: "mg/dL", normalRange: "< 130.00" }),
       createParameter("HDL : VLDL Ratio", {
         unit: "Ratio",
         normalRange: "Calculated: HDL Cholesterol / VLDL Cholesterol",

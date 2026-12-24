@@ -8683,11 +8683,8 @@ function buildOncologyProfileReportBody(test) {
   return `<table class="results-table single-analyte-table oncology-profile-table" data-report-content="oncology-profile"><thead><tr><th style="width:34%">Marker / investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference interval / decision limit</th><th style="width:14%">Unit</th></tr></thead><tbody><tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(String(test?.sample_type || "").trim() || "Serum")}</td></tr><tr><td><strong>Collection date / time</strong></td><td colspan="3">${escapeHtml(value(collection))}</td></tr><tr class="thyroid-antibodies-section"><td colspan="4"><strong>ONCOLOGY PROFILE</strong></td></tr>${rows}<tr><td><strong>Other ordered tumor marker / assay, if applicable</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(other)).replace(/\r?\n/g, "<br />")}</td></tr><tr><td><strong>Method / analyzer</strong></td><td colspan="3">${escapeHtml(value(method))}</td></tr>${value(clinical) !== "-" ? `<tr><td><strong>Clinical details / monitoring context</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(clinical)).replace(/\r?\n/g, "<br />")}</td></tr>` : ""}${value(comments) !== "-" ? `<tr><td><strong>Interpretation / comments</strong></td><td colspan="3" style="white-space:pre-wrap">${escapeHtml(value(comments)).replace(/\r?\n/g, "<br />")}</td></tr>` : ""}</tbody></table><div class="single-analyte-notes report-template-notes oncology-profile-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This profile reports only the tumour markers specifically ordered and performed. Marker selection, specimen requirements, reference intervals, and decision limits are assay-specific.</li><li>An elevated or normal tumour-marker value alone does not diagnose, exclude, or screen for cancer. Interpret results with the patient&rsquo;s history, imaging, pathology, treatment status, and other appropriate investigations.</li><li>When serial monitoring is requested, compare results using the same laboratory and assay where possible. Assess trends in the clinical context rather than relying on an isolated value.</li></ul></div>`;
 }
 
-function buildLftReportBody(test) {
-  const lftWithGgt = isLftWithGgtTest(test);
-  const reportContentAttribute = lftWithGgt ? ' data-report-content="lft-with-ggt"' : "";
-  const ggtNote = lftWithGgt ? "<li>GGT can help support a hepatic source when alkaline phosphatase is elevated, but it is not specific for liver disease and must be interpreted with the full panel and clinical context.</li>" : "";
-  const parameters = [
+function lftReportFields(lftWithGgt) {
+  return [
     { name: "Bilirubin Total", aliases: ["Bilirubin Total", "Total Bilirubin"], method: "DPD", range: "0.30 - 1.20", unit: "mg/dL" },
     { name: "Bilirubin Direct", aliases: ["Bilirubin Direct", "Direct Bilirubin"], method: "DPD", range: "< 0.30", unit: "mg/dL" },
     { name: "Bilirubin Indirect", aliases: ["Bilirubin Indirect", "Indirect Bilirubin"], method: "Calculated", range: "< 1.10", unit: "mg/dL" },
@@ -8701,6 +8698,24 @@ function buildLftReportBody(test) {
     { name: "Globulin", aliases: ["Globulin"], method: "Calculated", range: "2.00 - 3.50", unit: "g/dL" },
     { name: "A : G Ratio", aliases: ["A : G Ratio", "A G Ratio", "A:G Ratio"], method: "Calculated", range: "0.90 - 2.00", unit: "" },
   ];
+}
+
+// Keep the original parameter objects, including calculation settings and lab ranges.
+function orderResultEntryParameters(test) {
+  if (!isLftTest(test) || String(test.report_body || '').trim()) return test.parameters;
+  const order = new Map();
+  lftReportFields(isLftWithGgtTest(test)).forEach((field, index) => {
+    for (const alias of field.aliases) order.set(normalizeParameterName(alias), index);
+  });
+  const position = row => order.get(normalizeParameterName(row.parameter_name)) ?? Infinity;
+  return [...test.parameters].sort((left, right) => position(left) - position(right));
+}
+
+function buildLftReportBody(test) {
+  const lftWithGgt = isLftWithGgtTest(test);
+  const reportContentAttribute = lftWithGgt ? ' data-report-content="lft-with-ggt"' : "";
+  const ggtNote = lftWithGgt ? "<li>GGT can help support a hepatic source when alkaline phosphatase is elevated, but it is not specific for liver disease and must be interpreted with the full panel and clinical context.</li>" : "";
+  const parameters = lftReportFields(lftWithGgt);
 
   const rows = parameters.map((definition) => {
     const result = findReportParameter(test, definition.aliases) || {};
@@ -10509,6 +10524,10 @@ function buildFungusKohPreparationReportBody(test) {
   `;
 }
 
+function buildTestNote(text) {
+  return `<div class="test-summary-note"><strong>Note:</strong> ${escapeHtml(text)}</div>`;
+}
+
 function buildDailySputumAfbBody(test, days, reportData) {
   const fields = new Map((test.parameters || []).map(p => [normalizeParameterName(p.parameter_name), p]));
   const visible = p => p?.include_in_report !== 0 && p?.include_in_report !== false;
@@ -10529,6 +10548,7 @@ function buildDailySputumAfbBody(test, days, reportData) {
       <td>${resultField?.value_bold ? `<strong>${finding}</strong>` : finding}</td></tr>`;
   }).join("");
   return `<table class="results-table daily-sputum" data-report-content="sputum-afb-${days}d"><tbody>${rows}</tbody></table>
+    ${buildTestNote("A negative sputum smear does not rule out tuberculosis. A positive smear shows acid-fast bacilli (AFB) but cannot identify the species.")}
     <div class="single-analyte-notes daily-sputum-notes"><strong>Comments:</strong> Please correlate with the clinical conditions.</div>`;
 }
 
@@ -16823,6 +16843,7 @@ function buildHcvRapidScreeningReportBody(test) {
       reference: "Non-Reactive",
       defaultMethod: "Rapid card test",
     })}
+    ${buildTestNote("This test detects antibodies to hepatitis C. Antibodies may remain detectable after the infection has cleared.")}
     <div class="single-analyte-notes report-template-notes hcv-rapid-notes">
       <div class="report-note-heading">Interpretation note :</div>
       <ul>
@@ -16917,6 +16938,7 @@ function buildHbsAgReportBody(test) {
       reference: "Reactive / Non Reactive",
       defaultMethod: "Rapid card test",
     })}
+    ${buildTestNote("This test detects hepatitis B surface antigen (HBsAg). A non-reactive result alone does not establish immunity to hepatitis B.")}
     <div class="single-analyte-notes report-template-notes hbsag-notes">
       <div class="report-note-heading">Interpretation note :</div>
       <ul>
@@ -17225,6 +17247,8 @@ function buildMantouxReportBody(test) {
   `;
 }
 
+const hivWindowPeriodNote = "During the window period after exposure, an HIV test may still give a negative result. The length of this period depends on the test used.";
+
 function buildHiv12ScreeningReportBody(test) {
   if (isHivIAndIiTest(test)) return buildHivIAndIiReportBody(test);
   const valueFor = (aliases, fallback = "-") => String(getInfectiousResult(test, aliases).value || "").trim() || fallback;
@@ -17246,6 +17270,7 @@ function buildHiv12ScreeningReportBody(test) {
         <tr><td colspan="2"><strong>Method 3: HIV 1 / 2 BY FLOW THROUGH IMMUNOFILTRATION</strong><table class="hiv-method-values"><tr><td>Result</td><td colspan="3"></td></tr><tr><td>HIV 1</td><td colspan="3">${valueMarkup(hivOne)}</td></tr><tr><td>HIV 2</td><td colspan="3">${valueMarkup(hivTwo)}</td></tr></table></td></tr>
       </tbody>
     </table>
+    ${buildTestNote(hivWindowPeriodNote)}
     <div class="single-analyte-notes infectious-notes hiv-screening-notes">
       <div class="report-note-heading">Note :</div>
       <ol>
@@ -17299,6 +17324,7 @@ function buildHivIAndIiReportBody(test) {
       aliases: ["HIV 1 & 2 Result", "HIV I & II", "HIV 1 / 2", "HIV 1 & 2 Screen", "Final Result", "Result"],
       reference: "Laboratory-validated qualitative interpretation",
     })}
+    ${buildTestNote(hivWindowPeriodNote)}
     <div class="single-analyte-notes report-template-notes hiv-i-ii-notes">
       <div class="report-note-heading">Interpretation note :</div>
       <ul>
@@ -23489,6 +23515,14 @@ function buildReportHtml(reportData) {
         table.results-table.daily-sputum th { width: 32%; text-decoration: underline; }
         table.results-table.daily-sputum td:first-child { width: 20%; }
         table.results-table.daily-sputum td:nth-child(3) { width: 5%; }
+        .test-summary-note {
+          margin: 12px 5px 8px;
+          padding: 7px 0;
+          border-top: 1px solid #777;
+          font-size: 13px;
+          line-height: 1.4;
+          break-inside: avoid;
+        }
         .single-analyte-notes.daily-sputum-notes { font-size: 14px; }
         .cs-findings { margin: 14px 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
         .cs-growth-details { width: 100%; table-layout: fixed; border-collapse: collapse; }
@@ -24860,4 +24894,4 @@ function extractGeneratedReportParts(html) {
   };
 }
 
-module.exports = { buildReportHtml };
+module.exports = { buildReportHtml, orderResultEntryParameters };

@@ -229,7 +229,7 @@ async function loadVisit(visitId) {
     .join("");
 
   for (const test of pathologyTests) {
-    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}`);
+    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}&resultEntry=1`);
     if (request !== assignedVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`parameters-${test.id}`);
@@ -280,6 +280,8 @@ async function loadVisit(visitId) {
 
   finalizeBtn.style.display = "";
   finalizeBtn.disabled = !hasPermission("finalize_reports");
+  applyFinalReportLock(visitDetails, document.getElementById('assignedReportDates'), saveAllResultsBtn, finalizeBtn,
+    reportData?.report?.finalized || data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
 
   printBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   viewReportBtn.disabled = !hasPermission("view_reports") || !reportData?.report;
@@ -328,7 +330,7 @@ async function loadPatientVisit(visitId) {
     .join("");
 
   for (const test of pathologyTests) {
-    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}`);
+    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}&resultEntry=1`);
     if (request !== patientVisitRequest) return;
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`patient-parameters-${test.id}`);
@@ -379,6 +381,8 @@ async function loadPatientVisit(visitId) {
 
   patientFinalizeBtn.style.display = "";
   patientFinalizeBtn.disabled = !hasPermission("finalize_reports");
+  applyFinalReportLock(patientVisitDetails, document.getElementById('searchReportDates'), patientSaveAllResultsBtn, patientFinalizeBtn,
+    reportData?.report?.finalized || data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
 
   patientPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
   patientViewReportBtn.disabled = !hasPermission("view_reports") || !reportData?.report;
@@ -417,6 +421,7 @@ finalizeBtn.addEventListener("click", async () => {
     await savePendingResultAdditionalText(visitDetails, saveResultForm, visitId, true);
     const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (activeVisitId !== visitId) return;
+    applyFinalReportLock(visitDetails, dateFields, saveAllResultsBtn, finalizeBtn, true);
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     printBtn.disabled = !hasPermission("print_reports");
     viewReportBtn.disabled = !hasPermission("view_reports");
@@ -426,7 +431,7 @@ finalizeBtn.addEventListener("click", async () => {
     await loadAssignedVisits();
   } catch (error) {
     showMessage("techMessage", error.message, true);
-  } finally { if (activeVisitId === visitId) finalizeBtn.disabled = !hasPermission('finalize_reports'); }
+  } finally { if (activeVisitId === visitId) finalizeBtn.disabled = finalizeBtn.dataset.reportLocked === 'true' || !hasPermission('finalize_reports'); }
 });
 
 async function printTechnicianVisit(visitId = activeVisitId) {
@@ -466,6 +471,7 @@ patientFinalizeBtn.addEventListener("click", async () => {
     await savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId, true);
     const data = await API.request(`/api/visits/${visitId}/finalize-report`, { method: "POST", body: JSON.stringify(reportDates) });
     if (activePatientVisitId !== visitId) return;
+    applyFinalReportLock(patientVisitDetails, dateFields, patientSaveAllResultsBtn, patientFinalizeBtn, true);
     refreshFinalizedReportDates(dateFields, data.report, dateSnapshot);
     patientPrintBtn.disabled = !hasPermission("print_reports");
     patientViewReportBtn.disabled = !hasPermission("view_reports");
@@ -475,7 +481,7 @@ patientFinalizeBtn.addEventListener("click", async () => {
     reloadPatientVisits();
   } catch (error) {
     showMessage("patientTechMessage", error.message, true);
-  } finally { if (activePatientVisitId === visitId) patientFinalizeBtn.disabled = !hasPermission('finalize_reports'); }
+  } finally { if (activePatientVisitId === visitId) patientFinalizeBtn.disabled = patientFinalizeBtn.dataset.reportLocked === 'true' || !hasPermission('finalize_reports'); }
 });
 
 async function printPatientTechnicianVisit(visitId = activePatientVisitId) {
