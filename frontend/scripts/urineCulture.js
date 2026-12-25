@@ -5,7 +5,6 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.UrineCulture = api;
 })(globalThis, function () {
-  const marker = 'Urine C/S format';
   const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const names = new Set(['urineculture', 'urineculturesensitivity', 'urinecultureandsensitivity',
     'urineculturecs', 'urinecs', 'urinecands', 'cultureurine', 'urinecultureandsensitivitycs',
@@ -82,7 +81,23 @@
     }
     return { key, label, marker, templates, formatOf, schema };
   }
-  const urine = { ...profile('urine', 'Urine C/S', marker, templates, () => columns.flat()), columns, legend };
+  const organisms = ['Escherichia coli', 'Klebsiella pneumoniae', 'Proteus mirabilis',
+    'Strep. viridans', 'Staphylococcus aureus'];
+  function panel(specimen) {
+    const label = specimen + ' C/S';
+    const layouts = specimen === 'Urine' ? templates : {
+      Growth: { ...templates.Growth, text: { Specimen: specimen } },
+      'No growth': {
+        ...templates['No growth'], title: 'Report on Examination of ' + specimen + ' Culture',
+        text: { Specimen: specimen, Impression: 'No growth.' }
+      }
+    };
+    return { ...profile(specimen.toLowerCase(), label, label + ' format', layouts, () => columns.flat()),
+      columns, legend, organisms };
+  }
+  const urine = panel('Urine');
+  const pus = panel('Pus');
+  const stool = panel('Stool');
   const sputum = profile('sputum', 'Sputum C/S', 'Sputum C/S format', {
     'Growth': {
       title: 'Sputum Culture & Sensitivity',
@@ -95,12 +110,22 @@
       text: { Specimen: 'Sputum', Impression: 'No growth.' }
     }
   }, rows => sensitivityPairs(rows).flatMap(pair => [pair.name, pair.result]));
+  const profiles = [urine, pus, stool, sputum];
+  const isMarker = row => profiles.some(p => p.marker === row.parameter_name);
   function forTest(test) {
     if (!test || test.is_outside) return null;
     if (matchesSputum(test)) return sputum;
+    const name = normalize(test.name);
+    const code = normalize(test.code);
+    for (const p of [pus, stool]) {
+      const suffix = name.slice(p.key.length);
+      if (name.startsWith(p.key) && /^(?:cs|cands|culture|culturecs|culture(?:and)?sensitivity(?:cs)?|csculture(?:and)?sensitivity)$/.test(suffix)) return p;
+      if (code === p.key + 'cs' || code === p.key + 'culture' || name === 'culture' + p.key) return p;
+    }
+    if (name === 'entericstoolculture') return stool;
     return matches(test) || matchesCombined(test) ? urine : null;
   }
   const cultureNames = new Set(Object.keys(templates).flatMap(format => urine.schema(format).map(p => normalize(p.parameter_name))));
   const isCultureField = row => cultureNames.has(normalize(row.parameter_name));
-  return { ...urine, matches, matchesCombined, isCultureField, sputum, matchesSputum, forTest, sensitivityPairs };
+  return { ...urine, matches, matchesCombined, isCultureField, sputum, matchesSputum, forTest, sensitivityPairs, profiles, isMarker };
 });

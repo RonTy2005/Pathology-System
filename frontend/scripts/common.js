@@ -2060,6 +2060,24 @@ function attachCultureEntry(holder, test, catalogue, canEdit) {
       if (format === 'Growth' && cs.key === 'sputum') {
         attachSputumSensitivity(panel, values, field, canEdit);
       } else if (format === 'Growth') {
+        const row = panel.querySelector('[data-parameter-name="Organism Isolated"]');
+        const organism = row.querySelector('[data-value-bold]');
+        row.insertAdjacentHTML('beforebegin', `<label class="stack">Impression · Culture shows the growth of
+          <select data-culture-organism ${canEdit ? '' : 'disabled'}>
+            <option value="">Choose an organism or type below</option>
+            ${cs.organisms.map(name => '<option>' + escapeResultFieldHtml(name) + '</option>').join('')}
+          </select></label>`);
+        const picker = panel.querySelector('[data-culture-organism]');
+        const syncPicker = () => { picker.value = cs.organisms.includes(organism.value) ? organism.value : ''; };
+        syncPicker();
+        organism.addEventListener('input', syncPicker);
+        picker.addEventListener('change', () => {
+          if (picker.value) {
+            organism.value = picker.value;
+            organism.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          organism.focus();
+        });
         const listId = holder.id + '-sensitivity';
         panel.insertAdjacentHTML('beforeend', `
           <div class="result-section-heading">Antibiotic sensitivity</div>
@@ -2092,7 +2110,7 @@ function attachCultureEntry(holder, test, catalogue, canEdit) {
 
 function markCultureSaved(form, parameters) {
   const warning = form.querySelector('[data-legacy-culture-warning]');
-  if (!warning || !(window.UrineCulture.formatOf(parameters) || window.UrineCulture.sputum.formatOf(parameters))) return;
+  if (!warning || !window.UrineCulture.profiles.some(profile => profile.formatOf(parameters))) return;
   const select = form.querySelector('[data-culture-format]');
   select.options[0].disabled = true;
   warning.textContent = 'The original report has been replaced. Only the selected format will be saved.';

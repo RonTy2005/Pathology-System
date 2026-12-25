@@ -147,6 +147,34 @@ test('Urine and sputum C/S save, reopen, switch formats and finalize without mix
     const suggestions = await request('/visits/urine-result-suggestions/' + combined.id);
     assert.deepEqual(suggestions.suggestions.colour, ['Routine finding']);
     assert.equal(cs.forTest({ name: 'Sputum AFB (1 day)' }), null);
+    for (const code of ['PUSCS', 'STOOLCULTURE']) {
+      const test = await get('SELECT * FROM tests WHERE code=?', [code]);
+      const profile = cs.forTest(test);
+      const specimen = code === 'PUSCS' ? 'Pus' : 'Stool';
+      assert.equal(profile, cs.forTest({name: specimen + ' C/S'}));
+      assert.equal(profile, cs.forTest({name: specimen + ' Culture and Sensitivity'}));
+      const previews = await require('../src/services/combinedUrineService').prepareCulturePreviewTests([test]);
+      assert.deepEqual(previews.map(t => profile.formatOf(t.parameters)), ['Growth', 'No growth']);
+      const { visit } = await request('/patients', { name:'Sample', age:32, gender:'Female',
+        createVisit:true, tests:[{ id:test.id }], paymentMode:'cash' }, 201);
+      const path = '/visits/' + visit.id;
+      const visitTestId = (await request(path)).tests[0].id;
+      const submit = (values, status) => request(path + '/results', {
+        visitTestId, parameters:Object.entries(values).map(([parameter_name, value]) => ({parameter_name, value}))
+      }, status);
+      await submit({ [cs.marker]: 'Growth', 'Organism Isolated': 'Invalid marker' }, 400);
+      await submit({ [profile.marker]: 'No growth', ...profile.templates['No growth'].text });
+      const negative = render({ ...test, parameters:(await request(path)).tests[0].results });
+      assert.ok(negative.includes(profile.key + '-cs-no-growth') && negative.includes('No growth.'));
+      const edited = profile.organisms[0] + ' (edited)';
+      await submit({ [profile.marker]: 'Growth', ...profile.templates.Growth.text, 'Organism Isolated': edited,
+        'Colony Count':'12,345', 'Amikacin (AK)':'HS' });
+      await request(path + '/finalize-report', {});
+      const printed = buildReportHtml(await getReportBundle(visit.id));
+      assert.ok(printed.includes(profile.key + '-cs-growth') && printed.includes(edited));
+      assert.ok(printed.includes('>' + specimen + '</td>') && printed.includes('12,345') && printed.includes('>HS</td>'));
+      assert.ok(!printed.includes('No growth.'));
+    }
     for (const code of ['SPUTUMCS', 'SPUTUMNONAFB']) {
       const sputum = await get('SELECT id, name FROM tests WHERE code = ? AND active = 1', [code]);
       assert.equal(cs.forTest(sputum), cs.sputum);

@@ -14249,6 +14249,16 @@ async function initializeDatabase() {
   await applyOneTimeMigration('standard-cbc-esr-entry-v1', addStandardCbcEsrEntry);
   await applyOneTimeMigration('daily-sputum-afb-v1', addDailySputumAfbTests);
   await applyOneTimeMigration('sputum-culture-tests-v1', addSputumCultureTests);
+  await applyOneTimeMigration('pus-culture-test-v1', async () => {
+    const cultures = require('../../frontend/scripts/urineCulture');
+    const tests = await all('SELECT name, code FROM tests');
+    if (tests.some(test => cultures.forTest(test)?.key === 'pus')) return;
+    await transaction(async () => {
+      await run(`INSERT INTO tests(name, code, category, sample_type, price, active, created_at)
+        VALUES ('PUS Culture & Sensitivity', 'PUSCS', 'Microbiology', 'Pus', 0, 1, ?)`, [buildNow()]);
+      await ensurePusCultureSensitivityTestConfiguration({ all, get, run, transaction: work => work() });
+    });
+  });
   // Existing labs restore their own catalogue after seeding. Upgrade only the ratio.
   await applyOneTimeMigration('lft-ast-alt-ratio-v1', async () => {
     for (const test of await findLftTests({ all })) await configureAstAltRatio({ all, run }, test.id);

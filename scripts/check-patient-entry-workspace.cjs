@@ -327,6 +327,24 @@ async function main() {
         test.status = 'reported';
         await load(1);
         result.final = [field('Colour').value, field('Colour').disabled, select().value, !!field('Organism Isolated')];
+        for (const specimen of ['Urine', 'Pus', 'Stool']) {
+          Object.assign(test, { name:specimen + ' C/S', code:'', results:[], status:'pending' });
+          await load(1);
+          set('Growth');
+          const picker = form().querySelector('[data-culture-organism]');
+          const organism = field('Organism Isolated');
+          if (picker.options.length !== 6 || organism.value || field('Specimen').value !== specimen) throw Error('Incorrect defaults for ' + specimen);
+          picker.selectedIndex = 2;
+          picker.dispatchEvent(new Event('change', {bubbles:true}));
+          if (organism.value !== 'Klebsiella pneumoniae') throw Error('Selection did not fill organism');
+          organism.value += ' edited';
+          organism.dispatchEvent(new Event('input', {bubbles:true}));
+          await save(form());
+          await load(1);
+          if (field('Organism Isolated').value !== 'Klebsiella pneumoniae edited') throw Error('Edit lost for ' + specimen);
+          set('No growth');
+          if (form().querySelector('[data-culture-organism]')) throw Error('Stale picker');
+        }
         Object.assign(test, { name:'Sputum Culture & Sensitivity', code:'SPUTUMCS', results:[], status:'pending' });
         await load(1);
         set('Growth');

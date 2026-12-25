@@ -1924,8 +1924,7 @@ visitRouter.post(
     // on their catalogue schema until the technician explicitly switches.
     const culture = urineCulture.forTest(visitTest);
     const cultureFormat = culture?.formatOf(submittedParameters);
-    const markers = [...submittedParameters, ...priorResults].filter(p =>
-      p.parameter_name === urineCulture.marker || p.parameter_name === urineCulture.sputum.marker);
+    const markers = [...submittedParameters, ...priorResults].filter(urineCulture.isMarker);
     if (markers.some(p => !cultureFormat || p.parameter_name !== culture.marker)) {
       return res.status(400).json({ message: "Reopen the culture report and choose a valid format before saving." });
     }
