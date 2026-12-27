@@ -62,6 +62,25 @@ test('staff users are independent of collector identities and old links are pres
     const listed=list.users.find(user=>user.id===newUser.id);
     assert.equal(listed.collector_username,'new.online.collector');assert.equal(listed.collector_online_status,'pending');
     assert.doesNotMatch(JSON.stringify(list),/fictional-password-123|scrypt-v1/);
+    const runtime = require('../src/services/cloudSyncRuntime');
+    let checks = 0;
+    runtime.setCloudSyncService({
+      activationMessage: () => 'Link the lab first.',
+      retryCollectorProvision: async () => { checks++; }
+    });
+    try {
+      const endpoint = 'http://127.0.0.1:' + server.address().port + '/users';
+      const retry = () => fetch(endpoint + '/collector-activation/retry', { method: 'POST' });
+      assert.equal((await (await fetch(endpoint)).json()).activationMessage, 'Link the lab first.');
+      actor.permissions = [];
+      assert.equal((await retry()).status, 403);
+      assert.equal(checks, 0);
+      actor.permissions = ['manage_users'];
+      assert.equal((await retry()).status, 200);
+      assert.equal(checks, 1);
+    } finally {
+      runtime.setCloudSyncService(null);
+    }
     const collector=await get('SELECT associate_type,commission_percent FROM associates WHERE id=?',[pending.associate_id]);
     assert.equal(collector.associate_type,'collector');assert.equal(collector.commission_percent,0);
     const same=await post({...base,username:'same_id',password:'abcd',collectorSetup:{username:'same_id',password:'1234'}});

@@ -1,79 +1,54 @@
-const subscriptionForm = document.getElementById("subscriptionForm");
-const expiresOnInput = document.getElementById("expiresOn");
-const subscriptionState = document.getElementById("subscriptionState");
-const subscriptionMessage = document.getElementById("subscriptionMessage");
-let subscriptionStatus = null;
-
-function setSubscriptionMessage(message, isError = false) {
-  subscriptionMessage.textContent = message;
-  subscriptionMessage.classList.toggle("error", isError);
-}
-
-function formatSubscriptionDate(value) {
-  if (!value) return "not set";
-  return new Date(`${value}T12:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" });
-}
-
-function renderSubscriptionStatus(status) {
-  subscriptionStatus = status;
-  expiresOnInput.min = status.today;
-  if (status.expiresOn) expiresOnInput.value = status.expiresOn;
-  const active = Boolean(status.active);
-  subscriptionState.style.background = active ? "#ecfdf5" : "#fffbeb";
-  subscriptionState.style.borderColor = active ? "#a7f3d0" : "#fde68a";
-  subscriptionState.innerHTML = active
-    ? `<strong style="color:#047857">Subscription active</strong><span style="color:#166534">Valid through ${formatSubscriptionDate(status.expiresOn)}${status.daysRemaining === 0 ? " (expires today)" : ` — ${status.daysRemaining} day(s) remaining`}</span>`
-    : `<strong>Subscription expired</strong><span>${status.expiresOn ? `It expired on ${formatSubscriptionDate(status.expiresOn)}.` : "No expiry date has been set yet."} Save a new date to restore access.</span>`;
-}
-
-function addRenewalDays(days) {
-  const base = expiresOnInput.value || subscriptionStatus?.expiresOn || subscriptionStatus?.today || new Date().toISOString().slice(0, 10);
-  const date = new Date(`${base}T12:00:00`);
-  date.setDate(date.getDate() + Number(days));
-  expiresOnInput.value = date.toISOString().slice(0, 10);
-}
-
-async function loadSubscription() {
-  try {
-    renderSubscriptionStatus(await API.request("/api/settings/subscription"));
-  } catch (error) {
-    setSubscriptionMessage(error.message || "Unable to load subscription details.", true);
-  }
-}
-
+const form = document.getElementById('subscriptionForm');
+const code = document.getElementById('pairingCode');
+const check = document.getElementById('refreshLicence');
+const proceed = document.getElementById('continueLicence');
 const user = getUser();
-if (!user || user.role !== "superadmin") {
-  window.location.href = "login.html";
-} else {
-  loadSubscription();
+function displayLicence(state) {
+  document.getElementById('installationId').textContent = state.labId;
+  const labels = {
+    unpaired:'An internet connection is required for pairing.',
+    blocked:'This installation has been blocked by the licence provider.',
+    scheduled:'Access starts on '+state.issuedOn+'.',
+    active:state.daysRemaining+' days left. Valid through '+state.expiresOn+'.',
+    grace:'Renewal grace period. The licence expired on '+state.expiresOn+'.',
+    read_only:'The grace period has ended. Existing records are read-only.'
+  };
+  if(state.plan==='forever_free'){
+    labels.active='₹1 per registration. No expiry. Check in online by '+state.checkBy+'.';
+    labels.grace='Monthly check-in overdue. Connect to the internet during the seven-day grace period.';
+    labels.read_only=state.overdue
+      ? 'Registration charges are overdue. An administrator can open Registration payments to submit a transfer reference.'
+      : 'Check in online to restore registration and editing.';
+  }
+  document.getElementById('licenceState').textContent = state.plan==='forever_free'?'Forever Free · '+labels[state.status]:(state.plan ? state.plan.toUpperCase()+' · ' : '') + labels[state.status];
+  form.hidden = state.configured;
+  proceed.hidden = !state.active;
+  if(state.active) localStorage.removeItem('labSubscriptionExpired');
 }
-
-document.getElementById("logoutBtn")?.addEventListener("click", async () => {
+async function loadLicence(action) {
+  const button = form.querySelector('button');
+  check.disabled = button.disabled = true;
+  showMessage('subscriptionMessage','Checking licence…');
   try {
-    await API.request("/api/auth/logout", { method: "POST" });
-  } catch (_error) {
-    // The local session is cleared even if the server session has already ended.
-  } finally {
-    clearSession();
-    window.location.href = "login.html";
-  }
-});
-
-document.querySelectorAll("[data-renew-days]").forEach((button) => button.addEventListener("click", () => addRenewalDays(button.dataset.renewDays)));
-subscriptionForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!subscriptionForm.reportValidity()) return;
-  const submitButton = subscriptionForm.querySelector("button[type='submit']");
-  submitButton.disabled = true;
-  setSubscriptionMessage("Saving subscription date...");
+    const state = action === 'local' ? await API.request('/api/settings/subscription') :
+      await API.request('/api/settings/subscription/pair',{method:'POST',body:JSON.stringify(action==='pair'?{code:code.value}:{})});
+    displayLicence(state);
+    code.value='';
+    showMessage('subscriptionMessage',action==='pair'?'Server paired.':'');
+  } catch(error) { showMessage('subscriptionMessage',error.message,true); }
+  finally {check.disabled = button.disabled = false;}
+}
+form.addEventListener('submit',event=>{event.preventDefault();loadLicence('pair');});
+check.addEventListener('click',()=>loadLicence('refresh'));
+proceed.addEventListener('click',async()=>{
   try {
-    const subscription = await API.request("/api/settings/subscription", { method: "PATCH", body: JSON.stringify({ expiresOn: expiresOnInput.value }) });
-    renderSubscriptionStatus(subscription);
-    localStorage.removeItem("labSubscriptionExpired");
-    setSubscriptionMessage("Subscription renewed. You can now return to the app.");
-    setTimeout(() => { window.location.href = getRoleHome(user.role, user); }, 650);
-  } catch (error) {
-    setSubscriptionMessage(error.message || "Unable to save the subscription date.", true);
-    submitButton.disabled = false;
-  }
+    const settings=await API.request('/api/settings/business');
+    window.location.href=settings.setupCompleted ? getRoleHome(user.role,user) : 'setup.html';
+  } catch(error) {showMessage('subscriptionMessage',error.message,true);}
 });
+document.getElementById('logoutBtn').addEventListener('click', async()=>{
+  try {await API.request('/api/auth/logout',{method:'POST'});}
+  finally {clearSession();window.location.href='login.html';}
+});
+if(user?.role==='superadmin') loadLicence('local');
+else window.location.href='login.html';

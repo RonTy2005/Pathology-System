@@ -2,6 +2,13 @@ import { scryptSync, timingSafeEqual } from 'node:crypto';
 
 // Staff sessions are independent of the patient QR portal. Passwords and
 // session secrets are never stored in plaintext or returned to the browser.
+// Existing lab portals transition to managed access when the server upgrades or an owner issues a plan.
+const labAccess = `l.active=1 AND l.online_ids_enabled=1 AND NOT EXISTS (
+  SELECT 1 FROM management_license_bindings b LEFT JOIN management_licenses c ON c.lab_id=b.lab_id
+  WHERE b.lab_id=l.lab_id AND (b.paired_at IS NULL OR c.license_id IS NULL OR b.plan IS NULL OR c.status='blocked' OR b.plan='basic'
+    OR (b.plan='forever_free' AND (b.last_check_at IS NULL OR date(b.last_check_at/1000,'unixepoch','+330 minutes','+37 days')<date('now','+330 minutes')))
+    OR c.issued_on>date('now','+330 minutes') OR c.expires_on<date('now','+330 minutes','-7 days'))
+)`;
 const encoder = new TextEncoder();
 const COOKIE = '__Host-labshield_session';
 const SESSION_MS = 8 * 60 * 60 * 1000;
@@ -48,10 +55,11 @@ export async function accountForRequest(request, env, now = Date.now()) {
   const match = (request.headers.get('cookie') || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${COOKIE}=`));
   const token = match ? match.slice(COOKIE.length + 1) : '';
   if (!/^[0-9a-f]{64}$/.test(token)) return null;
-  return env.DB.prepare(`SELECT a.id, a.username, a.role, a.lab_id, a.local_role, a.permissions_json, a.access_controls_json FROM management_sessions s
+  return env.DB.prepare(`SELECT a.id, a.username, a.role, a.lab_id, a.local_role, a.permissions_json, a.access_controls_json,
+    (SELECT plan FROM management_license_bindings WHERE lab_id=a.lab_id) AS plan FROM management_sessions s
     JOIN management_accounts a ON a.id = s.account_id
     LEFT JOIN management_labs l ON l.lab_id = a.lab_id
-    WHERE s.session_hash = ? AND s.expires_at > ? AND a.active = 1 AND (a.role = 'owner' OR (l.active = 1 AND l.online_ids_enabled = 1))`)
+    WHERE s.session_hash = ? AND s.expires_at > ? AND a.active = 1 AND (a.role = 'owner' OR (${labAccess}))`)
     .bind(await sha(token), now).first();
 }
 
@@ -90,7 +98,7 @@ export async function handleManagementAuth(request, env, now = Date.now()) {
     if (await limited(env.DB, `user:${username.toLowerCase()}`, now, 8) || await limited(env.DB, `ip:${ip}`, now, 40)) return response(429, { message: 'Too many attempts. Try again later.' });
     const account = await env.DB.prepare(`SELECT a.id, a.password_hash FROM management_accounts a
       LEFT JOIN management_labs l ON l.lab_id = a.lab_id
-      WHERE a.username = ? COLLATE NOCASE AND a.active = 1 AND (a.role = 'owner' OR (l.active = 1 AND l.online_ids_enabled = 1))`).bind(username).first();
+      WHERE a.username = ? COLLATE NOCASE AND a.active = 1 AND (a.role = 'owner' OR (${labAccess}))`).bind(username).first();
     const passwordValid = await verifyPassword(password, account?.password_hash || DUMMY_HASH);
     if (!account || !passwordValid) return response(401, { message: 'Invalid username or password' });
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -105,7 +113,7 @@ export async function handleManagementAuth(request, env, now = Date.now()) {
     try { const parsed = JSON.parse(account.permissions_json); if (Array.isArray(parsed)) permissions = parsed.filter(value => typeof value === 'string'); } catch { /* Fail closed. */ }
     let accessControls = {};
     try { const parsed=JSON.parse(account.access_controls_json || '{}'); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) accessControls=parsed; } catch { /* Fail closed. */ }
-    return response(200, { authenticated: true, account: { id: account.id, username: account.username, role: account.role, labId: account.lab_id, permissions, accessControls } });
+    return response(200, { authenticated: true, account: { id: account.id, username: account.username, role: account.role, labId: account.lab_id, permissions, accessControls, ...(account.plan==='forever_free'?{plan:account.plan}:{}) } });
   }
   if (path === '/api/management/session' && request.method === 'DELETE') {
     if (!sameOrigin(request)) return response(403, { message: 'Forbidden' });

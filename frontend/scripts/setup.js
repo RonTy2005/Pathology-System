@@ -1,6 +1,6 @@
 const setupForm = document.getElementById("setupForm");
 const setupMessage = document.getElementById("setupMessage");
-const subscriptionExpiresOn = document.getElementById("subscriptionExpiresOn");
+
 
 function setSetupMessage(message, isError = false) {
   setupMessage.textContent = message;
@@ -21,13 +21,6 @@ function setFacilityTypes(types = []) {
 
 function getFacilityTypes() {
   return Array.from(document.querySelectorAll('input[name="facilityTypes"]:checked')).map((input) => input.value);
-}
-
-function addSubscriptionDays(days) {
-  const baseValue = subscriptionExpiresOn.value || new Date().toISOString().slice(0, 10);
-  const base = new Date(`${baseValue}T12:00:00`);
-  base.setDate(base.getDate() + Number(days));
-  subscriptionExpiresOn.value = base.toISOString().slice(0, 10);
 }
 
 async function initializeSetup() {
@@ -52,28 +45,22 @@ async function initializeSetup() {
     setFieldValue("phone", settings.phone);
     setFieldValue("email", settings.email);
     setFieldValue("registrationNo", settings.registrationNo);
-    subscriptionExpiresOn.min = subscription.today;
-    subscriptionExpiresOn.value = subscription.expiresOn || "";
+    document.getElementById('setupLicence').textContent = subscription.plan==='forever_free' ? 'Forever Free · ₹1 per registration · Check in by '+subscription.checkBy : (subscription.plan || '').toUpperCase()+' · Valid through '+subscription.expiresOn;
   } catch (error) {
     setSetupMessage(error.message || "Unable to load the secure setup details.", true);
   }
 }
 
-document.querySelectorAll("[data-subscription-days]").forEach((button) => {
-  button.addEventListener("click", () => addSubscriptionDays(button.dataset.subscriptionDays));
-});
 
 setupForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const submitButton = setupForm.querySelector("button[type='submit']");
   const facilityTypes = getFacilityTypes();
-  const expiresOn = subscriptionExpiresOn.value;
   if (!setupForm.reportValidity()) return;
   if (facilityTypes.length === 0) return setSetupMessage("Select at least one facility type.", true);
-  if (!expiresOn) return setSetupMessage("Choose the subscription expiry date.", true);
 
   submitButton.disabled = true;
-  setSetupMessage("Saving your facility and subscription settings...");
+  setSetupMessage("Saving your facility settings...");
   try {
     const settings = await API.request("/api/settings/business", {
       method: "PATCH",
@@ -84,12 +71,9 @@ setupForm.addEventListener("submit", async (event) => {
         completeSetup: true,
       }),
     });
-    const subscription = await API.request("/api/settings/subscription", {
-      method: "PATCH", body: JSON.stringify({ expiresOn }),
-    });
     setBusinessName(settings.businessName);
     localStorage.removeItem("labSetupRequired");
-    if (subscription.active) localStorage.removeItem("labSubscriptionExpired");
+    localStorage.removeItem("labSubscriptionExpired");
     window.location.href = getRoleHome(getUser().role, getUser());
   } catch (error) {
     setSetupMessage(error.message || "Unable to save the setup details.", true);

@@ -44,6 +44,7 @@ function createCloudSyncTransport({ endpoint, credential, fetchImpl = globalThis
       // Never acknowledge a snapshot when the server is unavailable or rejects it.
       if (!response.ok) {
         const error = new Error(`Cloud sync failed with HTTP ${response.status}`);
+        error.status = response.status;
         if (response.status === 410) error.expiredOrRevoked = true;
         if (response.status === 409 && typeof response.json === 'function') {
           try {
@@ -89,7 +90,10 @@ function createCloudSyncTransport({ endpoint, credential, fetchImpl = globalThis
     receiveCollectionRequest: () => send('GET', undefined, url, true), pushCollectionRequest: (item) => send('PUT', item, url, true),
     acknowledgeCollectionRequest: (receipt) => send('POST', receipt, url, true), readCollectionAssignees: () => send('GET', undefined, url, true),
     receiveStaff: () => send('GET', undefined, url, true), acknowledgeStaff: (receipt) => send('POST', receipt),
-    enroll: () => send('PUT', {}), revoke: (token) => send('POST', { token }) };
+    submitTransfer: (request) => send('POST', request, new URL(url.pathname + '/registration-payment',url), true),
+    checkLicense: (request) => send('POST', request, url, true),
+    enroll: (readLink = false, details = {}) => send('PUT', details, url, readLink),
+    revoke: (token) => send('POST', { token }) };
 }
 
 module.exports = { createCloudSyncTransport };

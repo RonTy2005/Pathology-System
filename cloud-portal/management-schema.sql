@@ -32,6 +32,21 @@ CREATE TABLE IF NOT EXISTS management_accounts (
   CHECK ((role = 'owner' AND lab_id IS NULL) OR (role <> 'owner' AND lab_id IS NOT NULL))
 );
 
+-- Keep the account ID for historical bills and audit entries even when the
+-- login is erased. Lab managers and installation sync cannot undo owner locks.
+CREATE TABLE IF NOT EXISTS management_account_restrictions (
+  account_id INTEGER PRIMARY KEY REFERENCES management_accounts(id),
+  state TEXT NOT NULL CHECK (state IN ('disabled','deleted')),
+  changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- The inbox contains only newly requested logins. Existing inactive users
+-- must never be mistaken for new approval requests.
+CREATE TABLE IF NOT EXISTS management_pending_approvals (
+  account_id INTEGER PRIMARY KEY REFERENCES management_accounts(id) ON DELETE CASCADE,
+  requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS management_licenses (
   license_id TEXT PRIMARY KEY,
   lab_id TEXT NOT NULL UNIQUE REFERENCES management_labs(lab_id),
@@ -187,3 +202,80 @@ CREATE TABLE IF NOT EXISTS management_sync_audit (
   revision INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Reapplying this schema upgrades existing management databases without changing existing licence dates.
+CREATE TABLE IF NOT EXISTS management_license_bindings (
+  lab_id TEXT PRIMARY KEY REFERENCES management_labs(lab_id),
+  plan TEXT CHECK(plan IN ('basic','hybrid','growth','forever_free')),
+  code_hash TEXT,
+  code_expires INTEGER,
+  paired_at INTEGER,
+  last_check_at INTEGER
+);
+
+-- Monthly high-water marks, scoped to the QR installation. Counters carry
+-- no patient identifiers and survive cleanup of the actual online bills.
+CREATE TABLE IF NOT EXISTS management_usage_counts (
+  lab_id TEXT NOT NULL REFERENCES management_labs(lab_id),
+  month TEXT NOT NULL,
+  counter TEXT NOT NULL,
+  registrations INTEGER NOT NULL CHECK(registrations>0),
+  PRIMARY KEY(lab_id,month,counter)
+);
+
+CREATE TABLE IF NOT EXISTS management_usage_payments (
+  payment_id INTEGER PRIMARY KEY REFERENCES management_payments(id)
+);
+
+CREATE TRIGGER IF NOT EXISTS management_meter_online_visit
+AFTER INSERT ON management_collector_bookings
+WHEN EXISTS (SELECT 1 FROM management_license_bindings WHERE lab_id=NEW.lab_id AND plan='forever_free' AND paired_at IS NOT NULL)
+BEGIN
+  INSERT INTO management_usage_counts(lab_id,month,counter,registrations)
+  VALUES (NEW.lab_id,strftime('%Y-%m',NEW.created_at/1000,'unixepoch','+330 minutes'),'online',1)
+  ON CONFLICT(lab_id,month,counter) DO UPDATE SET registrations=registrations+1;
+END;
+
+CREATE VIEW IF NOT EXISTS management_usage_months AS
+SELECT lab_id,month,SUM(CASE WHEN counter='online' THEN 0 ELSE registrations END) AS local_count,
+  SUM(CASE WHEN counter='online' THEN registrations ELSE 0 END) AS online_count,
+  SUM(registrations)*100 AS charge_paise
+FROM management_usage_counts GROUP BY lab_id,month;
+
+CREATE TABLE IF NOT EXISTS management_transfer_settings (
+  id INTEGER PRIMARY KEY CHECK(id=1), instructions TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS management_transfers (
+  id INTEGER PRIMARY KEY, lab_id TEXT NOT NULL REFERENCES management_labs(lab_id),
+  amount_paise INTEGER NOT NULL CHECK(amount_paise>0), paid_on TEXT NOT NULL,
+  method TEXT NOT NULL CHECK(method IN ('UPI','Bank transfer')),
+  reference TEXT NOT NULL COLLATE NOCASE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','rejected')),
+  submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_by INTEGER REFERENCES management_accounts(id),
+  reviewed_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS transfer_reference ON management_transfers(reference) WHERE status!='rejected';
+CREATE INDEX IF NOT EXISTS lab_transfers ON management_transfers(lab_id,status,id);
+CREATE TRIGGER IF NOT EXISTS confirm_usage_transfer AFTER UPDATE OF status ON management_transfers
+WHEN OLD.status='pending' AND NEW.status='confirmed'
+BEGIN
+  INSERT INTO management_payments(lab_id,amount_paise,paid_on,method,reference,recorded_by)
+    VALUES (NEW.lab_id,NEW.amount_paise,NEW.paid_on,NEW.method,NEW.reference,NEW.reviewed_by);
+  INSERT INTO management_usage_payments(payment_id) VALUES (last_insert_rowid());
+END;
+
+-- Full audit trail of licence issues, reissues, pairings, resets, blocks and restores.
+CREATE TABLE IF NOT EXISTS management_license_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lab_id TEXT NOT NULL REFERENCES management_labs(lab_id),
+  license_id TEXT,
+  plan TEXT,
+  issued_on TEXT,
+  expires_on TEXT,
+  status TEXT,
+  event TEXT NOT NULL,
+  note TEXT,
+  actor_id INTEGER REFERENCES management_accounts(id),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS management_license_history_lab ON management_license_history(lab_id, id DESC);

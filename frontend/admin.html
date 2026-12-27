@@ -32,6 +32,7 @@
           <a href="#window-full-financial-report">Full Financial Report</a>
           <a href="#window-financial-reports">Commission Reports</a>
           <a href="#window-expense-reports">Expense Reports</a>
+          <a href="#window-registration-payments">Licence &amp; payments</a>
           <a href="#window-daily-accounts-log">Daily Accounts Log</a>
           <a href="#window-due-reports-audit">Check Due Reports</a>
         </div></details>
@@ -139,11 +140,12 @@
               </div>
               <p class="helper">These details identify this facility on bills, reports, ID cards, and throughout the app.</p>
               <section class="letterhead-settings">
-                <div class="section-title"><div><h3>Online IDs</h3><span>Control access to this lab's online portal</span></div></div>
+                <div class="section-title"><div><h3>Online IDs</h3><span>This lab links to the website automatically when it connects to the QR portal.</span></div></div>
                 <label><input id="onlineIdsEnabled" type="checkbox" /> Allow online IDs</label>
                 <p class="helper">When turned off, this lab's collector, associate and online administrator accounts cannot sign in, and current online sessions are signed out. The change takes effect after cloud synchronization.</p>
                 <button id="saveOnlineIds" type="button" class="secondary-btn">Save online ID setting</button>
                 <p id="onlineIdsMessage" class="message" aria-live="polite"></p>
+                <p id="activationStatus" class="helper" aria-live="polite"></p>
               </section>
               <section class="letterhead-settings">
                 <div class="section-title"><div><h3>Home collection</h3><span>Default collection fee for this lab</span></div></div>
@@ -193,30 +195,13 @@
                 <div class="section-title">
                   <div>
                     <h3 style="color: #92400e;">Subscription access</h3>
-                    <span>Only the Super Admin can set or renew the date that keeps this installation active.</span>
+                    <span>The licence provider manages your plan, expiry and renewals.</span>
                   </div>
                 </div>
                 <div id="adminSubscriptionStatus" class="metric-card" style="padding: 14px; background: #fff; border-color: #fde68a;">
                   <strong>Loading subscription status…</strong>
                 </div>
-                <div class="form-grid">
-                  <label class="field">
-                    <span>Valid through</span>
-                    <input id="subscriptionExpiresOnAdmin" type="date" required />
-                  </label>
-                  <div class="field">
-                    <span>Quick renewal</span>
-                    <div class="actions-row">
-                      <button class="secondary-btn" type="button" data-admin-subscription-days="30">+30 days</button>
-                      <button class="secondary-btn" type="button" data-admin-subscription-days="90">+3 months</button>
-                      <button class="secondary-btn" type="button" data-admin-subscription-days="365">+1 year</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="actions-row">
-                  <button id="saveSubscriptionBtn" class="primary-btn" type="button">Save subscription date</button>
-                </div>
-                <p id="subscriptionSettingsMessage" class="message"></p>
+                <a href="subscription.html">View installation and check licence</a>
               </section>
               <div class="letterhead-settings business-logo-settings">
                 <div class="section-title">
@@ -496,6 +481,10 @@
                     <input id="employeeSearch" type="search" placeholder="Name, username, employee ID, or role" autocomplete="off" />
                   </label>
                   <button class="secondary-btn" id="refreshUsersBtn" type="button">Refresh</button>
+                </div>
+                <div id="pendingCollectorAccess" hidden>
+                  <p class="helper" aria-live="polite"></p>
+                  <button class="secondary-btn" type="button" id="retryCollectorAccess">Retry sync</button>
                 </div>
                 <div id="userList" class="list" aria-live="polite">
                   <div class="list-item empty-state">Loading employees...</div>
@@ -1062,6 +1051,29 @@
               <div id="expenseReportSummaryCards" class="stats-grid" style="display: none;"></div>
               <div id="expenseReportList" class="list"></div>
             </div>
+          </section>
+
+          <section class="panel task-window" id="window-registration-payments" hidden>
+            <div class="section-head">
+              <h2>Licence &amp; payments</h2>
+              <button class="secondary-btn" type="button" id="refreshRegistrationFees">Check licence &amp; payments</button>
+              <button class="ghost-btn window-close" data-close-window="#window-registration-payments" type="button">Close</button>
+            </div>
+            <p role="status" id="registrationFeeMessage"></p>
+            <div id="licenceOverview" class="stack" style="margin-bottom:16px"></div>
+            <div id="registrationStatement" class="stack"></div>
+            <form id="registrationTransfer" class="stack" hidden>
+              <h3>Mark payment as paid</h3>
+              <p>Pay separately by UPI or bank transfer, then mark it paid below. The LabShield owner will receive a notification to verify and confirm receipt.</p>
+              <p id="registrationInstructions" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
+              <div class="form-grid">
+                <label>Amount paid (₹)<input name="amount" type="number" min="0.01" step="0.01" required></label>
+                <label>Payment method<select name="method"><option>UPI</option><option>Bank transfer</option></select></label>
+                <label>Payment date<input name="paidOn" type="date" required></label>
+                <label>Transaction reference or UTR<input name="reference" minlength="4" maxlength="80" autocomplete="off" required></label>
+              </div>
+              <button type="submit" class="primary-btn">Mark as paid</button>
+            </form>
           </section>
 
           <section class="panel task-window" id="window-daily-accounts-log" hidden>

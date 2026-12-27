@@ -23,6 +23,12 @@ export async function putBillProfile(request,env,labId) {
   ]);
   const profile=Object.fromEntries(fields.map(k=>[k,value[k]]));profile.businessLogoDataUrl=logo;profile.supportsOnlinePortalToken=value.supportsOnlinePortalToken===true;
   await env.REPORTS.put(key(labId),JSON.stringify(profile),{httpMetadata:{contentType:'application/json'}});
+  // Replace only the initial installation ID. A name chosen by the owner stays intact.
+  const name = value.businessName.trim();
+  if (name !== 'Your Diagnostic Centre') {
+    await env.DB.prepare('UPDATE management_labs SET display_name=? WHERE lab_id=? AND display_name=lab_id')
+      .bind(name.slice(0,150),labId).run();
+  }
   if (value.onlineIdsEnabled===true) await env.DB.prepare('UPDATE management_labs SET online_ids_enabled=1 WHERE lab_id=?').bind(labId).run();
   return reply(200,{saved:true});
 }

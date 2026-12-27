@@ -14249,6 +14249,24 @@ async function initializeDatabase() {
   await applyOneTimeMigration('standard-cbc-esr-entry-v1', addStandardCbcEsrEntry);
   await applyOneTimeMigration('daily-sputum-afb-v1', addDailySputumAfbTests);
   await applyOneTimeMigration('sputum-culture-tests-v1', addSputumCultureTests);
+  await applyOneTimeMigration('stool-pus-routine-v1', async () => {
+    const { profiles, routineProfile } = require('../services/routineExaminations');
+    const tests = await all('SELECT name, code FROM tests');
+    for (const profile of profiles) {
+      const { specimen, code } = profile;
+      const name = specimen + ' RE (Routine Examination)';
+      const names = tests.filter(test => routineProfile(test) === profile).map(test => test.name.toLowerCase());
+      if (!names.length) {
+        if (tests.some(test => String(test.code).toUpperCase() === code)) continue;
+        await run(`INSERT INTO tests(name, code, sample_type, category, price, active, created_at)
+          VALUES (?, ?, ?, 'Microbiology', 0, 1, ?)`, [name, code, specimen, buildNow()]);
+        names.push(name.toLowerCase());
+      }
+      await ensureBlankReportFormatConfiguration({ all, get, run, transaction }, {
+        names, schemaName: name, sampleType: specimen,
+      });
+    }
+  });
   await applyOneTimeMigration('pus-culture-test-v1', async () => {
     const cultures = require('../../frontend/scripts/urineCulture');
     const tests = await all('SELECT name, code FROM tests');

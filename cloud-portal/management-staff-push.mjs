@@ -39,6 +39,9 @@ export async function pushStaffAccount(request,env,labId) {
   const linked=await env.DB.prepare("SELECT id,sync_revision,sync_status,sync_hash FROM management_accounts WHERE lab_id=? AND source_user_key=? AND role IN ('staff','lab_admin')").bind(labId,input.sourceUserKey).first();
   const named=await env.DB.prepare('SELECT id FROM management_accounts WHERE username=? COLLATE NOCASE').bind(desired.username).first();
   if (named && (!linked || named.id!==linked.id)) return reply(409,{message:'Username is already in use',code:'username_conflict'});
+  if (linked && await env.DB.prepare('SELECT 1 FROM management_account_restrictions WHERE account_id=? UNION ALL SELECT 1 FROM management_pending_approvals WHERE account_id=?').bind(linked.id,linked.id).first()) {
+    return reply(409,{message:'Online access restricted by the platform owner',code:'revision_conflict'});
+  }
   if (linked && linked.sync_hash===desiredHash) return reply(200,{synced:true,revision:linked.sync_revision});
   if ((!linked && input.baseRevision!==0) || (linked && (input.baseRevision!==linked.sync_revision || linked.sync_status!=='applied'))) return reply(409,{message:'Account has conflicting changes',code:'revision_conflict'});
   const cloudRole=['superadmin','admin'].includes(desired.role)?'lab_admin':'staff';

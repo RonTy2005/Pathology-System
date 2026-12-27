@@ -1785,8 +1785,8 @@ visitRouter.get(
       const testId = Number(req.params.testId);
       if (!Number.isInteger(testId) || testId <= 0) return res.status(400).json({ message: "A valid catalogue test is required" });
       const test = await get('SELECT name FROM tests WHERE id = ?', [testId]);
-      if (!test || (!urineCulture.matchesCombined(test) && !['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'].includes(normalizeParameterName(test.name)))) {
-        return res.status(404).json({ message: 'Urine routine test not found' });
+      if (!test || (!require('../services/routineExaminations').routineProfile(test) && !urineCulture.matchesCombined(test) && !['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'].includes(normalizeParameterName(test.name)))) {
+        return res.status(404).json({ message: 'Routine examination not found' });
       }
       const rows = await all(`SELECT r.parameter_name, r.value, MAX(r.id) AS latest_id FROM results r
         JOIN visit_tests vt ON vt.id = r.visit_test_id

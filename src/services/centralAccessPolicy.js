@@ -1,6 +1,6 @@
 // Central website authorization rules. Callers must authenticate the account
 // first and load lab/case ownership from trusted server-side records.
-const OWNER_ACTIONS = new Set(['manage_labs', 'manage_licenses', 'manage_payments', 'manage_users', 'view_cloud_case', 'delete_cloud_case']);
+const OWNER_ACTIONS = new Set(['manage_labs', 'manage_licenses', 'manage_payments', 'manage_users']);
 const LAB_ADMIN_ACTIONS = new Set(['view_lab_cases', 'view_cloud_case']);
 const AGENT_ACTIONS = new Set(['view_assigned_cases', 'view_cloud_case']);
 

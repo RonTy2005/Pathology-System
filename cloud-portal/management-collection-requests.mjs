@@ -20,10 +20,10 @@ const responseRow=row=>({requestId:row.request_id,assigneeId:row.assignee_id,pat
 export async function handleCollectionRequests(request,env,now=Date.now()) {
   const actor=await accountForRequest(request,env,now);if(!actor)return reply(401,{message:'Sign in required'});
   let permissions=[];try{permissions=JSON.parse(actor.permissions_json);}catch{}
-  const manager=actor.role==='owner' || (['lab_admin','staff'].includes(actor.role) && Array.isArray(permissions) && permissions.includes('assign_collection_cases'));
+  const manager=(['lab_admin','staff'].includes(actor.role) && Array.isArray(permissions) && permissions.includes('assign_collection_cases'));
   const assignee=['agent','associate'].includes(actor.role);
   if(!manager && !assignee)return reply(403,{message:'Collection access required'});
-  const labId=actor.role==='owner'?new URL(request.url).searchParams.get('labId'):actor.lab_id;
+  const labId=actor.lab_id;
   if(!LAB.test(labId||''))return reply(400,{message:'Select a lab'});
   if(request.method==='GET') {
     const requestId=new URL(request.url).searchParams.get('requestId');
@@ -75,8 +75,8 @@ export async function cleanupCollectionRequests(env,now=Date.now()) {
 export async function readCollectionAssignees(request,env,now=Date.now()) {
   const actor=await accountForRequest(request,env,now);if(!actor)return reply(401,{message:'Sign in required'});
   let permissions=[];try{permissions=JSON.parse(actor.permissions_json);}catch{}
-  if(actor.role!=='owner' && (!['lab_admin','staff'].includes(actor.role) || !Array.isArray(permissions) || !permissions.includes('assign_collection_cases')))return reply(403,{message:'Assignment permission required'});
-  const labId=actor.role==='owner'?new URL(request.url).searchParams.get('labId'):actor.lab_id;
+  if((!['lab_admin','staff'].includes(actor.role) || !Array.isArray(permissions) || !permissions.includes('assign_collection_cases')))return reply(403,{message:'Assignment permission required'});
+  const labId=actor.lab_id;
   if(!LAB.test(labId||''))return reply(400,{message:'Select a lab'});
   const {results=[]}=await env.DB.prepare("SELECT id,username,full_name,role FROM management_accounts WHERE lab_id=? AND active=1 AND role IN ('agent','associate') ORDER BY COALESCE(full_name,username) COLLATE NOCASE LIMIT 500").bind(labId).all();
   return reply(200,{assignees:results.map(item=>({id:item.id,name:item.full_name||item.username,username:item.username,role:item.role}))});

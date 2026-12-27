@@ -1,5 +1,7 @@
+import { readRegistrationBilling, submitTransfer } from './registration-billing.mjs';
+import { checkInstallation } from './licensing.mjs';
 import { snapshotDeadline } from './retention.mjs';
-import { handleManagementAuth, cleanupManagementAuth } from './management-auth.mjs';
+import { accountForRequest, handleManagementAuth, cleanupManagementAuth, readSmallJson } from './management-auth.mjs';
 import { publishMonitoring, readMonitoring } from './management-monitoring.mjs';
 import { handleAccounts } from './management-accounts.mjs';
 import { handleOwnerManagement } from './management-owner.mjs';
@@ -137,6 +139,12 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/management/')) {
       if (env.MANAGEMENT_ENABLED !== '1') return reply(503, { message: 'Staff sign-in is not available yet.' });
+      if (['POST','PATCH','PUT','DELETE'].includes(request.method) && url.pathname!=='/api/management/session') {
+        const actor=await accountForRequest(request,env);
+        if (actor?.plan==='forever_free' && (await readRegistrationBilling(env,actor.lab_id)).overduePaise>0) {
+          return reply(423,{message:'Registration fees are overdue. Only viewing existing records is available.'});
+        }
+      }
       if (url.pathname === '/api/management/monitoring' && request.method === 'GET') return readMonitoring(request, env);
       if (url.pathname === '/api/management/cases' && request.method === 'GET') return readCases(request, env);
       if (url.pathname === '/api/management/collection-requests') return handleCollectionRequests(request,env);
@@ -145,7 +153,7 @@ export default {
       if (url.pathname === '/api/management/bill-profile' && request.method === 'GET') return getBillProfile(request, env);
       if (url.pathname === '/api/management/collector-bookings') return handleCollectorBookings(request, env);
       if (url.pathname === '/api/management/accounts') return handleAccounts(request, env);
-      if (['/api/management/labs','/api/management/licenses','/api/management/payments'].includes(url.pathname)) return handleOwnerManagement(request, env);
+      if (['/api/management/labs','/api/management/licenses','/api/management/license-history','/api/management/pairing','/api/management/payments'].includes(url.pathname)) return handleOwnerManagement(request, env);
       return handleManagementAuth(request, env);
     }
     const collectionSync=url.pathname.match(/^\/internal\/collection-requests\/(lab_[a-f0-9]{32})$/);
@@ -220,6 +228,18 @@ export default {
       if (!await authorized(request, env, monitoring[1])) return reply(403, { message: 'Forbidden' });
       return publishMonitoring(request, env, monitoring[1]);
     }
+    const licence = url.pathname.match(/^\/internal\/labs\/(lab_[a-f0-9]{32})\/(license|registration-payment)$/);
+    if (licence && request.method === 'POST') {
+      if (env.MANAGEMENT_ENABLED !== '1') return reply(503, {});
+      if (!await authorized(request, env, licence[1])) return reply(403, {});
+      if(licence[2]==='registration-payment'){
+        let data;
+        try { data=await readSmallJson(request); } catch { return reply(400,{}); }
+        const status=await submitTransfer(env,licence[1],data);
+        return reply(status,{submitted:status===201});
+      }
+      return checkInstallation(request,env,licence[1]);
+    }
     const registration = url.pathname.match(/^\/internal\/labs\/(lab_[a-f0-9]{32})$/);
     if (registration && request.method === 'PUT') {
       // Enrollment is public so an installation can bootstrap without shipping
@@ -237,6 +257,32 @@ export default {
       const credentialHash = await digest(offered);
       await env.DB.prepare('INSERT OR IGNORE INTO portal_labs (lab_id, credential_hash) VALUES (?, ?)').bind(labId, credentialHash).run();
       if (!await authorized(request, env, labId)) return reply(409, { message: 'Lab identity unavailable' });
+      // Only the verified QR installation can create its own tenant. Use its
+      // ID as a placeholder until the first bill profile supplies a name.
+      if (env.MANAGEMENT_ENABLED === '1') {
+        try {
+          let name = labId, requiresPairing = false;
+          try {
+            const data = await readSmallJson(request);
+            requiresPairing = data?.requiresPairing === true;
+            if (typeof data?.name === 'string' && data.name.trim() && data.name.trim() !== 'Your Diagnostic Centre') {
+              name = data.name.trim().slice(0,150);
+            }
+          } catch { /* Legacy QR clients send an empty request. */ }
+          await env.DB.prepare(`INSERT INTO management_labs (lab_id, display_name, online_ids_enabled)
+            VALUES (?, ?, 0) ON CONFLICT(lab_id) DO NOTHING`).bind(labId, name).run();
+          if (requiresPairing) {
+            // An upgraded installation needs a licence even when its online
+            // accounts predate pairing. Re-enrollment preserves existing grants.
+            await env.DB.prepare('INSERT OR IGNORE INTO management_license_bindings(lab_id) VALUES (?)').bind(labId).run();
+          }
+          const lab = await env.DB.prepare('SELECT active FROM management_labs WHERE lab_id = ?').bind(labId).first();
+          return reply(200, { ok: true, linked: !!lab, active: lab?.active === 1 });
+        } catch {
+          // A management outage must not prevent QR uploads. The app retries.
+          console.warn('Website lab linking unavailable during QR enrollment');
+        }
+      }
       return reply(200, { ok: true });
     }
     const revocation = url.pathname.match(/^\/internal\/revoke\/([a-z0-9][a-z0-9_-]{0,63})$/);

@@ -19,28 +19,35 @@ async function main() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const win = new BrowserWindow({ show: false, width: 900, height: 700 });
   try {
-    await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
-    const result = await win.webContents.executeJavaScript(`new Promise(resolve => {
-      const holder = document.querySelector('#holder');
-      attachUrineResultSuggestions(holder, { id: 1, name: 'Urine RE' }, true);
-      setTimeout(() => {
-        const fields = holder.querySelectorAll('input');
-        fields[0].focus(); fields[0].dispatchEvent(new Event('focus'));
-        const options = [...holder.querySelectorAll('[data-parameter-row]')][0].querySelectorAll('button');
-        const shown = [...options].map(x => x.textContent);
-        fields[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-        fields[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        const selected = fields[0].value;
-        fields[1].focus(); fields[1].dispatchEvent(new Event('focus'));
-        const other = [...holder.querySelectorAll('[data-parameter-row]')][1];
-        resolve({shown, selected, other:[...other.querySelectorAll('button')].map(x => x.textContent), unchanged:fields[1].value});
-      }, 400);
-    })`);
-    assert.deepEqual(result.shown, ['Light straw', 'Yellow']);
-    assert.equal(result.selected, 'Light straw');
-    assert.deepEqual(result.other, ['Clear']);
-    assert.equal(result.unchanged, '', 'suggestions must not fill an unselected result');
-    console.log('Urine suggestions support separate fields and keyboard selection.');
+    for (const name of ['Urine RE', 'Stool RE', 'Pus RE']) {
+      const test = { id: 1, name };
+      const { getFallbackReportParameters } = require('../src/services/reportSchemaService');
+      const { orderResultEntryParameters } = require('../src/utils/reportFormatter');
+      test.parameters = orderResultEntryParameters({ name, parameters: getFallbackReportParameters(test)
+        .map(p => ({ parameter_name: p.parameterName })) });
+      await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
+      const result = await win.webContents.executeJavaScript(`new Promise(resolve => {
+        const holder = document.querySelector('#holder');
+        attachUrineResultSuggestions(holder, ${JSON.stringify(test)}, true);
+        setTimeout(() => {
+          const fields = holder.querySelectorAll('input');
+          fields[0].focus(); fields[0].dispatchEvent(new Event('focus'));
+          const options = [...holder.querySelectorAll('[data-parameter-row]')][0].querySelectorAll('button');
+          const shown = [...options].map(x => x.textContent);
+          fields[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+          fields[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          const selected = fields[0].value;
+          fields[1].focus(); fields[1].dispatchEvent(new Event('focus'));
+          const other = [...holder.querySelectorAll('[data-parameter-row]')][1];
+          resolve({shown, selected, other:[...other.querySelectorAll('button')].map(x => x.textContent), unchanged:fields[1].value});
+        }, 400);
+      })`);
+      assert.deepEqual(result.shown, ['Light straw', 'Yellow']);
+      assert.equal(result.selected, 'Light straw');
+      assert.deepEqual(result.other, ['Clear']);
+      assert.equal(result.unchanged, '', 'suggestions must not fill an unselected result');
+      console.log(name + ' suggestions support separate fields and keyboard selection.');
+    }
   } finally { win.destroy(); server.close(); app.quit(); }
 }
 main().catch(error => { console.error(error); app.exit(1); });

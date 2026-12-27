@@ -24,6 +24,12 @@ async function bootstrap() {
   await new Promise((resolve,reject)=>{reservation.once('error',reject);reservation.listen(PORT,HOST,resolve);});
   try {
   await initializeDatabase();
+  const portalUrl = process.env.LABSHIELD_CLOUD_SYNC_URL || 'https://labsheild.nexorawebstudios.xyz';
+  const licence = await require('./src/services/installationLicense').createInstallationLicense({
+    ...require('./src/db/helpers'),portalUrl
+  });
+  require('./src/services/subscriptionService').setInstallationLicense(licence);
+  const stopLicenceChecks = licence.start();
   const app = createApp();
   let cloudPilot = null;
 
@@ -72,10 +78,12 @@ async function bootstrap() {
       const { withCloudSnapshotRead } = require('./src/services/cloudSnapshotRead');
       const { getDatabasePath } = require('./src/db/connection');
       const setting = await get('SELECT enabled FROM cloud_management_settings WHERE id=1');
-      const managementFlags = require('./src/services/cloudManagementSettings').resolveCloudManagementFlags(process.env, Number(setting?.enabled) === 1);
-      const portalUrl = process.env.LABSHIELD_CLOUD_SYNC_URL || 'https://labsheild.nexorawebstudios.xyz';
+      const linked = Number(setting?.enabled) === 1;
+      const discoverLabLink = !linked && process.env.LABSHIELD_MANAGEMENT_SYNC === undefined;
+      const managementFlags = require('./src/services/cloudManagementSettings').resolveCloudManagementFlags(process.env, linked || discoverLabLink);
       cloudPilot = await startCloudSyncService({ run, get, all, transaction, portalUrl,
-        ...managementFlags,
+        ...managementFlags, licenseStatus:licence.status,
+        discoverLabLink,
         enableStaffSync: process.env.LABSHIELD_STAFF_SYNC === '1',
         dependencies: { getBillBundle, getReportBundle, getBusinessSettings, buildBillHtml, buildReportHtml, buildImagingTextReportHtml, ...portal },
         readQueue: (work) => withCloudSnapshotRead(getDatabasePath(), work),
@@ -112,6 +120,7 @@ async function bootstrap() {
     httpServer.labLmsDiscovery = discovery;
   });
 
+  httpServer.once("close",stopLicenceChecks);
   const shutdown = () => {
     cloudPilot?.stop();
     httpServer.labLmsDiscovery?.stop?.().finally(() => {

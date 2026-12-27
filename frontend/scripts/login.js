@@ -6,7 +6,7 @@ async function showFirstRunMessage() {
     const response = await fetch("/api/settings/branding");
     if (!response.ok) return;
     await response.json();
-    if (loginNote) loginNote.textContent = "Sign in with your assigned account. The Super Admin manages facility setup and subscription renewal.";
+    if (loginNote) loginNote.textContent = "Sign in with your assigned account. The lab administrator pairs this server on first use.";
   } catch (_error) {
     // Keep the standard sign-in message when facility branding is unavailable.
   }
@@ -19,7 +19,7 @@ if (new URLSearchParams(window.location.search).get("session") === "expired") {
 }
 
 if (new URLSearchParams(window.location.search).get("subscription") === "expired") {
-  showMessage("loginMessage", "The subscription has expired. Please contact the Super Admin.", true);
+  showMessage("loginMessage", "Ask the lab administrator to check the installation licence.", true);
 }
 
 loginForm.addEventListener("submit", async (event) => {

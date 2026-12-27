@@ -96,6 +96,15 @@ userRouter.get('/:id/reveal-password', async (req,res,next) => {
   } catch(error) { next(error); }
 });
 
+userRouter.post('/collector-activation/retry', async (_req, res, next) => {
+  try {
+    const service = staffSyncService();
+    if (!service?.retryCollectorProvision) return res.status(503).json({ message: 'Online activation is unavailable on this server.' });
+    await service.retryCollectorProvision();
+    res.json({ checked: true });
+  } catch (error) { next(error); }
+});
+
 userRouter.get("/", async (_req, res, next) => {
   try {
     const users = await all(
@@ -106,7 +115,15 @@ userRouter.get("/", async (_req, res, next) => {
        WHERE NOT EXISTS (SELECT 1 FROM online_associate_links o WHERE o.audit_user_id=u.id)
        ORDER BY u.created_at DESC`
     );
+    const pending = users.some(user => user.active && user.collector_online_status === 'pending');
+    let activationMessage = '';
+    if (pending) {
+      const settings = await get('SELECT online_ids_enabled FROM business_settings WHERE id=1');
+      activationMessage = Number(settings?.online_ids_enabled) === 0 ? 'Online IDs are off in Business Settings.'
+        : staffSyncService()?.activationMessage?.() ?? 'Cloud activation is unavailable on this server.';
+    }
     res.json({
+      activationMessage,
       users: users.map((user) => ({
         id: user.id,
         username: user.username,

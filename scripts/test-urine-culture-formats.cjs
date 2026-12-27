@@ -47,10 +47,11 @@ test('Urine and sputum C/S save, reopen, switch formats and finalize without mix
   try {
     await initializeDatabase();
     const user = await get("SELECT * FROM users WHERE role='superadmin' LIMIT 1");
-    user.permissions = ['manage_patients', 'manage_billing', 'enter_blood_results', 'finalize_reports', 'view_reports'];
+    user.permissions = ['manage_tests', 'manage_patients', 'manage_billing', 'enter_blood_results', 'finalize_reports', 'view_reports'];
     const app = express();
     app.use(express.json(), (req, res, next) => { req.user = user; next(); });
     app.use('/visits', visitRouter);
+    app.use('/tests', require('../src/routes/testRoutes').testRouter);
     app.use('/patients', patientRouter);
     app.use((err, req, res, next) => res.status(500).json({ message: err.message }));
     server = await new Promise(resolve => {
@@ -60,6 +61,7 @@ test('Urine and sputum C/S save, reopen, switch formats and finalize without mix
       const response = await fetch('http://127.0.0.1:' + server.address().port + url, payload ? {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload)
       } : {});
+      if (url.endsWith('/sample-report') && response.ok) return response.text();
       const result = await response.json();
       assert.equal(response.status, status, result.message);
       return result;
@@ -147,6 +149,32 @@ test('Urine and sputum C/S save, reopen, switch formats and finalize without mix
     const suggestions = await request('/visits/urine-result-suggestions/' + combined.id);
     assert.deepEqual(suggestions.suggestions.colour, ['Routine finding']);
     assert.equal(cs.forTest({ name: 'Sputum AFB (1 day)' }), null);
+    for (const specimen of ['Stool', 'Pus']) {
+      const code = specimen.toUpperCase() + 'RE';
+      const { tests } = await request('/tests?query=' + code + '&resultEntry=1');
+      const panel = tests.find(t => t.code === code);
+      assert.equal(panel.price, 0);
+      assert.equal(cs.forTest(panel), null);
+      assert.deepEqual(panel.parameters.map(p => p.routineSection).filter(Boolean),
+        ['Physical examination', 'Microscopical examination']);
+      const label = 'data-report-content="' + specimen.toLowerCase() + '-routine-examination"';
+      const sample = await request('/tests/' + panel.id + '/sample-report');
+      assert.ok(sample.includes(label), 'Sample ' + specimen);
+      const { visit } = await request('/patients', { name:'Sample', age:32, gender:'Female',
+        createVisit:true, tests:[{ id:panel.id }], paymentMode:'cash' }, 201);
+      const path = '/visits/' + visit.id;
+      const visitTestId = (await request(path)).tests[0].id;
+      await request(path + '/results', { visitTestId, parameters: panel.parameters.map(p => ({
+        parameter_name:p.parameter_name, value:specimen + ' ' + p.parameter_name, include_in_report:p.parameter_name !== 'RBC'
+      })) });
+      const history = await request('/visits/urine-result-suggestions/' + panel.id);
+      assert.deepEqual(history.suggestions.colour, [specimen + ' Colour']);
+      await request(path + '/finalize-report', {});
+      const html = buildReportHtml(await getReportBundle(visit.id));
+      assert.ok(html.includes(label) && html.includes(specimen + ' Colour') && html.includes(specimen + ' Pus Cells'));
+      assert.ok(!html.includes(specimen + ' RBC') && !html.includes('>RBC</td>'));
+      assert.ok(html.includes('REPORT ON EXAMINATION OF ' + specimen.toUpperCase()));
+    }
     for (const code of ['PUSCS', 'STOOLCULTURE']) {
       const test = await get('SELECT * FROM tests WHERE code=?', [code]);
       const profile = cs.forTest(test);

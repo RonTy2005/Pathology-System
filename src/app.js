@@ -40,6 +40,8 @@ function createApp() {
     res.json({ ok: true, service: "lab-lms" });
   });
 
+  const licence = require('./services/subscriptionService').getInstallationLicense();
+  if (licence) app.use('/api',require('./services/installationLicense').licenseGate(licence));
   app.use("/api/auth", authRouter);
   app.use("/api/settings", settingsRouter);
   app.use("/api/patient-reports", requireActiveSubscription, patientPortalRouter);

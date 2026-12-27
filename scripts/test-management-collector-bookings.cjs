@@ -38,6 +38,8 @@ test('collector bills use lab prices, preserve fee and payment, and cannot be du
     assert.equal((await call(1,'POST',body,'https://other.test')).status,403);
     assert.equal((await call(1,'POST',{...body,items:[{testKey:'cbc',pricePaise:1}]})).status,400);
     assert.equal((await call(1,'POST',{...body,catalogueRevision:2})).status,409);
+    await run("INSERT INTO management_licenses(license_id,lab_id,issued_on,expires_on,status) VALUES('free-test',?,'2020-01-01','9999-12-31','active')",[labA]);
+    await run("INSERT INTO management_license_bindings(lab_id,plan,paired_at,last_check_at) VALUES(?,'forever_free',?,?)",[labA,Date.now(),Date.now()]);
     const created=await call(1,'POST',body);
     assert.equal(created.status,201);
     const bill=await created.json();
@@ -53,6 +55,8 @@ test('collector bills use lab prices, preserve fee and payment, and cannot be du
     assert.equal((await recover(1,'invalid')).status,400);
     const retry=await call(1,'POST',body);assert.equal(retry.status,200);assert.equal((await retry.json()).patientPortalToken,bill.patientPortalToken);
     assert.equal((await call(1,'POST',{...body,amountPaidPaise:0})).status,409);
+    assert.equal((await first('SELECT online_count FROM management_usage_months WHERE lab_id=?',[labA])).online_count,1);
+    assert.equal(await first('SELECT online_count FROM management_usage_months WHERE lab_id=?',[labB]),null);
     assert.equal((await (await call(2,'GET')).json()).bookings.length,0);
     assert.equal((await (await call(1,'GET')).json()).bookings.length,1);
     assert.equal((await first('SELECT count(*) AS n FROM management_collector_bookings')).n,1);
@@ -77,6 +81,14 @@ test('collector bills use lab prices, preserve fee and payment, and cannot be du
     await run("INSERT INTO management_accounts(id,username,password_hash,role,lab_id,permissions_json) VALUES (5,'partner1','unused','associate',?,'[\"manage_patients\",\"manage_billing\"]')",[labA]);
     await run('INSERT INTO management_sessions VALUES (?,?,?,?)',[sha(token(5)),5,Date.now()+60000,Date.now()]);
     await run("INSERT INTO management_collector_links VALUES (?,5,'partner-key',1)",[labA]);
+    const direct=await call(5,'POST',{...body,bookingId:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',
+      patient:{...body.patient,name:'Direct patient'},collectionFeePaise:0});
+    assert.equal(direct.status,201);
+    const directBill=await direct.json();
+    assert.equal(directBill.patient.name,'Direct patient');
+    assert.equal(directBill.associateKey,'partner-key');
+    assert.equal(directBill.collectionRequestId,undefined);
+    assert.equal(directBill.collectionFeePaise,0);
     const partnerRequest='77777777-7777-4777-8777-777777777777';
     await run("INSERT INTO management_collection_requests(request_id,lab_id,assignee_id,patient_json,request_hash,status,local_patient_code,local_sync_status,created_at,expires_at) VALUES (?,?,?,?,?,'accepted','PAT-PARTNER','applied',?,?)",[partnerRequest,labA,5,JSON.stringify(body.patient),'hash',Date.now(),Date.now()+60000]);
     const partnerBody={...body,bookingId:'88888888-8888-4888-8888-888888888888',collectionRequestId:partnerRequest,collectionFeePaise:0};
@@ -94,7 +106,10 @@ test('collector bills use lab prices, preserve fee and payment, and cannot be du
     const { collectionFeePaise: _fee, ...defaultFeeBody } = body;
     defaultFeeBody.bookingId='22222222-2222-4222-8222-222222222222';
     assert.equal((await call(1,'POST',defaultFeeBody)).status,400,'collector must enter the collection fee for the visit');
+    const charges=await first("SELECT sum(charge_paise) AS total FROM management_usage_months WHERE lab_id=?",[labA]);
+    assert.ok(charges.total>=300);
     await cleanupCollectorBookings(env,Date.now()+91*24*60*60*1000);
     assert.equal((await first('SELECT count(*) AS n FROM management_collector_bookings')).n,0);
+    assert.deepEqual(await first('SELECT sum(charge_paise) AS total FROM management_usage_months WHERE lab_id=?',[labA]),charges);
   } finally { await new Promise(resolve=>db.close(resolve)); }
 });

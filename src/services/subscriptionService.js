@@ -48,7 +48,12 @@ function buildSubscriptionStatus(expiresOn) {
   };
 }
 
+let installation = null;
+function setInstallationLicense(value) { installation = value; }
+function getInstallationLicense() { return installation; }
+
 async function getSubscriptionStatus() {
+  if (installation) return installation.status();
   const settings = await get(
     `SELECT subscription_expires_on, subscription_updated_at
      FROM business_settings
@@ -61,6 +66,7 @@ async function getSubscriptionStatus() {
 }
 
 async function updateSubscriptionExpiry(expiresOn, userId) {
+  if (installation) throw Object.assign(new Error('Only the platform owner can change this licence.'),{statusCode:403});
   const normalizedExpiry = normalizeExpiryDate(expiresOn);
   const today = getTodayInSubscriptionTimeZone();
   if (!normalizedExpiry || normalizedExpiry < today) {
@@ -80,6 +86,7 @@ async function updateSubscriptionExpiry(expiresOn, userId) {
 }
 
 module.exports = {
+  setInstallationLicense, getInstallationLicense,
   getTodayInSubscriptionTimeZone,
   normalizeExpiryDate,
   buildSubscriptionStatus,

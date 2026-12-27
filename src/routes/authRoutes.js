@@ -24,7 +24,7 @@ authRouter.post("/login", async (req, res, next) => {
     const subscription = await getSubscriptionStatus();
     if (!subscription.active && user.role !== ROLES.SUPERADMIN) {
       return res.status(423).json({
-        message: "This application subscription has expired. Please contact the Super Admin to renew it.",
+        message: subscription.managed ? (subscription.status==='blocked' ? 'The licence provider has blocked this lab.' : 'Ask the lab administrator to activate the licence.') : "This application subscription has expired. Please contact the Super Admin to renew it.",
         code: "SUBSCRIPTION_EXPIRED",
       });
     }
@@ -51,7 +51,7 @@ authRouter.post("/login", async (req, res, next) => {
     });
 
     const session = await getSession(token);
-    const setupRequired = user.role === ROLES.SUPERADMIN && !(await isBusinessSetupComplete());
+    const setupRequired = (!subscription.managed || subscription.active) && user.role === ROLES.SUPERADMIN && !(await isBusinessSetupComplete());
 
     res.json({
       token,

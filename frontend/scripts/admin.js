@@ -102,9 +102,7 @@ const reportDoctorSignatureBrightnessValue = document.getElementById("reportDoct
 const reportDoctorSignatureContrastValue = document.getElementById("reportDoctorSignatureContrastValue");
 const resetReportDoctorSignatureAdjustmentsBtn = document.getElementById("resetReportDoctorSignatureAdjustmentsBtn");
 const removeReportDoctorSignatureBtn = document.getElementById("removeReportDoctorSignatureBtn");
-const subscriptionExpiresOnAdmin = document.getElementById("subscriptionExpiresOnAdmin");
 const adminSubscriptionStatus = document.getElementById("adminSubscriptionStatus");
-const saveSubscriptionBtn = document.getElementById("saveSubscriptionBtn");
 
 const editingDoctorId = document.getElementById("editingDoctorId");
 const doctorNameInput = document.getElementById("doctorName");
@@ -280,9 +278,9 @@ let reportDoctorsDraft = [];
 let activeReportDoctorIndex = 0;
 let reportDoctorEditorBusy = false;
 let reportDoctorPdfJsPromise = null;
-let currentSubscriptionStatus = null;
 
 const ADMIN_ONLY_WINDOWS = new Set([
+  "#window-registration-payments",
   "#window-report-doctor-signature",
   "#window-employee-management",
   "#window-id-card-studio",
@@ -319,54 +317,11 @@ function formatSubscriptionDate(value) {
 }
 
 function renderAdminSubscriptionStatus(subscription) {
-  currentSubscriptionStatus = subscription;
-  if (subscriptionExpiresOnAdmin) {
-    subscriptionExpiresOnAdmin.min = subscription.today || "";
-    subscriptionExpiresOnAdmin.value = subscription.expiresOn || "";
-  }
-  if (!adminSubscriptionStatus) return;
-
-  if (subscription.active) {
-    adminSubscriptionStatus.style.background = "#f0fdf4";
-    adminSubscriptionStatus.style.borderColor = "#bbf7d0";
-    adminSubscriptionStatus.innerHTML = `<strong style="color:#047857">Subscription active</strong><div class="helper" style="margin-top:4px;">Valid through ${formatSubscriptionDate(subscription.expiresOn)}${subscription.daysRemaining === 0 ? " — expires today" : ` — ${subscription.daysRemaining} day(s) remaining`}</div>`;
-  } else {
-    adminSubscriptionStatus.style.background = "#fff";
-    adminSubscriptionStatus.style.borderColor = "#fde68a";
-    adminSubscriptionStatus.innerHTML = `<strong style="color:#92400e">Subscription needs renewal</strong><div class="helper" style="margin-top:4px;">${subscription.expiresOn ? `Expired on ${formatSubscriptionDate(subscription.expiresOn)}.` : "No subscription date has been set."} Save a new date after payment is confirmed.</div>`;
-  }
-}
-
-function addAdminSubscriptionDays(days) {
-  const base = subscriptionExpiresOnAdmin?.value
-    || currentSubscriptionStatus?.expiresOn
-    || currentSubscriptionStatus?.today
-    || new Date().toISOString().slice(0, 10);
-  const date = new Date(`${base}T12:00:00`);
-  date.setDate(date.getDate() + Number(days));
-  if (subscriptionExpiresOnAdmin) subscriptionExpiresOnAdmin.value = date.toISOString().slice(0, 10);
-}
-
-async function saveSubscriptionExpiry() {
-  if (!subscriptionExpiresOnAdmin?.value) {
-    showMessage("subscriptionSettingsMessage", "Choose the date through which the app should remain active.", true);
-    return;
-  }
-
-  saveSubscriptionBtn.disabled = true;
-  try {
-    const subscription = await API.request("/api/settings/subscription", {
-      method: "PATCH",
-      body: JSON.stringify({ expiresOn: subscriptionExpiresOnAdmin.value }),
-    });
-    renderAdminSubscriptionStatus(subscription);
-    localStorage.removeItem("labSubscriptionExpired");
-    showMessage("subscriptionSettingsMessage", "Subscription date saved.");
-  } catch (error) {
-    showMessage("subscriptionSettingsMessage", error.message, true);
-  } finally {
-    saveSubscriptionBtn.disabled = false;
-  }
+  if (adminSubscriptionStatus) adminSubscriptionStatus.textContent = [
+    subscription.plan==='forever_free'?'Forever Free · ₹1 per registration':subscription.plan?.toUpperCase(), subscription.status?.replace('_',' '), subscription.expiresOn && 'Valid through '+subscription.expiresOn,
+    subscription.overdue && 'Overdue registration fees · Open Finance → Registration payments',
+    subscription.checkBy?'Monthly check-in due by '+subscription.checkBy:subscription.daysRemaining+' days left'
+  ].filter(Boolean).join(' · ');
 }
 
 function setFacilityTypes(types = []) {
@@ -434,6 +389,11 @@ async function refreshCloudSyncStatus() {
   if (!element || !isSuperadminRole()) return;
   try {
     const status = await API.request('/api/settings/business/cloud-sync');
+    const activation = document.getElementById('activationStatus');
+    if (activation) {
+      const reason = status.collectorProvision?.message;
+      activation.textContent = reason ? [reason, status.labId && 'Cloud lab ID: ' + status.labId].filter(Boolean).join(' ') : '';
+    }
     const labId = document.getElementById('cloudLabId');
     if (labId) { labId.hidden = !status.labId; labId.textContent = status.labId ? `Cloud lab ID: ${status.labId}` : ''; }
     if (!status.enabled) {
@@ -1664,6 +1624,7 @@ function openTaskWindow(hash) {
   if (hash === '#window-associate-setup') loadAssociates().catch(console.error);
   if (hash === '#window-doctor-setup') loadDoctors().catch(console.error);
   if (hash === '#window-test-catalog') loadTests().catch(console.error);
+  if (hash === '#window-registration-payments') loadRegistrationFees();
   if (hash === '#window-daily-accounts-log') loadDailyAccountsLog().catch(console.error);
   if (hash === '#window-track-activity') loadTrackingActivity().catch(console.error);
   if (hash === '#window-track-user') loadTrackUsers().catch(console.error);
@@ -2450,6 +2411,21 @@ function renderUsers() {
   });
 }
 
+document.getElementById('retryCollectorAccess')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = 'Checking sync…';
+  try {
+    await API.request('/api/users/collector-activation/retry', { method: 'POST' });
+    await loadUsers();
+  } catch (error) {
+    showMessage('userMessage', error.message || 'Could not retry sync.', true);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Retry sync';
+  }
+});
+
 async function loadUsers() {
   if (!userList) return;
 
@@ -2461,6 +2437,11 @@ async function loadUsers() {
   try {
     const data = await API.request("/api/users");
     usersCache = Array.isArray(data.users) ? data.users : [];
+    const pending = document.getElementById('pendingCollectorAccess');
+    if (pending) {
+      pending.hidden = !data.activationMessage || !usersCache.some(user => user.active && user.collector_online_status === 'pending');
+      pending.querySelector('p').textContent = data.activationMessage || '';
+    }
     renderUsers();
   } catch (error) {
     if (employeeDirectorySummary) employeeDirectorySummary.textContent = "Employee records unavailable";
@@ -2999,18 +2980,24 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
         catch (error) { showMessage('userMessage',`User updated, but the password was not changed: ${error.message}`,true); return; }
         passwordInput.value='';
       }
-      alert(collectorSetup ? 'User updated. Collector login is pending cloud activation.' : 'User updated successfully');
+      if (!collectorSetup) alert('User updated successfully');
     } else {
       if (collectorSetup) payload.collectorSetup=collectorSetup;
       await API.request("/api/users", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      alert(collectorSetup ? 'User created. Collector login is pending cloud activation.' : 'User created successfully');
+      if (!collectorSetup) alert('User created successfully');
     }
 
     resetUserForm();
     await loadUsers();
+    if (collectorSetup) {
+      const saved = usersCache.find(user => user.collector_username === collectorSetup.username);
+      const state = saved?.collector_online_status;
+      const conflict = state === 'conflict';
+      showMessage('userMessage', conflict ? 'User saved. The online username needs review.' : 'User saved.', conflict);
+    }
   } catch (error) {
     showMessage("userMessage", error.message, true);
   }
@@ -3920,6 +3907,155 @@ document.addEventListener("hashchange", function() {
 });
 
 
+const feeForm = document.getElementById('registrationTransfer');
+const feeMessage = document.getElementById('registrationFeeMessage');
+const feePath = '/api/settings/registration-billing';
+let feeRequest = 0;
+async function loadLicenceOverview() {
+  const host = document.getElementById('licenceOverview');
+  if (!host) return;
+  try {
+    const state = await API.request('/api/settings/subscription');
+    host.replaceChildren();
+    if (!state || !state.managed) {
+      host.textContent = 'Local installation licence details are unavailable.';
+      return;
+    }
+    const card = document.createElement('div');
+    card.style.cssText = 'padding:16px;border:1px solid #cfe3dc;border-radius:12px;background:#f7fbf9;display:grid;gap:10px';
+    const planLabel = state.plan === 'forever_free' ? 'Forever Free (₹1 / registration)' : state.plan ? state.plan.toUpperCase() : 'Not issued';
+    const statusLabels = {
+      active: 'Active',
+      grace: 'Grace period',
+      read_only: state.overdue ? 'Read-only (payment overdue)' : 'Read-only (check-in required)',
+      blocked: 'Blocked',
+      scheduled: 'Scheduled',
+      unpaired: 'Awaiting pairing',
+    };
+    const statusColors = {
+      active: '#0c6e4e',
+      grace: '#9a6006',
+      read_only: '#a12b17',
+      blocked: '#a12b17',
+      scheduled: '#27468c',
+      unpaired: '#9a6006',
+    };
+    const header = document.createElement('div');
+    header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap';
+    const title = document.createElement('strong');
+    title.style.fontSize = '16px';
+    title.textContent = 'Current plan: ' + planLabel;
+    const badge = document.createElement('span');
+    badge.textContent = statusLabels[state.status] || state.status || 'Unknown';
+    badge.style.cssText = `padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:#fff;border:1px solid ${statusColors[state.status] || '#bad8cf'};color:${statusColors[state.status] || '#153b36'}`;
+    header.append(title, badge);
+    card.append(header);
+
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px';
+    const addCell = (label, value) => {
+      const box = document.createElement('div');
+      box.style.cssText = 'padding:10px 12px;border-radius:8px;background:#fff;border:1px solid #e1eeea';
+      const k = document.createElement('div');
+      k.style.cssText = 'font-size:11px;color:#58746c;font-weight:600';
+      k.textContent = label;
+      const v = document.createElement('div');
+      v.style.cssText = 'font-size:13.5px;font-weight:700;margin-top:3px;overflow-wrap:anywhere';
+      v.textContent = value;
+      box.append(k, v);
+      grid.append(box);
+    };
+    addCell('Installation ID', state.labId || '—');
+    addCell('Start date', state.issuedOn || '—');
+    addCell(state.plan === 'forever_free' ? 'Next online check-in' : 'Valid through', state.plan === 'forever_free' ? (state.checkBy || '—') : (state.expiresOn || '—'));
+    addCell('Days remaining', state.active ? String(state.daysRemaining ?? 0) : '0');
+    addCell('Online features', state.online ? 'Included' : 'Not included');
+    addCell('Last checked', state.checkedAt ? new Date(state.checkedAt).toLocaleString('en-IN') : 'Not yet checked');
+    card.append(grid);
+    host.append(card);
+  } catch (error) {
+    host.textContent = 'Could not load licence details: ' + (error.message || 'Unavailable');
+  }
+}
+
+async function loadRegistrationFees(refresh=false, notice='') {
+  const request = ++feeRequest;
+  const section = document.getElementById('registrationStatement');
+  feeMessage.textContent = 'Checking licence and payments…';
+  feeForm.hidden = true;
+  try {
+    const data = await API.request(feePath + (refresh ? '/refresh' : ''), refresh ? {method:'POST'} : {});
+    if(request!==feeRequest)return;
+    await loadLicenceOverview();
+    if(request!==feeRequest)return;
+    feeMessage.textContent = notice;
+    section.replaceChildren();
+    if(!data.enabled){
+      section.textContent='Monthly registration charges apply only to the Forever Free plan. Fixed-term plans have no per-visit charge.';
+      return;
+    }
+    const money = paise => '₹'+(paise/100).toFixed(2);
+    const text = (tag,content) => {
+      const node=document.createElement(tag);
+      node.textContent=content;
+      section.append(node);
+    };
+    const table = (titles,rows) => {
+      const wrapper=document.createElement('div');
+      wrapper.style.overflowX='auto';
+      const grid=document.createElement('table');
+      const head=grid.createTHead().insertRow();
+      for(const title of titles){
+        const th=document.createElement('th');
+        th.textContent=title;
+        head.append(th);
+      }
+      const body=grid.createTBody();
+      for(const values of rows){
+        const row=body.insertRow();
+        for(const value of values)row.insertCell().textContent=value;
+      }
+      wrapper.append(grid);
+      section.append(wrapper);
+    };
+    text('h3',(data.registrations+data.pending)+' registrations · ₹1 per visit');
+    text('p','Last checked '+new Date(data.checkedAt).toLocaleString('en-IN')+' · '+data.pending+' local registrations awaiting sync');
+    text('strong','Synced balance '+money(data.outstandingPaise)+' · Confirmed payments '+money(data.usagePaidPaise));
+    if(data.dueBy)text('p',data.overdue?'Read-only access. Payment was due by '+data.dueBy:'Next payment due by '+data.dueBy);
+    text('p','Each month is payable through the end of the following month. Payments cover the oldest charges first.');
+    table(['Month','Lab','Online','Charge','Balance','Due by'],data.usage.map(row=>
+      [row.month,row.local_count,row.online_count,money(row.charge_paise),money(row.balance),row.deadline]));
+    const transfers=data.transfers || [];
+    if(transfers.length){
+      const reviewLabel = status => status==='pending' ? 'Pending owner confirmation' : status==='confirmed' ? 'Confirmed' : 'Rejected';
+      text('h3','Recent submissions');
+      table(['Payment date','Method','Reference','Paid','Status'],transfers.map(t=>
+        [t.paid_on,t.method,t.reference,money(t.amount_paise),reviewLabel(t.status)]));
+    }
+    const remaining=data.outstandingPaise-data.pendingPaise;
+    document.getElementById('registrationInstructions').textContent=data.instructions || 'Contact LabShield for payment details.';
+    feeForm.elements.amount.max=(remaining/100).toFixed(2);
+    feeForm.elements.paidOn.max=new Date(Date.now()+330*60000).toISOString().slice(0,10);
+    feeForm.hidden=!(remaining>0);
+  } catch(error){feeMessage.textContent=notice+' '+error.message;}
+}
+document.getElementById('refreshRegistrationFees')?.addEventListener('click',()=>loadRegistrationFees(true));
+feeForm?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const fields=feeForm.elements;
+  const button=feeForm.querySelector('button');
+  button.disabled=true;
+  try {
+    await API.request(feePath,{method:'POST',body:JSON.stringify({
+      amountPaise:Math.round(Number(fields.amount.value)*100),method:fields.method.value,
+      paidOn:fields.paidOn.value,reference:fields.reference.value.trim()
+    })});
+    feeForm.reset();
+    await loadRegistrationFees(false,'Marked as paid. The LabShield owner has been notified to confirm receipt.');
+  } catch(error){feeMessage.textContent=error.message;}
+  finally {button.disabled=false;}
+});
+
 (async function init() {
   try {
     document.getElementById('saveOnlineIds')?.addEventListener('click', async (event) => {
@@ -3928,6 +4064,7 @@ document.addEventListener("hashchange", function() {
       showMessage('onlineIdsMessage', 'Saving online ID setting...');
       try {
         const result = await API.request('/api/settings/online-ids', { method: 'PUT', body: JSON.stringify({ enabled: document.getElementById('onlineIdsEnabled').checked }) });
+        await refreshCloudSyncStatus();
         showMessage('onlineIdsMessage', result.synced ? (result.enabled ? 'Online IDs are enabled.' : 'Online IDs are disabled and online users have been signed out.') : 'Saved locally. Waiting for cloud synchronization; online access may not have changed yet.', !result.synced);
       } catch (error) { showMessage('onlineIdsMessage', error.message || 'Could not save the setting.', true); }
       finally { button.disabled = false; }
@@ -3993,10 +4130,6 @@ document.addEventListener("hashchange", function() {
       renderReportDoctorsList();
     });
     closeLetterheadPreviewBtn?.addEventListener("click", () => letterheadPreviewDialog?.close());
-    saveSubscriptionBtn?.addEventListener("click", () => saveSubscriptionExpiry().catch(console.error));
-    document.querySelectorAll("[data-admin-subscription-days]").forEach((button) => {
-      button.addEventListener("click", () => addAdminSubscriptionDays(button.dataset.adminSubscriptionDays));
-    });
 
     const loadAccountsLogBtn = document.getElementById("loadAccountsLogBtn");
     if (loadAccountsLogBtn) {

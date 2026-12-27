@@ -41,16 +41,13 @@ export async function readMonitoring(request, env) {
   if (account.role === 'agent' || account.role === 'associate') return reply(403, { message: 'No monitoring access' });
   let permissions = [];
   try { const parsed = JSON.parse(account.permissions_json); if (Array.isArray(parsed)) permissions = parsed; } catch { /* Fail closed. */ }
-  // Lab admins, like other staff, only receive permissions explicitly granted
-  // by their lab. The platform owner is the only cross-lab account.
-  const full = account.role === 'owner';
-  const canPatients = full || permissions.includes('manage_patients');
-  const canReports = full || permissions.includes('view_reports');
+  if (account.role === 'owner') return reply(403, { message: 'Lab account required' });
+  const canPatients = permissions.includes('manage_patients');
+  const canReports = permissions.includes('view_reports');
   if (!canPatients && !canReports) return reply(403, { message: 'No monitoring access' });
   const base = `SELECT l.lab_id, l.display_name, m.source_at, m.received_at, m.patients_today, m.visits_pending, m.visits_reported
     FROM management_labs l LEFT JOIN management_monitoring m ON m.lab_id = l.lab_id WHERE l.active = 1`;
-  const stmt = account.role === 'owner' ? env.DB.prepare(`${base} ORDER BY l.display_name LIMIT 100`)
-    : env.DB.prepare(`${base} AND l.lab_id = ? LIMIT 1`).bind(account.lab_id);
+  const stmt = env.DB.prepare(`${base} AND l.lab_id = ? LIMIT 1`).bind(account.lab_id);
   const { results = [] } = await stmt.all();
   return reply(200, { labs: results.map(row => ({ labId: row.lab_id, name: row.display_name,
     sourceAt: row.source_at, receivedAt: row.received_at,

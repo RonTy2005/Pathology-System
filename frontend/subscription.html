@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Subscription renewal</title>
+  <title>Installation licence</title>
   <link rel="stylesheet" href="styles/app.css" />
   <style>
     .subscription-page { min-height: 100vh; padding: 28px; display: grid; place-items: center; background: radial-gradient(circle at top right, rgba(251,191,36,.20), transparent 28%), radial-gradient(circle at bottom left, rgba(20,184,166,.18), transparent 32%), #f3f8f6; }
@@ -35,15 +35,22 @@
   <main class="subscription-card">
     <div class="subscription-symbol" aria-hidden="true">+</div>
     <div class="eyebrow">Super Admin only</div>
-    <h1>Subscription access</h1>
-    <p>Set the new expiry date after payment is confirmed. The system is usable through the full selected calendar day.</p>
-    <section id="subscriptionState" class="subscription-state" aria-live="polite"><strong>Checking subscription...</strong><span>Please wait.</span></section>
-    <form id="subscriptionForm">
-      <div class="renew-grid"><label class="field"><span>Valid through *</span><input id="expiresOn" type="date" required /></label><button class="primary-btn" type="submit">Save renewal</button></div>
-      <div class="quick-renew"><button type="button" data-renew-days="30">+30 days</button><button type="button" data-renew-days="90">+3 months</button><button type="button" data-renew-days="365">+1 year</button></div>
-      <p id="subscriptionMessage" class="message" aria-live="polite"></p>
+    <h1>Installation licence</h1>
+    <p>Match this installation ID with the one in the LabShield licence dashboard. Ask your provider for a one-time pairing code.</p>
+    <section id="subscriptionState" class="subscription-state" aria-live="polite">
+      <strong id="installationId" style="overflow-wrap:anywhere;user-select:all">Checking installation…</strong>
+      <span id="licenceState"></span>
+    </section>
+    <form id="subscriptionForm" hidden>
+      <label class="field">Pairing code<input id="pairingCode" autocomplete="off" spellcheck="false" maxlength="48" required placeholder="Enter the code from your provider" /></label>
+      <button class="primary-btn" type="submit">Pair this server</button>
     </form>
-    <div class="subscription-footer"><span class="muted" style="font-size:.84rem;">Renewals are recorded in the audit log.</span><button id="logoutBtn" class="secondary-btn" type="button">Log out</button></div>
+    <p id="subscriptionMessage" class="message" aria-live="polite"></p>
+    <div class="subscription-footer">
+      <button id="refreshLicence" class="secondary-btn" type="button">Check licence</button>
+      <button id="continueLicence" class="primary-btn" type="button" hidden>Continue</button>
+      <button id="logoutBtn" class="secondary-btn" type="button">Log out</button>
+    </div>
   </main>
   <script src="scripts/common.js"></script>
   <script src="scripts/subscription.js"></script>

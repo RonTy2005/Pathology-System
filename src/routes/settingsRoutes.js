@@ -240,12 +240,43 @@ settingsRouter.patch("/report-doctor-signature", authRequired, allowRoles(ROLES.
   }
 });
 
-settingsRouter.get("/subscription", authRequired, allowRoles(ROLES.SUPERADMIN), async (_req, res, next) => {
+settingsRouter.post(['/registration-billing','/registration-billing/refresh'],authRequired,allowRoles(ROLES.ADMIN,ROLES.SUPERADMIN),async(req,res,next)=>{
+  try {
+    const licence=require('../services/subscriptionService').getInstallationLicense();
+    if(!licence)return res.status(403).json({message:'Registration payments unavailable.'});
+    if(/\/refresh\/?$/i.test(req.path)){
+      await licence.refresh();
+      return res.json(await licence.registrationBilling());
+    }
+    res.json(await licence.submitPayment(req.body||{}));
+  } catch(error){next(error);}
+});
+
+settingsRouter.get('/registration-billing',authRequired,allowRoles(ROLES.ADMIN,ROLES.SUPERADMIN),async(req,res,next)=>{
+  try {
+    const licence=require('../services/subscriptionService').getInstallationLicense();
+    if(!licence)return res.json({enabled:false});
+    res.json(await licence.registrationBilling());
+  } catch(error){next(error);}
+});
+
+settingsRouter.get("/subscription", authRequired, allowRoles(ROLES.ADMIN, ROLES.SUPERADMIN), async (_req, res, next) => {
   try {
     res.json(await getSubscriptionStatus());
   } catch (error) {
     next(error);
   }
+});
+
+settingsRouter.post('/subscription/pair',authRequired,allowRoles(ROLES.SUPERADMIN),async(req,res,next)=>{
+  try {
+    const licence = require('../services/subscriptionService').getInstallationLicense();
+    if (!licence) return res.status(503).json({message:'Licence service unavailable.'});
+    const state = await licence.refresh(req.body?.code);
+    await logAction({userId:req.user.id,action:req.body?.code?'license_paired':'license_checked',entityType:'business_settings',entityId:'1'});
+    require('../services/cloudSyncRuntime').getCloudSyncService()?.flush().catch(()=>{});
+    res.json(state);
+  } catch(error) { next(error); }
 });
 
 settingsRouter.patch("/subscription", authRequired, allowRoles(ROLES.SUPERADMIN), async (req, res, next) => {

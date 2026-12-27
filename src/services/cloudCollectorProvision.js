@@ -2,18 +2,21 @@
 // password. Keep the exact request after a failed response so retry is safe.
 function createCloudCollectorProvision({all,run,transport}) {
   let running=false;
+  let lastChecked=0;
   async function flush() {
     if (running) return {busy:true,activated:0,conflicts:0};
-    running=true;let activated=0,conflicts=0;
+    running=true;let activated=0,conflicts=0,pendingApproval=0;
     try {
       const rows=await all(`SELECT r.staff_user_id,r.collector_username,r.source_associate_key,r.password_hash,u.full_name,u.username
         FROM collector_online_requests r JOIN users u ON u.id=r.staff_user_id
-        WHERE r.status='pending' AND u.active=1 ORDER BY r.staff_user_id LIMIT 25`);
+        WHERE r.status='pending' AND u.active=1 ORDER BY r.staff_user_id<=?,r.staff_user_id LIMIT 25`,[lastChecked]);
       for (const row of rows) {
         const payload={sourceAssociateKey:row.source_associate_key,username:row.collector_username,
           fullName:row.full_name || row.username,passwordHash:row.password_hash};
         try {
           const result=await transport.provisionCollector(payload);
+          lastChecked=row.staff_user_id;
+          if (result?.pendingApproval===true && result.activated===false) { pendingApproval++; continue; }
           if (result?.activated!==true) throw new Error('Invalid collector activation response');
           const updated=await run(`UPDATE collector_online_requests SET status='active'
             WHERE staff_user_id=? AND status='pending' AND source_associate_key=? AND collector_username=? AND password_hash=?`,
@@ -27,7 +30,7 @@ function createCloudCollectorProvision({all,run,transport}) {
           throw error;
         }
       }
-      return {activated,conflicts};
+      return {activated,conflicts,pendingApproval};
     } finally {running=false;}
   }
   return {flush};

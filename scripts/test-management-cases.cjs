@@ -46,9 +46,8 @@ test('case lists are lab scoped, assignment scoped and exclude expired reports',
     assert.equal((await view(4)).status,403);
     const patientOnly = await (await view(5)).json();
     assert.equal('reportCount' in patientOnly.cases[0], false, 'patient permission alone does not reveal report status');
-    const owner = await (await view(1,`?labId=${labB}`)).json();
-    assert.deepEqual(owner.cases.map(item=>item.billNo),['B-1']);
-    assert.equal((await view(1)).status,400);
+    assert.equal((await view(1,`?labId=${labB}`)).status,403);
+    assert.equal((await view(1)).status,403);
     assert.equal((await view(2,'?offset=-1')).status,400);
   } finally { await new Promise(resolve=>db.close(resolve)); }
 });

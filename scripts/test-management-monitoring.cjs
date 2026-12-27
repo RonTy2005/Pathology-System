@@ -35,8 +35,7 @@ test('monitoring isolates labs, permissions, agents and snapshot revisions', asy
     assert.equal((await upload(a, credentials[a])).status, 200);
     assert.equal((await upload(a, credentials[a], { ...snap, patientsToday: 99 })).status, 409);
     assert.equal((await upload(b, credentials[b], { ...snap, patientsToday: 30 })).status, 200);
-    const owner = await (await view('1'.repeat(64))).json();
-    assert.equal(owner.labs.length, 2);
+    assert.equal((await view('1'.repeat(64))).status,403);
     const staff = await (await view('2'.repeat(64))).json();
     assert.deepEqual(staff.labs.map(lab => lab.labId), [a]);
     assert.equal(staff.labs[0].patientsToday, 7);

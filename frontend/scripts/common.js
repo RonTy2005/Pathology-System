@@ -1958,7 +1958,7 @@ function renderResultParameterField(parameter, savedResults = [], dateDefaults =
     ].includes(parameterName.toLowerCase());
 
   return `
-    ${parameter.cbcSection ? `<div class="result-section-heading">${escapeResultFieldHtml(parameter.cbcSection)}</div>` : ''}
+    ${parameter.cbcSection || parameter.routineSection ? `<div class="result-section-heading">${escapeResultFieldHtml(parameter.cbcSection || parameter.routineSection)}</div>` : ''}
     <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} ${parameter.hideUrineEntry ? 'hidden' : ''} style="${isHeader ? headerStyle : ""}">
       <span>${escapeResultFieldHtml(parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
@@ -2126,7 +2126,8 @@ function validateCultureEntry(form) {
 function attachUrineResultSuggestions(holder, test, canEdit) {
   const names = ['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'];
   const testId = Number(test?.id);
-  if (!canEdit || !holder || !Number.isInteger(testId) || testId <= 0 || !names.includes(normalizeCalculationParameterName(test.name))) return;
+  if (!canEdit || !holder || !Number.isInteger(testId) || testId <= 0) return;
+  if (!names.includes(normalizeCalculationParameterName(test.name)) && !test.parameters?.some(p => 'routineSection' in p)) return;
   API.request(`/api/visits/urine-result-suggestions/${testId}`).then(data => {
     if (!holder.isConnected) return;
     const suggestions = data?.suggestions || {};

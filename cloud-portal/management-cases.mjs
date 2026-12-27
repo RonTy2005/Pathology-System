@@ -7,13 +7,14 @@ const clean = value => typeof value === 'string' ? value.slice(0, 200) : '';
 export async function readCases(request, env, now = Date.now()) {
   const account = await accountForRequest(request, env, now);
   if (!account) return reply(401, { message: 'Sign in required' });
+  if (account.role === 'owner') return reply(403, { message:'Lab account required' });
   let permissions = [];
   try { const parsed = JSON.parse(account.permissions_json); if (Array.isArray(parsed)) permissions = parsed; } catch { /* Fail closed. */ }
   const assignedOnly = account.role === 'agent' || account.role === 'associate';
-  if (account.role !== 'owner' && !assignedOnly && !permissions.includes('manage_patients') && !permissions.includes('view_reports')) return reply(403, { message: 'No case access' });
-  const canSeeReports = account.role === 'owner' || assignedOnly || permissions.includes('view_reports');
+  if (!assignedOnly && !permissions.includes('manage_patients') && !permissions.includes('view_reports')) return reply(403, { message: 'No case access' });
+  const canSeeReports = assignedOnly || permissions.includes('view_reports');
   const url = new URL(request.url);
-  const labId = account.role === 'owner' ? url.searchParams.get('labId') : account.lab_id;
+  const labId = account.lab_id;
   if (!LAB_ID.test(labId || '')) return reply(400, { message: 'Select a lab' });
   const rawOffset = url.searchParams.get('offset') || '0';
   if (!/^\d{1,5}$/.test(rawOffset) || Number(rawOffset) > 10000) return reply(400, { message: 'Invalid page' });
