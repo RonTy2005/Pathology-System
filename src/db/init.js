@@ -6440,7 +6440,7 @@ async function ensureAdditionalClinicalPathologyReportTestConfigurations() {
       { name: "Colour", aliases: ["Color"], unit: "", normalRange: "", entryMode: "manual" },
       { name: "Viscosity", unit: "", normalRange: "", entryMode: "manual" },
       { name: "pH", unit: "", normalRange: "", entryMode: "manual" },
-      { name: "Total Sperm Concentration", unit: "Million/mL", normalRange: "> 15", entryMode: "manual" },
+      { name: "Total Sperm Concentration", unit: "million/mL", normalRange: "60 - 120", entryMode: "manual" },
       { name: "Percentage Motility", unit: "%", normalRange: "> 50", entryMode: "manual" },
       { name: "Grade A", unit: "%", normalRange: "Fast progressive", entryMode: "manual" },
       { name: "Grade B", unit: "%", normalRange: "Slow progressive", entryMode: "manual" },
@@ -14249,6 +14249,8 @@ async function initializeDatabase() {
   await applyOneTimeMigration('standard-cbc-esr-entry-v1', addStandardCbcEsrEntry);
   await applyOneTimeMigration('daily-sputum-afb-v1', addDailySputumAfbTests);
   await applyOneTimeMigration('sputum-culture-tests-v1', addSputumCultureTests);
+  await applyOneTimeMigration('semen-timed-motility-v1', () =>
+    require('../services/semenAnalysis').upgrade({ all, run, transaction }));
   await applyOneTimeMigration('stool-pus-routine-v1', async () => {
     const { profiles, routineProfile } = require('../services/routineExaminations');
     const tests = await all('SELECT name, code FROM tests');

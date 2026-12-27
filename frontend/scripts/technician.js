@@ -178,9 +178,10 @@ async function saveResultForm(form) {
   });
   markCultureSaved(form, payload.parameters);
   markAdditionalReportDataSaved(form);
-  form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
   form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
   form.querySelectorAll('[data-parameter-row]').forEach((row, index) => {
+    const box = row.querySelector('[data-include-in-report]');
+    if (box) box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false);
     const input = row.querySelector('input:not([type=checkbox]), textarea');
     if (input) { input.dataset.savedResultValue = payload.parameters[index]?.value || ''; if (input.value === input.dataset.savedResultValue) input.dataset.calculationPending = 'false'; }
   });
@@ -234,12 +235,10 @@ async function loadVisit(visitId) {
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
-    holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
-      .map((parameter) => renderResultParameterField(parameter, test.results || [], test.sputum_dates))
-      .join("");
+    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates);
 
     if (!hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit"))) {
-      holder.querySelectorAll('[data-include-in-report]').forEach(box => { box.disabled = true; });
+      holder.querySelectorAll('[data-include-in-report], [data-semen-unit]').forEach(box => { box.disabled = true; });
     }
 
     attachParameterCalculations(holder);
@@ -335,12 +334,10 @@ async function loadPatientVisit(visitId) {
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`patient-parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
-    holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
-      .map((parameter) => renderResultParameterField(parameter, test.results || [], test.sputum_dates))
-      .join("");
+    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates);
 
     if (!hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit"))) {
-      holder.querySelectorAll('[data-include-in-report]').forEach(box => { box.disabled = true; });
+      holder.querySelectorAll('[data-include-in-report], [data-semen-unit]').forEach(box => { box.disabled = true; });
     }
 
     attachParameterCalculations(holder);

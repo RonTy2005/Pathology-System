@@ -1908,6 +1908,32 @@ function prepareResultEntryParameters(test, savedResults = []) {
   return ordered;
 }
 
+let semenChoiceId = 0;
+function renderResultEntryFields(test, saved, dates) {
+  const parameters = prepareResultEntryParameters(test, saved);
+  const field = p => p ? renderResultParameterField(p, saved, dates) : '<span></span>';
+  if (!parameters.some(p => p.semenField)) return parameters.map(field).join('');
+  const details = parameters.filter(p => !p.semenExtra && !p.semenField?.time && !p.semenField?.displayUnit);
+  const unit = parameters.find(p => p.semenField?.displayUnit);
+  const timed = parameters.filter(p => p.semenField?.time);
+  const extras = parameters.filter(p => p.semenExtra);
+  const showExtras = extras.some(p => saved.some(r => r.parameter_name === p.parameter_name && r.value));
+  const rows = [...new Set(timed.map(p => p.semenField.time))].map(time => {
+    const cell = side => field(timed.find(p => p.semenField.time === time && p.semenField.side === side));
+    return `<span>${escapeResultFieldHtml(time)}</span>${cell('Motile')}${cell('Non-motile')}`;
+  });
+  return details.map(p => {
+    if (!unit || p.semenField?.label !== 'Sperm Count' || !/^million\/ml$/i.test(p.unit)) return field(p);
+    const litres = saved.some(r => r.parameter_name === unit.parameter_name && r.value === 'million/L');
+    return field(p) + `<label class="semen-unit" data-parameter-row data-parameter-name="${escapeResultFieldHtml(unit.parameter_name)}">
+      Print sperm count in
+      <select data-semen-unit><option value="">million/mL</option><option ${litres ? 'selected' : ''} value="million/L">million/L (×1,000)</option></select>
+      <input type="hidden" value="${litres ? 'million/L' : ''}" data-saved-result-value="${litres ? 'million/L' : ''}" />
+    </label>`;
+  }).join('') + (rows.length ? `<div class="semen-grid"><strong>Time</strong><strong>Motile (%)</strong><strong>Non-motile (%)</strong>${rows.join('')}</div>` : '')
+    + (extras.length ? `<details ${showExtras ? 'open' : ''}><summary>Additional parameters</summary><div class="stack">${extras.map(field).join('')}</div></details>` : '');
+}
+
 function renderResultParameterField(parameter, savedResults = [], dateDefaults = {}) {
   const parameterName = String(parameter.parameter_name || "");
   const isHeader = [
@@ -1921,6 +1947,8 @@ function renderResultParameterField(parameter, savedResults = [], dateDefaults =
   const savedResult = savedResults.find((result) =>
     normalizeCalculationParameterName(result.parameter_name) === normalizeCalculationParameterName(parameterName)
   );
+  const options = parameter.semenField?.options;
+  const choiceId = options ? 'semen-options-' + ++semenChoiceId : '';
   const normalizedParameterName = parameterName.toLowerCase();
   const isDate = Object.prototype.hasOwnProperty.call(dateDefaults, parameterName);
   const value = savedResult?.value ?? (isDate ? dateDefaults[parameterName] : normalizedParameterName.includes("sample type")
@@ -1960,10 +1988,11 @@ function renderResultParameterField(parameter, savedResults = [], dateDefaults =
   return `
     ${parameter.cbcSection || parameter.routineSection ? `<div class="result-section-heading">${escapeResultFieldHtml(parameter.cbcSection || parameter.routineSection)}</div>` : ''}
     <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} ${parameter.hideUrineEntry ? 'hidden' : ''} style="${isHeader ? headerStyle : ""}">
-      <span>${escapeResultFieldHtml(parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
+      <span>${escapeResultFieldHtml(parameter.semenField?.label || parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
         ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
-        : `<input ${isDate ? 'type="date"' : 'placeholder="Enter value"'} class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
+        : `<input ${options ? 'list="' + choiceId + '"' : ''} aria-label="${escapeResultFieldHtml(parameterName)}" ${isDate ? 'type="date"' : 'placeholder="Enter value"'} class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
+      ${options ? `<datalist id="${choiceId}">${options.map(v => '<option value="' + escapeResultFieldHtml(v) + '"></option>').join('')}</datalist>` : ''}
       <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(parameterName)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
     </div>
   `;
@@ -2223,6 +2252,13 @@ function attachResultDefaults(holder, parameters, canEdit) {
 }
 
 function attachParameterCalculations(container) {
+  container.querySelectorAll('[data-semen-unit]').forEach(select => {
+    select.addEventListener('change', () => {
+      const input = select.parentElement.querySelector('input');
+      input.value = select.value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  });
   const rows = Array.from(container.querySelectorAll("[data-parameter-row]"));
   const inputs = new Map();
   const calculatedRows = rows.filter((row) => row.dataset.entryMode === "calculated");

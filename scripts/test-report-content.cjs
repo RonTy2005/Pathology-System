@@ -162,6 +162,26 @@ test('Sputum AFB Stain retains method-specific AFB grading and confirmation cont
   assert.match(html, /A negative smear does not exclude tuberculosis/);
 });
 
+test('compact AFB stain keeps the specimen, hides excluded and empty rows and separates sputum methods', () => {
+  for (const name of ['AFB Stain', 'AFB (Z-N Stain)', 'Sputum Examination, AFB', 'Sputum AFB Stain']) {
+    const sputum = name.startsWith('Sputum');
+    const parameters = [
+      { parameter_name: 'Comments', value: ' ' },
+      { parameter_name: sputum ? 'Ziehl Neelsen Result' : 'AFB Smear Result', value: 'Entered <finding>' },
+      { parameter_name: 'Type of Specimen', value: 'Sample type' },
+      { parameter_name: sputum ? 'Ziehl Neelsen Grade' : 'AFB Smear Grade', value: 'Excluded', include_in_report: 0 },
+    ];
+    if (sputum) parameters.push({ parameter_name:'Auramine Result', value:'Other finding' });
+    const entry = orderResultEntryParameters({ name, parameters });
+    assert.equal(entry[0].parameter_name, 'Type of Specimen');
+    const html = buildReportHtml(sampleReport({ name, parameters }));
+    const body = html.match(/<table class="results-table urine-routine-table">[\s\S]*?<\/table>/)?.[0];
+    assert.ok(body && body.includes('Entered &lt;finding&gt;'), name);
+    assert.doesNotMatch(body, /Excluded|Comments|Grade|Reference \/ Guide/);
+    if (sputum) assert.match(body, /Auramine[^]*Other finding[^]*Ziehl-Neelsen[^]*Entered/);
+  }
+});
+
 test('AFB reports print the manually entered sample type instead of the catalogue default', () => {
   const html = buildReportHtml(sampleReport({
     name: 'AFB (Z-N Stain)',
@@ -175,6 +195,32 @@ test('AFB reports print the manually entered sample type instead of the catalogu
   }));
   assert.match(html, /Cough specimen/);
   assert.doesNotMatch(html, /<td colspan="3">Sputum \/ Pus<\/td>/);
+});
+
+test('seven stool layouts keep entry order, custom fields and notes when a parameter is hidden', () => {
+  for (const name of ['Stool OBT', 'Occult Blood Stool Examination', 'Stool OBT + RE (3 Days)',
+    'Stool OPC', 'Stool RE + Red Sub + pH', 'Ova and Parasite Examination', 'Hanging Drop Preparation']) {
+    const parameters = getFallbackReportParameters({ name }).map((p, i) => ({
+      parameter_name: p.parameterName, value: 'Finding-' + i + '-value',
+    }));
+    parameters.push({parameter_name:'Lab observation', value:'Lab <value>'},
+      {parameter_name:'Excluded field', value:'Never printed', include_in_report:0});
+    const entry = orderResultEntryParameters({ name, parameters });
+    assert.ok(entry.some(p => p.routineSection), name);
+    const html = buildReportHtml(sampleReport({ name, parameters }));
+    assert.ok(html.includes('results-table urine-routine-table') && html.includes('urine-routine-notes'), name);
+    assert.ok(!html.includes('Never printed') && !html.includes('Excluded field'), name);
+    let last = -1;
+    for (const p of entry.filter(p => p.include_in_report !== 0)) {
+      const index = html.indexOf(p.value.replace('<value>', '&lt;value&gt;'));
+      assert.ok(index > last, name + ' ' + p.parameter_name);
+      last = index;
+    }
+    if (name.includes('3 Days')) {
+      assert.deepEqual(entry.filter(p => p.routineSection?.startsWith('Day')).map(p => p.routineSection),
+        ['Day 1', 'Day 2', 'Day 3']);
+    }
+  }
 });
 
 test('Stool OBT presents method-aware occult-blood screening and follow-up context', () => {
@@ -1996,10 +2042,10 @@ test('AFB Ziehl-Neelsen stain uses a microscopy report instead of a blank narrat
     ],
   }));
   assert.match(html, /<div class="test-title">AFB \(ZIEHL-NEELSEN STAIN\)<\/div>/);
-  assert.match(html, /ACID-FAST BACILLI \(AFB\), ZIEHL-NEELSEN STAIN/);
+  assert.match(html, /data-report-content="afb-zn-stain"/);
   assert.match(html, /Acid-fast bacilli seen/);
   assert.match(html, />1\+<\/td>/);
-  assert.match(html, /AFB detected/);
+  assert.doesNotMatch(html, /AFB detected/);
   assert.match(html, /A negative smear does not exclude tuberculosis/);
 });
 
@@ -5937,9 +5983,9 @@ test('oxygen services, endocrine, ANCA, PSA, PTH, and PUO profiles use dedicated
     ['Sputum RE (Leishman Stain + Gram)', 'SPUTUM RESPIRATORY EXAMINATION (LEISHMAN STAIN + GRAM STAIN)', 'sputum-re-leishman-gram', 'Leishman stain method / cellular assessment'],
     ['Stone Analysis (Urinary / Gall Bladder)', 'STONE ANALYSIS (URINARY / GALL BLADDER)', 'stone-analysis', 'Primary stone component'],
     ['Stool Culture', 'STOOL CULTURE', 'stool-culture', 'Routine enteric culture result'],
-    ['Stool OBT + RE (3 Days)', 'STOOL OBT + ROUTINE EXAMINATION (THREE DAYS)', 'stool-obt-re-three-days', 'Day 3 fecal occult blood result'],
-    ['Stool OPC', 'STOOL OVA, CYSTS & PARASITES (OPC)', 'stool-opc', 'Protozoa (cysts), if seen'],
-    ['Stool RE + Red Sub + pH', 'STOOL ROUTINE EXAMINATION + REDUCING SUBSTANCES + pH', 'stool-re-red-sub-ph', 'Reducing substances'],
+    ['Stool OBT + RE (3 Days)', 'STOOL OBT + ROUTINE EXAMINATION (THREE DAYS)', 'stool-obt-re-three-days', 'Day 3 Fecal Occult Blood Result'],
+    ['Stool OPC', 'STOOL OVA, CYSTS & PARASITES (OPC)', 'stool-opc', 'Protozoa (Cysts), if seen'],
+    ['Stool RE + Red Sub + pH', 'STOOL ROUTINE EXAMINATION + REDUCING SUBSTANCES + pH', 'stool-re-red-sub-ph', 'Reducing Substances'],
     ['Swab Culture & Sensitivity for Any Site Swab', 'SWAB CULTURE & SENSITIVITY (ANY SITE)', 'any-site-swab-culture-sensitivity', 'Swab collection site / anatomical source'],
     ['Synovial Fluid for Calcium', 'SYNOVIAL FLUID CALCIUM', 'synovial-fluid-calcium', 'Calcium, synovial fluid'],
     ['Synovial Fluid for Crystals', 'SYNOVIAL FLUID CRYSTAL EXAMINATION', 'synovial-fluid-crystals', 'Crystal morphology / birefringence, if assessed'],
@@ -5971,7 +6017,10 @@ test('oxygen services, endocrine, ANCA, PSA, PTH, and PUO profiles use dedicated
     ['Pre-Marriage Profile', 'PRE-MARITAL LABORATORY SCREENING (REQUESTED TESTS)', 'pre-marriage-profile', 'Medical / genetic counselling or certification, if issued separately'],
   ];
   for (const [name, title, content, expectedField] of cases) {
-    const html = buildReportHtml(sampleReport({ name, parameters: [{ parameter_name: 'Interpretation / Comments', value: 'Verified' }] }));
+    const parameters = content.startsWith('stool-')
+      ? getFallbackReportParameters({ name }).map(p => ({ parameter_name: p.parameterName, value: 'Verified' }))
+      : [{ parameter_name: 'Interpretation / Comments', value: 'Verified' }];
+    const html = buildReportHtml(sampleReport({ name, parameters }));
     assert.match(html, new RegExp(`<div class="test-title">${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}<\\/div>`));
     assert.match(html, new RegExp(`data-report-content="${content}"`));
     assert.match(html, new RegExp(expectedField.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -9921,7 +9970,7 @@ test('local catalogue: existing report bodies stay unchanged inside the paginati
           continue;
         }
         if (isAfbZiehlNeelsen) {
-          assert.match(newHtml, /ACID-FAST BACILLI \(AFB\), ZIEHL-NEELSEN STAIN/);
+          assert.match(newHtml, /data-report-content="afb-zn-stain"/);
           assert.match(newHtml, /A negative smear does not exclude tuberculosis/);
           continue;
         }

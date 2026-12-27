@@ -1369,6 +1369,13 @@ html.patient-management-embed #patient-management {
   gap: 12px;
   align-items: center;
 }
+.semen-grid { display:grid; grid-template-columns: minmax(55px,.6fr) repeat(2,minmax(0,1fr)); align-items:center; gap:8px; }
+.semen-grid strong { font-size:.86rem; }
+.app-shell .semen-grid .result-parameter { grid-template-columns:18px minmax(0,1fr); gap:4px; min-width:0; }
+.semen-grid .result-parameter > span { display:none; }
+.semen-grid input:not([type=checkbox]) { width:100%; min-width:0; padding:8px; }
+.app-shell .semen-unit { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.semen-unit select { width:auto; }
 .result-parameter[hidden] { display: none !important; }
 .urine-cs-panel .result-parameter small { display: none; }
 .urine-cs-panel > .result-parameter { grid-template-columns: 20px minmax(100px, 1fr) minmax(0, 2fr); }

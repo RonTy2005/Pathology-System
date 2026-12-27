@@ -37,5 +37,14 @@ test('urine suggestions use saved results for the same test and parameter, with 
     assert.equal((await request('2')).statusCode, 404);
     assert.equal((await request('x')).statusCode, 400);
     assert.equal((await request('1', { ...user, permissions: [] })).statusCode, 403);
+    await run("INSERT INTO tests VALUES (4, 'Stool OBT + RE (3 Days)')");
+    await run('INSERT INTO visit_tests VALUES (4, 4)');
+    await run(`INSERT INTO results VALUES
+      (7,4,'Day 1 Fecal Occult Blood Result','First'),
+      (8,4,'Day 2 Fecal Occult Blood Result','Second'),
+      (9,4,'Day 1 Collection Date / Time','Private date'),
+      (10,4,'Laboratory Interpretation / Comments','Private notes')`);
+    const days = (await request('4')).body.suggestions;
+    assert.deepEqual({ ...days }, { day1fecaloccultbloodresult: ['First'], day2fecaloccultbloodresult: ['Second'] });
   } finally { await connection.closeDatabase(); }
 });

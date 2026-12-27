@@ -2602,9 +2602,7 @@ async function loadResultsVisit(visitId) {
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`results-parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, canEditResult(test))) continue;
-    holder.innerHTML = prepareResultEntryParameters(matched, test.results || [])
-      .map((parameter) => renderResultParameterField(parameter, test.results || [], test.sputum_dates))
-      .join("");
+    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates);
 
     if (!canEditResult(test)) {
       holder.querySelectorAll('input, textarea, select, button').forEach(box => { box.disabled = true; });
@@ -2677,9 +2675,10 @@ async function saveResultsForm(form) {
   });
   markCultureSaved(form, payload.parameters);
   markAdditionalReportDataSaved(form);
-  form.querySelectorAll('[data-include-in-report]').forEach((box, index) => { box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false); });
   form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
   form.querySelectorAll('[data-parameter-row]').forEach((row, index) => {
+    const box = row.querySelector('[data-include-in-report]');
+    if (box) box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false);
     const input = row.querySelector('input:not([type=checkbox]), textarea');
     if (input) { input.dataset.savedResultValue = payload.parameters[index]?.value || ''; if (input.value === input.dataset.savedResultValue) input.dataset.calculationPending = 'false'; }
   });

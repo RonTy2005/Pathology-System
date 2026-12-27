@@ -15,7 +15,7 @@ const { prepareCulturePreviewTests } = require('../services/combinedUrineService
 const { getCellReportPreviewValue } = require("../services/cellReportService");
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
-const { searchCatalogue } = require('../../frontend/scripts/catalogueSearch');
+const { searchCatalogue, isSemenSearch } = require('../../frontend/scripts/catalogueSearch');
 const { sanitizeRichReportBody } = require("../utils/richReportBody");
 
 function withSampleCloudStatus(html, testId, jobId) {
@@ -436,34 +436,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
             } else if (testName.includes("high-sensitivity c-reactive protein") || testName.includes("high sensitivity c-reactive protein") || testName.includes("hs-crp") || testName.includes("hscrp")) {
               value = "0.20";
             } else if (testName.includes("semen analysis") || testName.includes("seminogram")) {
-              const semenAnalysisSampleValues = {
-                "time of specimen": "11:30 am",
-                "time of examination": "11:40 am",
-                "duration of abstinence": "2",
-                "liquefaction at 37 °c": "37",
-                volume: "1.5",
-                appearance: "Grayish White",
-                colour: "Grey",
-                viscosity: "Thick",
-                ph: "7.2",
-                "total sperm concentration": "15",
-                "percentage motility": "60",
-                "grade a": "40",
-                "grade b": "20",
-                "grade c": "5",
-                vitality: "60",
-                agglutination: "Negative",
-                "pus cells": "1 - 2",
-                "red blood cells": "Nil",
-                "epithelial cells": "Nil",
-                "normal morphology": "72",
-                "abnormal morphology": "28",
-                "a. head defects": "12",
-                "b. neck & mid piece": "6",
-                "c. tail defects": "13",
-                "semen fructose, qualitative": "Positive",
-              };
-              value = semenAnalysisSampleValues[parameterName] || "-";
+              value = require('../services/semenAnalysis').sampleValue(parameterName);
             } else if (testName.includes("urine cotinine") || testName.includes("cotinine, urine")) {
               value = "1550.00";
             } else if (testName.includes("urine glucose") || testName.includes("glucose, urine")) {
@@ -902,11 +875,12 @@ testRouter.get("/", async (req, res, next) => {
       WHERE t.active = 1
         AND (t.name LIKE ? OR COALESCE(t.code, '') LIKE ? OR COALESCE(t.category, '') LIKE ?
              OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin'))
+             OR (? AND (t.name LIKE '%semen analysis%' OR t.name LIKE '%seminogram%' OR t.code LIKE 'SEMEN001'))
              OR (? IN ('po4', 'inorganic phosphate', 'po4 (inorganic phosphate)')
                  AND LOWER(TRIM(t.name)) IN ('phosphorus (serum)', 'inorganic phosphorus (serum)')))
       ORDER BY t.name ASC
       `,
-      [query, query, query, searchText.toLowerCase(), searchText.toLowerCase()]
+      [query, query, query, searchText.toLowerCase(), Number(isSemenSearch(searchText)), searchText.toLowerCase()]
     );
     const tests = searchText ? searchCatalogue(candidates, searchText) : candidates;
 

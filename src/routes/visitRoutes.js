@@ -1785,7 +1785,8 @@ visitRouter.get(
       const testId = Number(req.params.testId);
       if (!Number.isInteger(testId) || testId <= 0) return res.status(400).json({ message: "A valid catalogue test is required" });
       const test = await get('SELECT name FROM tests WHERE id = ?', [testId]);
-      if (!test || (!require('../services/routineExaminations').routineProfile(test) && !urineCulture.matchesCombined(test) && !['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'].includes(normalizeParameterName(test.name)))) {
+      const routine = require('../services/routineExaminations').routineProfile(test);
+      if (!test || (!routine && !urineCulture.matchesCombined(test) && !['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'].includes(normalizeParameterName(test.name)))) {
         return res.status(404).json({ message: 'Routine examination not found' });
       }
       const rows = await all(`SELECT r.parameter_name, r.value, MAX(r.id) AS latest_id FROM results r
@@ -1796,6 +1797,8 @@ visitRouter.get(
       const suggestions = Object.create(null);
       for (const row of rows) {
         const key = normalizeParameterName(row.parameter_name);
+        // Do not offer another visit's dates, collection details or narrative notes.
+        if (routine?.groups && /date|time|collectiondetails|comments?|followup|recommendation|interpretation|remarks/.test(key)) continue;
         const value = String(row.value).trim();
         if (!key || !value) continue;
         const list = suggestions[key] || (suggestions[key] = []);

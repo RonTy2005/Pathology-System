@@ -29,7 +29,7 @@ function createParameter(parameterName, { unit = "", normalRange = "", entryMode
 function getFallbackReportParameters(test = {}) {
   if (isBillingOnlyTest(test)) return [];
   const routine = routineProfile(test);
-  if (routine) return Object.values(routine.sections).flat().map(name => createParameter(name));
+  if (routine?.sections) return Object.values(routine.sections).flat().map(name => createParameter(name));
   const days = sputumAfbDays(test);
   if (days) return dailyFields(days).flatMap(({ date, result }) => [createParameter(date), createParameter(result)]);
   const cellParameters = getCellReportParameters(test);
