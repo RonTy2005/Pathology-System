@@ -11,7 +11,7 @@ test('finalizing saves changed values, leaves unchanged forms alone, and stops o
   const helper = source.slice(source.indexOf('async function savePendingResultAdditionalText('), source.indexOf('\nfunction renderResultParameterField('));
   const context = {
     resultFormSnapshot: form => JSON.stringify(form.value),
-    getAdditionalReportRowsFromForm: () => [],
+    reportAdditionsChanged: () => false,
     markResultFormKeyboardSaved: form => { form.dataset.keyboardSavedSnapshot = JSON.stringify(form.value); },
   };
   vm.runInNewContext(helper, context);
@@ -121,7 +121,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await run('CREATE TABLE associates (id INTEGER PRIMARY KEY, name TEXT, associate_code TEXT)');
     await run('CREATE TABLE visits (id INTEGER PRIMARY KEY, patient_id INTEGER, doctor_id INTEGER, associate_id INTEGER, bill_no TEXT, status TEXT, created_at TEXT)');
     await run('CREATE TABLE tests (id INTEGER PRIMARY KEY, name TEXT, category TEXT, code TEXT, sample_type TEXT, turnaround_hours INTEGER, report_body TEXT, price REAL, active INTEGER DEFAULT 1)');
-    await run("CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, assigned_to INTEGER, status TEXT, result_entered_at TEXT, finalized_at TEXT, custom_test_name TEXT, custom_test_price REAL, external_lab_name TEXT, is_outside INTEGER, additional_report_text TEXT NOT NULL DEFAULT '', additional_report_rows_json TEXT NOT NULL DEFAULT '[]')");
+    await run("CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, assigned_to INTEGER, status TEXT, result_entered_at TEXT, finalized_at TEXT, custom_test_name TEXT, custom_test_price REAL, external_lab_name TEXT, is_outside INTEGER, cbc_differential_json TEXT, additional_report_text TEXT NOT NULL DEFAULT '', additional_report_rows_json TEXT NOT NULL DEFAULT '[]')");
     await run("CREATE TABLE report_addition_templates (id INTEGER PRIMARY KEY, test_id INTEGER NOT NULL, content_type TEXT NOT NULL, content TEXT NOT NULL, usage_count INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT, UNIQUE(test_id, content_type, content))");
     await run('CREATE TABLE test_parameters (id INTEGER PRIMARY KEY, test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER, bold_lower_limit REAL, bold_upper_limit REAL)');
     await run('CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER, parameter_name TEXT, value TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, include_in_report INTEGER NOT NULL DEFAULT 1, value_bold INTEGER NOT NULL DEFAULT 0, auto_bold INTEGER NOT NULL DEFAULT 0, range_direction TEXT, entered_by INTEGER, entered_at TEXT)');
@@ -225,6 +225,29 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     assert.equal(firstTech.body.tests.some(test => test.id === 4), false, 'another technician’s imaging test remains restricted');
     const noBloodPermission = await request('get', '/:id', {}, { ...user, permissions: [PERMISSIONS.VIEW_REPORTS] });
     assert.equal(noBloodPermission.body.tests.some(test => test.id === 3), false);
+    await run("INSERT INTO tests (id, name, code, category) VALUES (5, 'CBC (Complete Blood Count)', 'CBC', 'Hematology')");
+    await run("INSERT INTO visit_tests (id, visit_id, test_id, assigned_to, status) VALUES (5, 1, 5, 7, 'pending')");
+    const cbc = {
+      visitTestId: 5,
+      parameters: [{parameter_name:'Basophils',value:'1',include_in_report:false}],
+      differentialAddition: {text:'DLC <note>',rows:[{investigation:'Extra DLC row',result:'7',referenceValue:'',unit:'%'}]},
+      additionalReportText:'Final CBC note',
+      additionalReportRows:[{investigation:'Final CBC row',result:'8'}],
+    };
+    assert.equal((await request('post', '/:id/results', cbc)).statusCode,200);
+    const reopenedCbc = (await request('get','/:id')).body.tests.find(t => t.id === 5);
+    assert.deepEqual(JSON.parse(reopenedCbc.cbc_differential_json),cbc.differentialAddition);
+    const cbcBundle = await getReportBundle(1);
+    const cbcHtml = buildReportHtml({...cbcBundle,tests:cbcBundle.tests.filter(t=>t.test_id===5)});
+    const markers = ['DIFFERENTIAL COUNT','Extra DLC row','DLC &lt;note&gt;','RED BLOOD CELL INDICES','Final CBC row','Final CBC note'];
+    let position=-1;
+    for (const marker of markers) {
+      assert.ok(cbcHtml.indexOf(marker)>position, marker);
+      position=cbcHtml.indexOf(marker);
+    }
+    assert.equal(cbcHtml.split('Extra DLC row').length,2);
+    assert.equal((await request('post','/:id/results',{...cbc,differentialAddition:{text:'',rows:[]}})).statusCode,200);
+    assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id=5')).additional_report_text,'Final CBC note');
     const glucoseBefore = (await getReportBundle(1)).tests.find(test => test.test_id === 3);
     assert.deepEqual(glucoseBefore.parameters, [], 'a billed test can appear on the report before results are entered');
     const secondTech = await request('get', '/:id', {}, { ...user, id: 8 });
@@ -281,7 +304,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
       assert.equal((await request('post','/:id/results',update,receptionist)).statusCode,200);
       assert.equal((await request('post','/:id/finalize-report',{},receptionist)).statusCode,200);
       const reopened = (await request('get','/:id',{},receptionist)).body.tests;
-      assert.deepEqual(reopened.map(test=>test.id), [1,2,3,4], 'reopened results retain registration order');
+      assert.deepEqual(reopened.map(test=>test.id), [1,2,3,4,5], 'reopened results retain registration order');
       assert.equal(reopened[0].results[0].value,value);
     }
     assert.equal((await request('post','/:id/results',payload,{...user,accessControls:{}})).statusCode,403);

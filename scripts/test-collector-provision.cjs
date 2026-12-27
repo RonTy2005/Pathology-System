@@ -206,10 +206,13 @@ test('collector provisioning is lab-scoped, retry-safe and does not send a plain
   try {
     await cloud.exec('PRAGMA foreign_keys=ON');await cloud.exec(fs.readFileSync(path.join(__dirname,'../cloud-portal/management-schema.sql'),'utf8'));
     await cloud.run('INSERT INTO management_labs(lab_id,display_name) VALUES (?,?),(?,?)',[labA,'Lab A',labB,'Lab B']);
-    await local.exec("CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,full_name TEXT,active INTEGER); CREATE TABLE collector_online_requests(staff_user_id INTEGER,collector_username TEXT,source_associate_key TEXT,password_hash TEXT,status TEXT);");
+    await local.exec("CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,full_name TEXT,active INTEGER); CREATE TABLE associates(id INTEGER PRIMARY KEY,active INTEGER); INSERT INTO associates VALUES(1,1); CREATE TABLE collector_online_requests(staff_user_id INTEGER,collector_username TEXT,source_associate_key TEXT,password_hash TEXT,status TEXT,associate_id INTEGER);");
     await local.run("INSERT INTO users VALUES (1,'staff','Fictional Collector',1)");
-    await local.run("INSERT INTO collector_online_requests VALUES (1,'online.collector',?,?,'pending')",[key,hash]);
+    await local.run("INSERT INTO collector_online_requests VALUES (1,'online.collector',?,?,'pending',1)",[key,hash]);
     const pusher=createCloudCollectorProvision({all:local.all,run:local.run,transport});
+    await local.run('UPDATE associates SET active=0 WHERE id=1');
+    assert.equal((await pusher.flush()).activated,0);
+    await local.run('UPDATE associates SET active=1 WHERE id=1');
     await assert.rejects(pusher.flush(),/lost response/);
     assert.equal((await local.first('SELECT status FROM collector_online_requests')).status,'pending');
     assert.equal((await cloud.first("SELECT COUNT(*) AS n FROM management_accounts WHERE username='online.collector'")).n,1);

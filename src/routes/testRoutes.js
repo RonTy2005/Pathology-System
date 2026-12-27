@@ -435,6 +435,8 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
               value = "122.00";
             } else if (testName.includes("high-sensitivity c-reactive protein") || testName.includes("high sensitivity c-reactive protein") || testName.includes("hs-crp") || testName.includes("hscrp")) {
               value = "0.20";
+            } else if (require('../services/mantoux').matches(test)) {
+              value = parameterName === 'tuberculin dose' ? require('../services/mantoux').doses[0] : '-';
             } else if (testName.includes("semen analysis") || testName.includes("seminogram")) {
               value = require('../services/semenAnalysis').sampleValue(parameterName);
             } else if (testName.includes("urine cotinine") || testName.includes("cotinine, urine")) {
@@ -872,7 +874,7 @@ testRouter.get("/", async (req, res, next) => {
                WHERE tbi.bundle_test_id = t.id
              ) AS bundle_price
       FROM tests t
-      WHERE t.active = 1
+      WHERE (t.active = 1 OR (? AND t.name = ? COLLATE NOCASE))
         AND (t.name LIKE ? OR COALESCE(t.code, '') LIKE ? OR COALESCE(t.category, '') LIKE ?
              OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin'))
              OR (? AND (t.name LIKE '%semen analysis%' OR t.name LIKE '%seminogram%' OR t.code LIKE 'SEMEN001'))
@@ -880,7 +882,8 @@ testRouter.get("/", async (req, res, next) => {
                  AND LOWER(TRIM(t.name)) IN ('phosphorus (serum)', 'inorganic phosphorus (serum)')))
       ORDER BY t.name ASC
       `,
-      [query, query, query, searchText.toLowerCase(), Number(isSemenSearch(searchText)), searchText.toLowerCase()]
+      [Number(req.query.resultEntry === '1' && require('../services/mantoux').matches({ name: searchText })),
+        searchText, query, query, query, searchText.toLowerCase(), Number(isSemenSearch(searchText)), searchText.toLowerCase()]
     );
     const tests = searchText ? searchCatalogue(candidates, searchText) : candidates;
 

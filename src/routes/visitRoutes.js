@@ -74,6 +74,29 @@ function normalizeReusableAdditionRow(row) {
   };
 }
 
+function normalizeAdditionRows(additionalReportRows) {
+  if (!Array.isArray(additionalReportRows) || additionalReportRows.length > 50) {
+    return { error: "Additional test rows must be a list of at most 50 rows" };
+  }
+  const normalizedAdditionalReportRows = [];
+  for (const row of additionalReportRows) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      return { error: "Each additional test row must contain text fields" };
+    }
+    const normalizedRow = {
+      investigation: String(row.investigation ?? ""),
+      result: String(row.result ?? ""),
+      referenceValue: String(row.referenceValue ?? ""),
+      unit: String(row.unit ?? ""),
+    };
+    if (Object.values(normalizedRow).some((value) => value.length > 2000)) {
+      return { error: "Each additional test field must be at most 2,000 characters" };
+    }
+    if (Object.values(normalizedRow).some((value) => value.trim())) normalizedAdditionalReportRows.push(normalizedRow);
+  }
+  return normalizedAdditionalReportRows;
+}
+
 async function rememberReportAdditionTemplates(testId, additionalReportText, additionalReportRows) {
   if (!Number.isInteger(Number(testId)) || Number(testId) <= 0) return;
 
@@ -953,6 +976,7 @@ async function getReportBundle(visitId, reader = null) {
       t.sample_type,
       t.turnaround_hours,
       t.report_body,
+      vt.cbc_differential_json,
       vt.additional_report_text,
       vt.additional_report_rows_json,
       COALESCE(vt.custom_test_price, t.price) AS price,
@@ -1861,27 +1885,17 @@ visitRouter.post(
     if (hasAdditionalReportText && (typeof additionalReportText !== "string" || additionalReportText.length > 20000)) {
       return res.status(400).json({ message: "Additional report text must be text of at most 20,000 characters" });
     }
-    let normalizedAdditionalReportRows = null;
-    if (hasAdditionalReportRows) {
-      if (!Array.isArray(additionalReportRows) || additionalReportRows.length > 50) {
-        return res.status(400).json({ message: "Additional test rows must be a list of at most 50 rows" });
+    const normalizedAdditionalReportRows = hasAdditionalReportRows ? normalizeAdditionRows(additionalReportRows) : [];
+    if (normalizedAdditionalReportRows.error) return res.status(400).json({ message: normalizedAdditionalReportRows.error });
+    const differential = req.body.differentialAddition;
+    let differentialJson = null;
+    if (differential !== undefined) {
+      if (typeof differential?.text !== 'string' || differential.text.length > 20000) {
+        return res.status(400).json({ message: 'Invalid Differential Count text' });
       }
-      normalizedAdditionalReportRows = [];
-      for (const row of additionalReportRows) {
-        if (!row || typeof row !== "object" || Array.isArray(row)) {
-          return res.status(400).json({ message: "Each additional test row must contain text fields" });
-        }
-        const normalizedRow = {
-          investigation: String(row.investigation ?? ""),
-          result: String(row.result ?? ""),
-          referenceValue: String(row.referenceValue ?? ""),
-          unit: String(row.unit ?? ""),
-        };
-        if (Object.values(normalizedRow).some((value) => value.length > 2000)) {
-          return res.status(400).json({ message: "Each additional test field must be at most 2,000 characters" });
-        }
-        if (Object.values(normalizedRow).some((value) => value.trim())) normalizedAdditionalReportRows.push(normalizedRow);
-      }
+      const rows = normalizeAdditionRows(differential.rows);
+      if (rows.error) return res.status(400).json({ message: rows.error });
+      differentialJson = JSON.stringify({ text: differential.text, rows });
     }
     const visitTest = await get(
       `SELECT vt.*, COALESCE(vt.custom_test_name, t.name) AS name, t.category, t.code, COALESCE(vt.custom_test_price, t.price) AS price, vt.external_lab_name
@@ -1900,6 +1914,9 @@ visitRouter.post(
       return res.status(400).json({ message: "Results can only be entered here for pathology tests" });
     }
 
+    if (differentialJson && require('../config/cbc').getCbcVariant(visitTest.name) !== 'standard') {
+      return res.status(400).json({ message: 'Differential Count additions require a CBC report.' });
+    }
     const catalogParameters = visitTest.test_id
       ? await all(
         `SELECT parameter_name, unit, normal_range, reference_value_customized, entry_mode, calculation_formula, calculation_precision, bold_lower_limit, bold_upper_limit
@@ -1995,11 +2012,13 @@ visitRouter.post(
        SET status = 'completed',
            result_entered_at = CURRENT_TIMESTAMP,
            assigned_to = COALESCE(assigned_to, ?),
+           cbc_differential_json = COALESCE(?, cbc_differential_json),
            additional_report_text = CASE WHEN ? THEN ? ELSE additional_report_text END,
            additional_report_rows_json = CASE WHEN ? THEN ? ELSE additional_report_rows_json END
        WHERE id = ?`,
       [
         assignmentClaimUserId,
+        differentialJson,
         hasAdditionalReportText ? 1 : 0,
         hasAdditionalReportText ? additionalReportText : "",
         hasAdditionalReportRows ? 1 : 0,
@@ -2007,6 +2026,10 @@ visitRouter.post(
         visitTestId,
       ]
     );
+    if (differentialJson) {
+      const addition = JSON.parse(differentialJson);
+      await rememberReportAdditionTemplates(visitTest.test_id, addition.text, addition.rows);
+    }
     await rememberReportAdditionTemplates(
       visitTest.test_id,
       hasAdditionalReportText ? additionalReportText : "",

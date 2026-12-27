@@ -1618,15 +1618,15 @@ function renderAdditionalResultRow(row = {}, disabled = false) {
   </tr>`;
 }
 
-function renderResultAdditionalText(test, disabled = false) {
+function renderResultAdditionalText(test, disabled = false, position = "end") {
   const text = String(test.additional_report_text || "");
   const rows = normalizeAdditionalResultRows(test.additional_report_rows_json);
   const expanded = text.trim().length > 0 || rows.length > 0;
   const selectedMode = rows.length ? "test" : (text.trim() ? "text" : "");
-  const holderId = `additional-report-text-${test.id}`;
+  const holderId = `additional-report-text-${test.id}-${position}`;
   const savedRows = escapeResultFieldHtml(JSON.stringify(rows));
-  return `<div class="result-additional-text">
-    <button type="button" class="secondary-btn result-additional-text-toggle" data-additional-text-toggle aria-label="Add optional report content" aria-controls="${holderId}" aria-expanded="${expanded}" ${disabled ? "disabled" : ""}>+</button>
+  return `<div class="result-additional-text" data-addition-position="${position}">
+    <button type="button" class="secondary-btn result-additional-text-toggle" data-additional-text-toggle aria-label="${position === 'differential' ? 'Add content below Differential Count' : 'Add optional report content'}" aria-controls="${holderId}" aria-expanded="${expanded}" ${disabled ? "disabled" : ""}>+</button>
     <div id="${holderId}" data-additional-text-holder data-saved-additional-rows="${savedRows}" ${expanded ? "" : "hidden"}>
       <div class="additional-report-mode-options" role="group" aria-label="Optional report content type">
         <button type="button" class="secondary-btn ${selectedMode === "text" ? "is-selected" : ""}" data-additional-mode="text" aria-pressed="${selectedMode === "text"}" ${disabled ? "disabled" : ""}>Text box</button>
@@ -1657,7 +1657,32 @@ function getAdditionalReportRowsFromForm(form) {
   })));
 }
 
+function reportAdditionPayload(form) {
+  const end = form.querySelector('[data-addition-position="end"]');
+  const differential = form.querySelector('[data-addition-position="differential"]');
+  const text = panel => panel?.querySelector('[data-additional-report-text]')?.value || '';
+  return {
+    additionalReportText: text(end),
+    additionalReportRows: end ? getAdditionalReportRowsFromForm(end) : [],
+    ...(differential ? { differentialAddition: {
+      text: text(differential), rows: getAdditionalReportRowsFromForm(differential)
+    }} : {}),
+  };
+}
+
+function reportAdditionsChanged(form) {
+  return Array.from(form.querySelectorAll('[data-additional-text-holder]')).some(holder => {
+    const input = holder.querySelector('[data-additional-report-text]');
+    return !input.disabled && (input.value !== input.dataset.savedAdditionalText ||
+      JSON.stringify(getAdditionalReportRowsFromForm(holder)) !== holder.dataset.savedAdditionalRows);
+  });
+}
+
 function markAdditionalReportDataSaved(form) {
+  form.querySelectorAll('[data-addition-position]').forEach(markAdditionPanelSaved);
+}
+
+function markAdditionPanelSaved(form) {
   const input = form.querySelector("[data-additional-report-text]");
   const holder = form.querySelector("[data-additional-text-holder]");
   if (input) input.dataset.savedAdditionalText = input.value;
@@ -1665,6 +1690,13 @@ function markAdditionalReportDataSaved(form) {
 }
 
 function attachResultAdditionalText(form) {
+  const testId = Number(form.dataset.testId);
+  const suggestions = Number.isInteger(testId) && testId > 0 && typeof API?.request === "function"
+    ? API.request(`/api/visits/test-addition-suggestions/${testId}`) : null;
+  form.querySelectorAll('[data-addition-position]').forEach(panel => attachAdditionPanel(panel, suggestions));
+}
+
+function attachAdditionPanel(form, suggestions) {
   const button = form.querySelector("[data-additional-text-toggle]");
   const holder = form.querySelector("[data-additional-text-holder]");
   if (!button || !holder) return;
@@ -1807,9 +1839,8 @@ function attachResultAdditionalText(form) {
     }
   });
 
-  const testId = Number(form.dataset.testId);
-  if (Number.isInteger(testId) && testId > 0 && typeof API?.request === "function") {
-    API.request(`/api/visits/test-addition-suggestions/${testId}`).then((data) => {
+  if (suggestions) {
+    suggestions.then((data) => {
       suggestionState.text = Array.isArray(data?.textSuggestions) ? data.textSuggestions.filter((value) => typeof value === "string" && value.trim()) : [];
       suggestionState.rows = normalizeAdditionalResultRows(data?.rowSuggestions || []);
       if (document.activeElement === textEditor) showTextSuggestions(textEditor.innerText);
@@ -1823,15 +1854,12 @@ function attachResultAdditionalText(form) {
 async function savePendingResultAdditionalText(container, saveForm, visitId = null, includeResults = false) {
   for (const form of container.querySelectorAll("[data-result-form]")) {
     if (visitId != null && String(form.dataset.visitId) !== String(visitId)) continue;
-    const input = form.querySelector("[data-additional-report-text]");
-    const holder = form.querySelector("[data-additional-text-holder]");
-    const rowsChanged = holder && JSON.stringify(getAdditionalReportRowsFromForm(form)) !== (holder.dataset.savedAdditionalRows || "[]");
     const inclusionChanged = Array.from(form.querySelectorAll('[data-include-in-report]:not(:disabled)')).some(box => String(box.checked) !== box.dataset.savedChecked);
     const boldChanged = Array.from(form.querySelectorAll('[data-value-bold]:not(:disabled)')).some(field => field.dataset.valueBold !== field.dataset.savedValueBold);
     const snapshot = resultFormSnapshot(form);
     const pendingCalculation = includeResults && Boolean(form.querySelector('[data-calculation-pending="true"]'));
     const resultsChanged = includeResults && form.dataset.keyboardSavedSnapshot != null && snapshot !== form.dataset.keyboardSavedSnapshot;
-    if ((input && !input.disabled && input.value !== input.dataset.savedAdditionalText) || rowsChanged || inclusionChanged || boldChanged || resultsChanged || pendingCalculation) {
+    if (reportAdditionsChanged(form) || inclusionChanged || boldChanged || resultsChanged || pendingCalculation) {
       if (form.querySelector('button[type="submit"]')?.disabled) {
         throw new Error('A result is still saving or cannot be edited. Please check it before continuing.');
       }
@@ -1908,10 +1936,23 @@ function prepareResultEntryParameters(test, savedResults = []) {
   return ordered;
 }
 
-let semenChoiceId = 0;
-function renderResultEntryFields(test, saved, dates) {
+let resultChoiceId = 0;
+function renderResultEntryFields(test, saved, dates, visitTest, disabled) {
   const parameters = prepareResultEntryParameters(test, saved);
   const field = p => p ? renderResultParameterField(p, saved, dates) : '<span></span>';
+  const start = parameters.findIndex(p => p.cbcSection === 'DIFFERENTIAL COUNT');
+  if (start >= 0 && visitTest) {
+    let after = start + 1;
+    while (after < parameters.length && !parameters[after].cbcSection) after++;
+    let addition;
+    try { addition = JSON.parse(visitTest.cbc_differential_json || '{}'); } catch { addition = {}; }
+    const panel = renderResultAdditionalText({
+      id: visitTest.id,
+      additional_report_text: addition?.text,
+      additional_report_rows_json: addition?.rows,
+    }, disabled, 'differential');
+    return parameters.slice(0, after).map(field).join('') + panel + parameters.slice(after).map(field).join('');
+  }
   if (!parameters.some(p => p.semenField)) return parameters.map(field).join('');
   const details = parameters.filter(p => !p.semenExtra && !p.semenField?.time && !p.semenField?.displayUnit);
   const unit = parameters.find(p => p.semenField?.displayUnit);
@@ -1947,15 +1988,13 @@ function renderResultParameterField(parameter, savedResults = [], dateDefaults =
   const savedResult = savedResults.find((result) =>
     normalizeCalculationParameterName(result.parameter_name) === normalizeCalculationParameterName(parameterName)
   );
-  const options = parameter.semenField?.options;
-  const choiceId = options ? 'semen-options-' + ++semenChoiceId : '';
+  const options = parameter.entryOptions || parameter.semenField?.options;
+  const choiceId = options ? 'result-options-' + ++resultChoiceId : '';
   const normalizedParameterName = parameterName.toLowerCase();
   const isDate = Object.prototype.hasOwnProperty.call(dateDefaults, parameterName);
   const value = savedResult?.value ?? (isDate ? dateDefaults[parameterName] : normalizedParameterName.includes("sample type")
     ? "Blood"
-    : normalizedParameterName.includes("tuberculin dose")
-      ? "0.1 mL of 1 TU PPD"
-      : "");
+    : "");
   const valueBold = savedResult?.value_bold === 1 || savedResult?.value_bold === true;
   const shownBold = valueBold || savedResult?.auto_bold === 1 || savedResult?.auto_bold === true;
   const entryMode = parameter.entry_mode === "calculated" ? "calculated" : "manual";
@@ -1988,10 +2027,10 @@ function renderResultParameterField(parameter, savedResults = [], dateDefaults =
   return `
     ${parameter.cbcSection || parameter.routineSection ? `<div class="result-section-heading">${escapeResultFieldHtml(parameter.cbcSection || parameter.routineSection)}</div>` : ''}
     <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} ${parameter.hideUrineEntry ? 'hidden' : ''} style="${isHeader ? headerStyle : ""}">
-      <span>${escapeResultFieldHtml(parameter.semenField?.label || parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
+      <span>${escapeResultFieldHtml(parameter.entryLabel || parameter.semenField?.label || parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
         ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
-        : `<input ${options ? 'list="' + choiceId + '"' : ''} aria-label="${escapeResultFieldHtml(parameterName)}" ${isDate ? 'type="date"' : 'placeholder="Enter value"'} class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
+        : `<input ${options ? 'autocomplete="off" list="' + choiceId + '"' : ''} aria-label="${escapeResultFieldHtml(parameterName)}" ${isDate ? 'type="date"' : 'placeholder="Enter value"'} class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
       ${options ? `<datalist id="${choiceId}">${options.map(v => '<option value="' + escapeResultFieldHtml(v) + '"></option>').join('')}</datalist>` : ''}
       <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(parameterName)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
     </div>
@@ -2465,8 +2504,7 @@ function resultFormSnapshot(form) {
   return JSON.stringify({
     fields: Array.from(form.querySelectorAll('[data-parameter-row] input, [data-parameter-row] textarea'), input => input.type === 'checkbox' ? input.checked : input.value),
     bold: Array.from(form.querySelectorAll('[data-value-bold]'), input => input.dataset.valueBold),
-    text: form.querySelector('[data-additional-report-text]')?.value || '',
-    rows: getAdditionalReportRowsFromForm(form),
+    ...reportAdditionPayload(form),
   });
 }
 

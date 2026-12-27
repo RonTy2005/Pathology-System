@@ -109,8 +109,9 @@ userRouter.get("/", async (_req, res, next) => {
   try {
     const users = await all(
 `SELECT u.id,u.username,u.role,u.full_name,u.employee_code,u.joining_date,u.employment_title,u.permissions,u.access_controls,u.diagnostic_modalities,u.profile_image,u.id_card_updated_at,u.active,u.created_at,
-        s.collector_username,CASE WHEN s.staff_user_id IS NULL THEN NULL ELSE COALESCE(r.status,'pending') END AS collector_online_status
+        s.collector_username,CASE WHEN s.staff_user_id IS NULL THEN NULL WHEN a.active=0 THEN 'inactive in lab' ELSE COALESCE(r.status,'pending') END AS collector_online_status
        FROM users u LEFT JOIN staff_collector_links s ON s.staff_user_id=u.id
+       LEFT JOIN associates a ON a.id=s.associate_id
        LEFT JOIN collector_online_requests r ON r.staff_user_id=u.id
        WHERE NOT EXISTS (SELECT 1 FROM online_associate_links o WHERE o.audit_user_id=u.id)
        ORDER BY u.created_at DESC`

@@ -95,6 +95,30 @@ async function main() {
     })()`);
     assert.equal(boldText.bold, true, 'Ctrl+B should bold selected text');
     assert.match(boldText.restored, /<strong>important<\/strong>/);
+    const additions = await win.webContents.executeJavaScript(`(() => {
+      const visit={id:55};
+      const test={name:'CBC',parameters:['Neutrophils','Basophils','MCV'].map(parameter_name=>({parameter_name}))};
+      const form=document.createElement('form');
+      form.innerHTML=renderResultEntryFields(test,[],{},visit,false)+renderResultAdditionalText(visit);
+      document.body.append(form);
+      attachResultAdditionalText(form);
+      const panel=form.querySelector('[data-addition-position="differential"]');
+      const after=panel.nextElementSibling.textContent;
+      panel.querySelector('button').click();
+      panel.querySelector('[data-additional-mode="test"]').click();
+      panel.querySelector('[data-additional-investigation]').value='Extra test';
+      panel.querySelector('[data-additional-mode="text"]').click();
+      const editor=panel.querySelector('[data-additional-rich-editor]');
+      editor.innerText='DLC text';editor.dispatchEvent(new Event('input'));
+      const payload=reportAdditionPayload(form);
+      form.remove();
+      return {after,payload};
+    })()`);
+    assert.equal(additions.after,'RED BLOOD CELL INDICES');
+    assert.equal(additions.payload.differentialAddition.rows[0].investigation,'Extra test');
+    assert.equal(additions.payload.differentialAddition.text,'DLC text');
+    assert.equal(additions.payload.additionalReportRows.length,0);
+    assert.equal(additions.payload.additionalReportText,'');
     const registrationFlow = await win.webContents.executeJavaScript(`(() => {
       const form=document.createElement('form');form.innerHTML='<input id="patientName"><input id="patientPhone"><input id="patientAge" type="number"><select id="patientGender"><option>Male</option><option>Female</option></select><input id="registrationTime"><select id="sampleSource"><option>lab</option></select><select id="associateSelectNew" disabled></select><input id="doctorSearch"><input id="testSearch"><div hidden><input id="outsideTestName"><input id="outsideTestPrice"><input id="outsideLabName"><button type="button" id="addOutsideTestBtn">Add</button></div><input type="number" id="discount"><input type="number" id="amountPaid"><select id="paymentMode"><option>Cash</option></select><button type="submit">Generate bill</button>';document.body.append(form);bindNewVisitEnterNavigation(form);
       const enter=id=>{const field=form.querySelector(id);field.focus();const event=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});field.dispatchEvent(event);return document.activeElement.id || document.activeElement.textContent};

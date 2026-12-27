@@ -9,6 +9,7 @@ function createCloudCollectorProvision({all,run,transport}) {
     try {
       const rows=await all(`SELECT r.staff_user_id,r.collector_username,r.source_associate_key,r.password_hash,u.full_name,u.username
         FROM collector_online_requests r JOIN users u ON u.id=r.staff_user_id
+        JOIN associates a ON a.id=r.associate_id AND a.active=1
         WHERE r.status='pending' AND u.active=1 ORDER BY r.staff_user_id<=?,r.staff_user_id LIMIT 25`,[lastChecked]);
       for (const row of rows) {
         const payload={sourceAssociateKey:row.source_associate_key,username:row.collector_username,

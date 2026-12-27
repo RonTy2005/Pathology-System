@@ -156,8 +156,7 @@ async function saveResultForm(form) {
   const snapshot = resultFormSnapshot(form);
   const payload = {
     visitTestId: Number(form.dataset.visitTestId),
-    additionalReportText: form.querySelector("[data-additional-report-text]")?.value || "",
-    additionalReportRows: getAdditionalReportRowsFromForm(form),
+    ...reportAdditionPayload(form),
     parameters: Array.from(form.querySelectorAll("[data-parameter-row]")).map((row) => {
       const input = row.querySelector("input:not([type=checkbox]), textarea");
       return {
@@ -235,7 +234,8 @@ async function loadVisit(visitId) {
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
-    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates);
+    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates, test,
+      !hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit")));
 
     if (!hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit"))) {
       holder.querySelectorAll('[data-include-in-report], [data-semen-unit]').forEach(box => { box.disabled = true; });
@@ -334,7 +334,8 @@ async function loadPatientVisit(visitId) {
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`patient-parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
-    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates);
+    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates, test,
+      !hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit")));
 
     if (!hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit"))) {
       holder.querySelectorAll('[data-include-in-report], [data-semen-unit]').forEach(box => { box.disabled = true; });

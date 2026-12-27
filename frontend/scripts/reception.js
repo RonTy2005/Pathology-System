@@ -2602,7 +2602,7 @@ async function loadResultsVisit(visitId) {
     const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
     const holder = document.getElementById(`results-parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, canEditResult(test))) continue;
-    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates);
+    holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates, test, !canEditResult(test));
 
     if (!canEditResult(test)) {
       holder.querySelectorAll('input, textarea, select, button').forEach(box => { box.disabled = true; });
@@ -2653,8 +2653,7 @@ async function saveResultsForm(form) {
   const snapshot = resultFormSnapshot(form);
   const payload = {
     visitTestId: Number(form.dataset.visitTestId),
-    additionalReportText: form.querySelector("[data-additional-report-text]")?.value || "",
-    additionalReportRows: getAdditionalReportRowsFromForm(form),
+    ...reportAdditionPayload(form),
     parameters: Array.from(form.querySelectorAll("[data-parameter-row]")).map((row) => {
       const input = row.querySelector("input:not([type=checkbox]), textarea");
       return {
@@ -2786,12 +2785,7 @@ resultsSaveAllBtn.addEventListener("click", async () => {
       }));
 
       // Only save if there are values entered
-      const additionalTextInput = form.querySelector("[data-additional-report-text]");
-      const additionalRowsChanged = JSON.stringify(getAdditionalReportRowsFromForm(form))
-        !== (form.querySelector("[data-additional-text-holder]")?.dataset.savedAdditionalRows || "[]");
-      if (parameters.some(p => p.value) || form.querySelector('[data-include-in-report]:not(:checked)') || additionalTextInput?.value.trim()
-        || (additionalTextInput && additionalTextInput.value !== additionalTextInput.dataset.savedAdditionalText)
-        || additionalRowsChanged) {
+      if (parameters.some(p => p.value) || form.querySelector('[data-include-in-report]:not(:checked)') || reportAdditionsChanged(form)) {
         await saveResultsForm(form);
         saved++;
       }

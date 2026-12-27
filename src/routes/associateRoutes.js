@@ -158,26 +158,25 @@ associateRouter.patch(
 
 associateRouter.delete("/:id", allowRoles(ROLES.ADMIN, ROLES.MANAGER), allowPermissions(PERMISSIONS.MANAGE_ASSOCIATES), async (req, res, next) => {
   try {
-    const associateId = parseInt(req.params.id);
-    const assoc = await get("SELECT * FROM associates WHERE id = ?", [associateId]);
-    if (await get('SELECT staff_user_id FROM staff_collector_links WHERE associate_id = ?', [associateId])) {
-      return res.status(409).json({ message: 'This associate is linked to an employee and cannot be deleted' });
-    }
-    if (!assoc) {
-      return res.status(404).json({ message: "Associate not found" });
-    }
-
-    await run("DELETE FROM associates WHERE id = ?", [associateId]);
-
-    await logAction({
-      userId: req.user.id,
-      action: "associate_delete",
-      entityType: "associate",
-      entityId: associateId,
-      meta: { name: assoc.name, code: assoc.associate_code },
+    const associateId = Number(req.params.id);
+    if (!Number.isSafeInteger(associateId) || associateId < 1) return res.status(400).json({ message: "Invalid associate ID" });
+    // Keep the identity for old visits, employee links and commission payments.
+    const found = await transaction(async () => {
+      const assoc = await get("SELECT name, associate_code, active FROM associates WHERE id = ?", [associateId]);
+      if (!assoc) return false;
+      if (!assoc.active) return true;
+      await run("UPDATE associates SET active = 0 WHERE id = ?", [associateId]);
+      await logAction({
+        userId: req.user.id,
+        action: "associate_deactivated",
+        entityType: "associate",
+        entityId: associateId,
+        meta: { name: assoc.name, code: assoc.associate_code },
+      });
+      return true;
     });
-
-    res.json({ ok: true });
+    if (!found) return res.status(404).json({ message: "Associate not found" });
+    res.json({ ok: true, active: false });
   } catch (error) {
     next(error);
   }

@@ -45,6 +45,21 @@ function parseAdditionalReportRows(value) {
   })).filter((row) => Object.values(row).some((field) => field.trim()));
 }
 
+function renderAdditionalRows(rows) {
+  return rows.map((row) => `<tr data-additional-report-row><td>${escapeAdditionalReportHtml(row.investigation)}</td><td>${escapeAdditionalReportHtml(row.result)}</td><td>${escapeAdditionalReportHtml(row.referenceValue)}</td><td>${escapeAdditionalReportHtml(row.unit)}</td></tr>`).join("");
+}
+
+function differentialContent(json) {
+  if (!json) return '';
+  let addition;
+  try { addition = JSON.parse(json); } catch { return ''; }
+  const text = String(addition?.text || '');
+  const note = text.trim()
+    ? `<tr data-differential-note><td colspan="4"><div class="additional-report-text"><p>${renderAdditionalReportText(text)}</p></div></td></tr>`
+    : '';
+  return renderAdditionalRows(parseAdditionalReportRows(addition?.rows)) + note;
+}
+
 function appendAdditionalReportText(html, tests = []) {
   if (tests.length !== 1) return html;
   const test = tests[0] || {};
@@ -83,7 +98,7 @@ function appendAdditionalReportText(html, tests = []) {
     const tableBody = html.slice(resultTable.openEnd, resultTable.closeStart);
     const closeBodyIndex = tableBody.lastIndexOf("</tbody>");
     if (closeBodyIndex >= 0) {
-      const rowMarkup = rows.map((row) => `<tr data-additional-report-row><td>${escapeAdditionalReportHtml(row.investigation)}</td><td>${escapeAdditionalReportHtml(row.result)}</td><td>${escapeAdditionalReportHtml(row.referenceValue)}</td><td>${escapeAdditionalReportHtml(row.unit)}</td></tr>`).join("");
+      const rowMarkup = renderAdditionalRows(rows);
       const insertion = resultTable.openEnd + closeBodyIndex;
       output = html.slice(0, insertion) + rowMarkup + html.slice(insertion);
     }
@@ -109,4 +124,4 @@ function appendAdditionalReportText(html, tests = []) {
   return output;
 }
 
-module.exports = { appendAdditionalReportText, parseAdditionalReportRows, joinAdditionalReportTexts };
+module.exports = { differentialContent, appendAdditionalReportText, parseAdditionalReportRows, joinAdditionalReportTexts };

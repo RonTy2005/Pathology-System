@@ -124,6 +124,10 @@ test('owner pairing, online IDs, blocking, restoration and offline expiry',async
     const resetCode=await (await owner('pairing','POST',{labId,reset:true})).json();
     assert.match(resetCode.code,/^[A-F0-9-]{39}$/);
     assert.equal(resetCode.reset,true);
+    // Checking before entering the new code must clear the local grant and lock the app.
+    await assert.rejects(licence.refresh(),/pairing code/);
+    assert.equal(licence.status().status,'unpaired');
+    assert.equal(allowed(licence,'GET'),423);
     assert.equal((await licence.refresh(resetCode.code)).plan,'growth');
     const hist=await (await owner('license-history?labId='+labId)).json();
     assert.ok(hist.history.some(h=>h.event==='license_reissued' && h.note==='Renewal test'));

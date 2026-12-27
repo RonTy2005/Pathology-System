@@ -450,6 +450,7 @@ async function createTables() {
   await ensureColumn("visit_tests", "external_lab_name", "TEXT");
   await ensureColumn("visit_tests", "custom_test_name", "TEXT");
   await ensureColumn("visit_tests", "custom_test_price", "REAL");
+  await ensureColumn("visit_tests", "cbc_differential_json", "TEXT NOT NULL DEFAULT '{}'");
   await ensureColumn("visit_tests", "additional_report_text", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn("visit_tests", "additional_report_rows_json", "TEXT NOT NULL DEFAULT '[]'");
 
@@ -9783,11 +9784,7 @@ async function ensureMantouxTestConfiguration() {
     category: "Serology",
     sampleType: "Skin",
     turnaroundHours: 48,
-    parameters: [
-      { name: "Tuberculin Dose", aliases: ["Dose"], unit: "", normalRange: "0.1 mL of 1 TU PPD" },
-      { name: "Induration (mm)", aliases: ["Induration", "Induration Size"], unit: "mm", normalRange: "" },
-      { name: "Result after 48 hours", aliases: ["Mantoux Result", "Result"], unit: "", normalRange: "See interpretation table" },
-    ],
+    parameters: require('../services/mantoux').fields,
   });
 }
 
@@ -14251,6 +14248,8 @@ async function initializeDatabase() {
   await applyOneTimeMigration('sputum-culture-tests-v1', addSputumCultureTests);
   await applyOneTimeMigration('semen-timed-motility-v1', () =>
     require('../services/semenAnalysis').upgrade({ all, run, transaction }));
+  await applyOneTimeMigration('mantoux-single-format-v1', () =>
+    require('../services/mantoux').upgrade({ all, run, transaction }));
   await applyOneTimeMigration('stool-pus-routine-v1', async () => {
     const { profiles, routineProfile } = require('../services/routineExaminations');
     const tests = await all('SELECT name, code FROM tests');
@@ -14277,6 +14276,16 @@ async function initializeDatabase() {
       await run(`INSERT INTO tests(name, code, category, sample_type, price, active, created_at)
         VALUES ('PUS Culture & Sensitivity', 'PUSCS', 'Microbiology', 'Pus', 0, 1, ?)`, [buildNow()]);
       await ensurePusCultureSensitivityTestConfiguration({ all, get, run, transaction: work => work() });
+    });
+  });
+  await applyOneTimeMigration('semen-culture-test-v1', async () => {
+    const cultures = require('../../frontend/scripts/urineCulture');
+    const tests = await all('SELECT name, code FROM tests');
+    if (tests.some(test => cultures.forTest(test)?.key === 'semen')) return;
+    await transaction(async () => {
+      await run(`INSERT INTO tests(name, code, category, sample_type, price, active, created_at)
+        VALUES ('Semen Culture', 'SEMENCS', 'Microbiology', 'Semen', 0, 1, ?)`, [buildNow()]);
+      await ensureSemenCultureConfiguration({ all, get, run, transaction: work => work() });
     });
   });
   // Existing labs restore their own catalogue after seeding. Upgrade only the ratio.

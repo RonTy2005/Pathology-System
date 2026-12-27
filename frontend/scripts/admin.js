@@ -2629,7 +2629,7 @@ async function loadAssociates() {
           <button class="secondary-btn" data-edit-associate="${associate.id}" type="button">Edit</button>
           ${associate.associate_type !== 'collector' || Number(associate.commission_percent || 0) ? `<button class="secondary-btn" data-ledger-associate="${associate.id}" type="button">Ledger</button>` : ''}
           ${associate.associate_type === 'partner' ? `<button class="secondary-btn" data-link-online-associate="${associate.id}" type="button">Link online login</button>` : ''}
-          <button class="danger-btn" data-delete-associate="${associate.id}" type="button">Delete</button>
+          <button class="danger-btn" data-delete-associate="${associate.id}" type="button">Deactivate</button>
         </div>
       </div>
     `
@@ -2685,12 +2685,16 @@ async function loadAssociates() {
     button.addEventListener("click", async () => {
       const assocId = button.dataset.deleteAssociate;
       const assoc = data.associates.find(a => a.id == assocId);
-      if (!confirm(`Deactivate associate "${assoc.name}"?`)) return;
+      if (!confirm(`Deactivate "${assoc.name}" in this lab? Past bills and payments will be kept. If linked online, disable the website login and sync outstanding bookings first. Deactivating here stops new booking imports for this ID.`)) return;
+      button.disabled = true;
       try {
         await API.request(`/api/associates/${assocId}?_=${Date.now()}`, { method: "DELETE" });
+        if (document.getElementById("editingAssociateId").value === assocId) document.getElementById("clearAssociateFormBtn").click();
         await loadAssociates();
+        showMessage("associateMessage", "Deactivated in this lab. Website access is managed separately.");
       } catch (error) {
-        console.error('Delete associate error:', error);
+        button.disabled = false;
+        console.error('Deactivate associate error:', error);
         alert(error.message);
       }
     });
@@ -2980,18 +2984,24 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
         catch (error) { showMessage('userMessage',`User updated, but the password was not changed: ${error.message}`,true); return; }
         passwordInput.value='';
       }
-      if (!collectorSetup) alert('User updated successfully');
+      if (!collectorSetup) showMessage("userMessage", "User updated successfully.");
     } else {
       if (collectorSetup) payload.collectorSetup=collectorSetup;
       await API.request("/api/users", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      if (!collectorSetup) alert('User created successfully');
+      if (!collectorSetup) showMessage("userMessage", "User created successfully.");
     }
 
     resetUserForm();
     await loadUsers();
+    if (editingUserId && String(editingUserId) === String(getUser()?.id || "")) {
+      try {
+        const me = await API.request("/api/auth/me");
+        if (me?.user) localStorage.setItem("labUser", JSON.stringify(me.user));
+      } catch (_error) { /* Keep current session data if refresh fails. */ }
+    }
     if (collectorSetup) {
       const saved = usersCache.find(user => user.collector_username === collectorSetup.username);
       const state = saved?.collector_online_status;
@@ -3972,6 +3982,53 @@ async function loadLicenceOverview() {
     addCell('Online features', state.online ? 'Included' : 'Not included');
     addCell('Last checked', state.checkedAt ? new Date(state.checkedAt).toLocaleString('en-IN') : 'Not yet checked');
     card.append(grid);
+    if (state.status === 'unpaired' || !state.configured) {
+      const pairWrap = document.createElement('div');
+      pairWrap.style.cssText = 'padding:12px 14px;border-radius:10px;background:#fff8e8;border:1px solid #f2d18b;display:grid;gap:8px';
+      const note = document.createElement('p');
+      note.style.cssText = 'margin:0;color:#7a4b06;font-size:13px;font-weight:600';
+      if (getUser()?.role === 'superadmin') {
+        note.textContent = 'This server needs a pairing code from the LabShield owner dashboard.';
+        const form = document.createElement('form');
+        form.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.required = true;
+        input.maxLength = 48;
+        input.autocomplete = 'off';
+        input.placeholder = 'Enter pairing code (XXXX-XXXX-...)';
+        input.style.cssText = 'flex:1 1 240px;margin:0';
+        const btn = document.createElement('button');
+        btn.type = 'submit';
+        btn.className = 'primary-btn';
+        btn.textContent = 'Pair this server';
+        const msg = document.createElement('span');
+        msg.style.cssText = 'font-size:12.5px;color:#7a4b06;width:100%';
+        form.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          btn.disabled = true;
+          msg.textContent = 'Pairing server…';
+          try {
+            await API.request('/api/settings/subscription/pair', {
+              method: 'POST',
+              body: JSON.stringify({ code: input.value.trim() }),
+            });
+            input.value = '';
+            await loadRegistrationFees(false, 'Server paired successfully.');
+          } catch (error) {
+            msg.textContent = error.message || 'Could not pair this server.';
+          } finally {
+            btn.disabled = false;
+          }
+        });
+        form.append(input, btn, msg);
+        pairWrap.append(note, form);
+      } else {
+        note.textContent = 'This server needs a pairing code. Ask your Super Admin to enter it on the Installation licence screen.';
+        pairWrap.append(note);
+      }
+      card.append(pairWrap);
+    }
     host.append(card);
   } catch (error) {
     host.textContent = 'Could not load licence details: ' + (error.message || 'Unavailable');

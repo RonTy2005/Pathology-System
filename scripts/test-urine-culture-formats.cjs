@@ -175,15 +175,22 @@ test('Urine and sputum C/S save, reopen, switch formats and finalize without mix
       assert.ok(!html.includes(specimen + ' RBC') && !html.includes('>RBC</td>'));
       assert.ok(html.includes('REPORT ON EXAMINATION OF ' + specimen.toUpperCase()));
     }
-    for (const code of ['PUSCS', 'STOOLCULTURE']) {
-      const test = await get('SELECT * FROM tests WHERE code=?', [code]);
+    for (const [code, specimen] of [['PUSCS','Pus'], ['STOOLCULTURE','Stool'], [null,'Semen']]) {
+      const test = code ? await get('SELECT * FROM tests WHERE code=?', [code])
+        : await get("SELECT * FROM tests WHERE name='Semen Culture' AND active=1 LIMIT 1");
       const profile = cs.forTest(test);
-      const specimen = code === 'PUSCS' ? 'Pus' : 'Stool';
+      assert.equal(profile.key, specimen.toLowerCase());
+      if (specimen === 'Semen') {
+        assert.equal(cs.forTest({name:'Spermoculture'}), profile);
+        assert.equal(cs.forTest({name:'Semen Analysis - Seminogram'}), null);
+        const sample = await request('/tests/' + test.id + '/sample-report');
+        assert.ok(sample.includes('semen-cs-growth') && sample.includes('semen-cs-no-growth'));
+      }
       assert.equal(profile, cs.forTest({name: specimen + ' C/S'}));
       assert.equal(profile, cs.forTest({name: specimen + ' Culture and Sensitivity'}));
       const previews = await require('../src/services/combinedUrineService').prepareCulturePreviewTests([test]);
       assert.deepEqual(previews.map(t => profile.formatOf(t.parameters)), ['Growth', 'No growth']);
-      const { visit } = await request('/patients', { name:'Sample', age:32, gender:'Female',
+      const { visit } = await request('/patients', { name:'Sample', age:32, gender:specimen === 'Semen' ? 'Male' : 'Female',
         createVisit:true, tests:[{ id:test.id }], paymentMode:'cash' }, 201);
       const path = '/visits/' + visit.id;
       const visitTestId = (await request(path)).tests[0].id;

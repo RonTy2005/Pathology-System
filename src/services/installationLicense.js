@@ -57,7 +57,13 @@ async function createInstallationLicense({get,run,portalUrl,fetchImpl,publicKey=
       if (error.status===403 && code!==undefined) throw failure('Check the pairing code and installation ID. The code may have expired or already been used.');
       throw failure('The licence service is unavailable. Check your connection and retry.',503);
     }
-    if (!answer?.paired) throw failure('This installation needs a pairing code.');
+    if (!answer?.paired) {
+      if (grant) {
+        await run('UPDATE installation_license SET token=NULL,meter_key=NULL WHERE id=1');
+        grant = null;
+      }
+      throw failure('This installation needs a pairing code.');
+    }
     const next = verify(answer.token);
     if (next.nonce!==nonce || next.checkedAt < (grant?.checkedAt || 0)) throw failure('Invalid licence response.',502);
     const nextDay = [day(next.checkedAt),lastDay || ''].sort().pop();
