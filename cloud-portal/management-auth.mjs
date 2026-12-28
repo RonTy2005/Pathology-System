@@ -11,7 +11,9 @@ const labAccess = `l.active=1 AND l.online_ids_enabled=1 AND NOT EXISTS (
 )`;
 const encoder = new TextEncoder();
 const COOKIE = '__Host-labshield_session';
-const SESSION_MS = 8 * 60 * 60 * 1000;
+// Keep users signed in for up to 1 year (within Chromium's 400-day cookie cap)
+// until they explicitly sign out or their account/lab is deactivated or blocked.
+const SESSION_MS = 365 * 24 * 60 * 60 * 1000;
 // Fixed, versioned parameters: input records cannot choose their own work factor.
 const SCRYPT_OPTIONS = { N:16384, r:8, p:5, maxmem:64*1024*1024 };
 const HASH_PREFIX = 'scrypt-v1';

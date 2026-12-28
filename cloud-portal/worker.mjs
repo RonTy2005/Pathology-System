@@ -1,3 +1,4 @@
+import { handlePushSubscription, notifyOwnersPush } from './web-push.mjs';
 import { readRegistrationBilling, submitTransfer } from './registration-billing.mjs';
 import { checkInstallation } from './licensing.mjs';
 import { snapshotDeadline } from './retention.mjs';
@@ -135,7 +136,7 @@ export default {
     ctx.waitUntil(cleanupExpired(env));
     if (env.MANAGEMENT_ENABLED === '1') { ctx.waitUntil(cleanupManagementAuth(env)); ctx.waitUntil(cleanupCollectorBookings(env)); ctx.waitUntil(cleanupCollectionRequests(env)); }
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/management/')) {
       if (env.MANAGEMENT_ENABLED !== '1') return reply(503, { message: 'Staff sign-in is not available yet.' });
@@ -152,6 +153,7 @@ export default {
       if (url.pathname === '/api/management/collector-catalogue' && request.method === 'GET') return readCollectorCatalogue(request, env);
       if (url.pathname === '/api/management/bill-profile' && request.method === 'GET') return getBillProfile(request, env);
       if (url.pathname === '/api/management/collector-bookings') return handleCollectorBookings(request, env);
+      if (url.pathname === '/api/management/push') return handlePushSubscription(request, env);
       if (url.pathname === '/api/management/accounts') return handleAccounts(request, env);
       if (['/api/management/labs','/api/management/licenses','/api/management/license-history','/api/management/pairing','/api/management/payments'].includes(url.pathname)) return handleOwnerManagement(request, env);
       return handleManagementAuth(request, env);
@@ -236,6 +238,16 @@ export default {
         let data;
         try { data=await readSmallJson(request); } catch { return reply(400,{}); }
         const status=await submitTransfer(env,licence[1],data);
+        if (status === 201) {
+          const lab = await env.DB.prepare('SELECT display_name FROM management_labs WHERE lab_id=?').bind(licence[1]).first();
+          const rupeesText = Number.isSafeInteger(data?.amountPaise) ? `₹${(data.amountPaise / 100).toFixed(2)}` : 'Payment';
+          const task = notifyOwnersPush(env, {
+            title: 'Payment marked as paid',
+            body: `${lab?.display_name || licence[1]} marked ${rupeesText} paid (${data?.reference || 'UPI'}). Tap to review.`,
+            url: '/workspace/',
+          });
+          if (ctx?.waitUntil) ctx.waitUntil(task); else await task;
+        }
         return reply(status,{submitted:status===201});
       }
       return checkInstallation(request,env,licence[1]);

@@ -112,6 +112,17 @@ export async function handleOwnerManagement(request, env) {
       WHERE lab_id=? AND id=? AND status='pending'`).bind(data.status,actor.id,data.labId,data.id).run();
     return result.meta.changes===1?reply(200,{reviewed:true}):reply(409,{message:'No pending transfer found. Refresh the list.'});
   }
+  if(path==='/api/management/payments' && request.method==='DELETE'){
+    if(!Number.isSafeInteger(data.id))return reply(400,{message:'Invalid payment.'});
+    const row=await env.DB.prepare('SELECT id FROM management_payments WHERE lab_id=? AND id=?').bind(data.labId,data.id).first();
+    if(!row)return reply(404,{message:'Payment not found.'});
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM management_usage_payments WHERE payment_id=?').bind(data.id),
+      env.DB.prepare('DELETE FROM management_payments WHERE lab_id=? AND id=?').bind(data.labId,data.id),
+      env.DB.prepare("INSERT INTO management_audit(actor_id,lab_id,action,target_id) VALUES (?,?,'payment_marked_unpaid',?)").bind(actor.id,data.labId,String(data.id)),
+    ]);
+    return reply(200,{removed:true});
+  }
   if (path === '/api/management/payments' && request.method === 'POST') {
     if (data.purpose!==undefined && !['usage','subscription'].includes(data.purpose)) return reply(400,{message:'Invalid payment purpose'});
     const method = typeof data.method === 'string' ? data.method.trim() : '';

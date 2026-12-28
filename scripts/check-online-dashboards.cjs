@@ -62,7 +62,7 @@ const server=http.createServer((req,res)=>{
     assert.match(summary,/HYBRID · 365 days/);
     assert.match(summary,/Test lab/);
     assert.match(summary,/lab_b{32}/);
-    assert.ok(ownerAccess.every(p=>['session','labs','payments','pairing','accounts','license-history'].includes(p.split('/').pop())));
+    assert.ok(ownerAccess.every(p=>['session','labs','payments','pairing','accounts','license-history','push'].includes(p.split('/').pop())));
     assert.equal(await w.webContents.executeJavaScript(`document.querySelector('#owner-lab').options.length`),1);
     await w.webContents.executeJavaScript(`document.querySelector('#platform-summary button').click()`);
     assert.equal(await w.webContents.executeJavaScript(`document.querySelector('#workspace-section-subscriptions').hidden`),false);
@@ -77,7 +77,7 @@ const server=http.createServer((req,res)=>{
     assert.deepEqual(preview.slice(0,2),[true,true]);
     assert.match(preview[2],/₹1 per registration/);assert.equal(preview[3],false);
     await w.webContents.executeJavaScript(`document.querySelector('[data-section="payments"]').click()`);
-    if(!partialOutage)assert.match(await w.webContents.executeJavaScript(`document.querySelector('.transfer-review').textContent`),/testUTR.*Confirm receiptReject/);
+    if(!partialOutage)assert.match(await w.webContents.executeJavaScript(`document.querySelector('.transfer-review').textContent`),/testUTR.*Mark paidMark unpaid/);
     if(!partialOutage)assert.match(await w.webContents.executeJavaScript(`document.querySelector('#usage-summary').textContent`),/Outstanding₹15.00/);
     await w.webContents.executeJavaScript(`document.querySelector('[data-section="subscriptions"]').click()`);
     await w.webContents.executeJavaScript(`document.getElementById('issue-code').click()`);

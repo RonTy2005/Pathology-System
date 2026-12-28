@@ -4090,12 +4090,45 @@ async function loadRegistrationFees(refresh=false, notice='') {
         [t.paid_on,t.method,t.reference,money(t.amount_paise),reviewLabel(t.status)]));
     }
     const remaining=data.outstandingPaise-data.pendingPaise;
-    document.getElementById('registrationInstructions').textContent=data.instructions || 'Contact LabShield for payment details.';
+    document.getElementById('registrationInstructions').textContent=data.instructions || '';
     feeForm.elements.amount.max=(remaining/100).toFixed(2);
     feeForm.elements.paidOn.max=new Date(Date.now()+330*60000).toISOString().slice(0,10);
     feeForm.hidden=!(remaining>0);
+    if (remaining > 0) {
+      if (!feeForm.elements.amount.value || Number(feeForm.elements.amount.value) <= 0 || Number(feeForm.elements.amount.value) * 100 > remaining) {
+        feeForm.elements.amount.value = (remaining / 100).toFixed(2);
+      }
+      await updateRegistrationQr(Math.round(Number(feeForm.elements.amount.value) * 100));
+    } else {
+      const qrCard = document.getElementById('registrationQrCard');
+      if (qrCard) qrCard.hidden = true;
+    }
   } catch(error){feeMessage.textContent=notice+' '+error.message;}
 }
+let registrationQrSeq = 0;
+async function updateRegistrationQr(amountPaise) {
+  const card = document.getElementById('registrationQrCard');
+  const img = document.getElementById('registrationQrImage');
+  const amt = document.getElementById('registrationQrAmount');
+  const upi = document.getElementById('registrationQrUpi');
+  if (!card || !img) return;
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) { card.hidden = true; return; }
+  const seq = ++registrationQrSeq;
+  try {
+    const qr = await API.request(`/api/settings/registration-billing/qr?amountPaise=${amountPaise}&note=${encodeURIComponent('LabShield Forever Free')}`);
+    if (seq !== registrationQrSeq || !qr?.qrDataUrl) return;
+    img.src = qr.qrDataUrl;
+    if (amt) amt.textContent = '₹' + (qr.amount || (amountPaise / 100).toFixed(2));
+    if (upi) upi.textContent = qr.upiId || 's3057620120@slc';
+    card.hidden = false;
+  } catch (_error) {
+    if (seq === registrationQrSeq) card.hidden = true;
+  }
+}
+feeForm?.elements?.amount?.addEventListener('input', () => {
+  const value = Math.round(Number(feeForm.elements.amount.value) * 100);
+  if (Number.isSafeInteger(value) && value > 0) updateRegistrationQr(value);
+});
 document.getElementById('refreshRegistrationFees')?.addEventListener('click',()=>loadRegistrationFees(true));
 feeForm?.addEventListener('submit',async event=>{
   event.preventDefault();

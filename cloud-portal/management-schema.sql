@@ -279,3 +279,13 @@ CREATE TABLE IF NOT EXISTS management_license_history (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS management_license_history_lab ON management_license_history(lab_id, id DESC);
+
+-- Web Push subscriptions for PWA notifications (e.g., owner phone alerts when a lab marks a payment paid).
+CREATE TABLE IF NOT EXISTS management_push_subscriptions (
+  endpoint TEXT PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES management_accounts(id) ON DELETE CASCADE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS management_push_account ON management_push_subscriptions(account_id);

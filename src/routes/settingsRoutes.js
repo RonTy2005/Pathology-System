@@ -240,6 +240,22 @@ settingsRouter.patch("/report-doctor-signature", authRequired, allowRoles(ROLES.
   }
 });
 
+const LABSHIELD_UPI_ID = 's3057620120@slc';
+settingsRouter.get('/registration-billing/qr',authRequired,allowRoles(ROLES.ADMIN,ROLES.SUPERADMIN),async(req,res,next)=>{
+  try {
+    const amountPaise = Number(req.query.amountPaise);
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0 || amountPaise > 100000000) {
+      return res.status(400).json({ message: 'Enter a valid amount to generate the UPI QR.' });
+    }
+    const rawNote = String(req.query.note || 'LabShield Forever Free').replace(/[^a-zA-Z0-9 ._-]/g, ' ').trim().slice(0, 60);
+    const amount = (amountPaise / 100).toFixed(2);
+    const params = new URLSearchParams({ pa: LABSHIELD_UPI_ID, pn: 'LabShield', am: amount, cu: 'INR', tn: rawNote || 'LabShield' });
+    const upiUrl = `upi://pay?${params.toString()}`;
+    const { buildQrCodeDataUrl } = require('../utils/qrCode');
+    res.json({ upiId: LABSHIELD_UPI_ID, amountPaise, amount, upiUrl, qrDataUrl: buildQrCodeDataUrl(upiUrl) });
+  } catch (error) { next(error); }
+});
+
 settingsRouter.post(['/registration-billing','/registration-billing/refresh'],authRequired,allowRoles(ROLES.ADMIN,ROLES.SUPERADMIN),async(req,res,next)=>{
   try {
     const licence=require('../services/subscriptionService').getInstallationLicense();
