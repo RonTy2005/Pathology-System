@@ -6,7 +6,7 @@ const { logAction } = require("../services/logService");
 const { DEFAULT_SUPERADMIN_USERNAME, PERMISSIONS, ROLES, isAdministrativeRole } = require("../config/constants");
 const { forTechnician } = require("../../frontend/scripts/diagnostic-modalities");
 const { hashManagedPasswordAsync } = require('../services/managedPassword');
-const { linkStaffCollector } = require('../services/staffCollectorLink');
+const { linkStaffCollector, onlineIdInUse } = require('../services/staffCollectorLink');
 const passwordVault = require('../services/userPasswordVault');
 
 const userRouter = express.Router();
@@ -53,7 +53,7 @@ function assertDelegatedUserAccess(actor, role, permissions, accessControls, mod
 userRouter.use(allowPermissions(PERMISSIONS.MANAGE_USERS));
 userRouter.use('/:id',async(req,res,next)=>{
   try {
-    if(/^\d+$/.test(req.params.id) && await get('SELECT 1 AS found FROM online_associate_links WHERE audit_user_id=?',[req.params.id]))return res.status(404).json({message:'User not found'});
+    if(/^\d+$/.test(req.params.id) && await get("SELECT 1 FROM online_associate_links WHERE audit_user_id=? UNION ALL SELECT 1 FROM retired_online_links WHERE role='associate' AND user_id=?",[req.params.id,req.params.id]))return res.status(404).json({message:'User not found'});
     next();
   } catch(error){next(error);}
 });
@@ -114,6 +114,7 @@ userRouter.get("/", async (_req, res, next) => {
        LEFT JOIN associates a ON a.id=s.associate_id
        LEFT JOIN collector_online_requests r ON r.staff_user_id=u.id
        WHERE NOT EXISTS (SELECT 1 FROM online_associate_links o WHERE o.audit_user_id=u.id)
+       AND NOT EXISTS (SELECT 1 FROM retired_online_links t WHERE t.user_id=u.id AND t.role='associate')
        ORDER BY u.created_at DESC`
     );
     const pending = users.some(user => user.active && user.collector_online_status === 'pending');
@@ -395,7 +396,7 @@ userRouter.patch('/:id/collector', async (req,res,next) => {
       assertDelegatedUserAccess(req.user,current.role,normalizePermissions(current.role,current.permissions),normalizeAccessControls(current.role,current.access_controls),current.diagnostic_modalities,current);
       const request=await get('SELECT status FROM collector_online_requests WHERE staff_user_id=?',[userId]);
       if (!request || request.status!=='pending') {const error=new Error('This collector account requires cloud account management before its credentials can be changed.');error.statusCode=409;throw error;}
-      const duplicate=await get('SELECT staff_user_id FROM staff_collector_links WHERE collector_username=? COLLATE NOCASE AND staff_user_id<>?',[username,userId]);
+      const duplicate=await onlineIdInUse(get,username,userId);
       if (duplicate) {const error=new Error('Collector username is already in use');error.statusCode=409;throw error;}
       await run('UPDATE staff_collector_links SET collector_username=? WHERE staff_user_id=?',[username,userId]);
       await run('UPDATE collector_online_requests SET collector_username=?, password_hash=COALESCE(?,password_hash) WHERE staff_user_id=? AND status=?',[username,hash,userId,'pending']);

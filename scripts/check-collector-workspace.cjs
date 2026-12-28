@@ -47,7 +47,7 @@ async function main() {
     assert.equal(await win.webContents.executeJavaScript(`document.getElementById('collector-form').elements.collectionFee.value`),'','each new bill requires its own collection fee');
     assert.match(result,/Test Lab/);assert.match(result,/Awaiting lab synchronisation/);
     const receiptLayout=await win.webContents.executeJavaScript(`(()=>{const r=document.querySelector('#collector-receipt iframe').contentDocument;return {rows:r.querySelectorAll('.items-table tbody tr').length,headers:Array.from(r.querySelectorAll('.items-table th')).map(x=>x.textContent),fit:Array.from(r.querySelectorAll('.items-table td')).every(x=>x.scrollWidth<=x.clientWidth+1),qr:!!r.querySelector('.portal-qr img')};})()`);
-    assert.deepEqual(receiptLayout,{rows:1,headers:['Sr.','Services booked','Code','Charges'],fit:true,qr:true});
+    assert.deepEqual(receiptLayout,{rows:1,headers:['Sr.','Services booked ONLINE-TEST','Code','Charges'],fit:true,qr:true});
     const qr=await win.webContents.executeJavaScript(`document.querySelector('#collector-receipt iframe').contentDocument.querySelector('.portal-qr img').getAttribute('src')`);
     const expectedQr=require('../src/utils/patientPortal').getPatientPortalQrUrl(`http://127.0.0.1:${server.address().port}/api/patient-reports/${'a'.repeat(64)}/bill`);
     assert.equal(qr,expectedQr,'online bill uses the same QR encoder and bill URL as the lab');

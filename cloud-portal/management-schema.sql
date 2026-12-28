@@ -289,3 +289,14 @@ CREATE TABLE IF NOT EXISTS management_push_subscriptions (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS management_push_account ON management_push_subscriptions(account_id);
+
+-- Immutable installation keys prevent delayed provisioning from restoring deleted logins.
+CREATE TABLE IF NOT EXISTS management_retired_links (
+  lab_id TEXT NOT NULL REFERENCES management_labs(lab_id),
+  source_associate_key TEXT NOT NULL,
+  retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(lab_id, source_associate_key)
+);
+CREATE TRIGGER IF NOT EXISTS reject_retired_link BEFORE INSERT ON management_collector_links
+WHEN EXISTS (SELECT 1 FROM management_retired_links WHERE lab_id=NEW.lab_id AND source_associate_key=NEW.source_associate_key)
+BEGIN SELECT RAISE(ABORT,'Retired online identity'); END;

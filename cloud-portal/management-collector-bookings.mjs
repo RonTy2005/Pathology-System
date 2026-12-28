@@ -45,6 +45,90 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
       WHERE lab_id=? AND collector_account_id=? AND expires_at>? ORDER BY created_at DESC LIMIT 50`).bind(actor.lab_id, actor.id, now).all();
     return reply(200, { bookings: results.map(row => ({ billNo:row.bill_no, ...JSON.parse(row.data_json), createdAt:row.created_at, syncStatus:row.sync_status })) });
   }
+  if (request.method === 'DELETE') {
+    if (!sameOrigin(request)) return reply(403, { message:'Forbidden' });
+    const bookingId = new URL(request.url).searchParams.get('bookingId');
+    if (!UUID.test(bookingId || '')) return reply(400, { message:'Invalid booking ID' });
+    const id = bookingId.toLowerCase();
+    const row = await env.DB.prepare('SELECT booking_id, sync_status, expires_at, data_json FROM management_collector_bookings WHERE booking_id=? AND lab_id=? AND collector_account_id=?')
+      .bind(id, actor.lab_id, actor.id).first();
+    if (!row) return reply(404, { message:'Booking not found' });
+    if (row.expires_at <= now) return reply(410, { message:'This online bill has expired' });
+    if (row.sync_status !== 'pending') return reply(409, { message:'This booking has already synced to the lab. Delete it at the lab.' });
+    const existing = JSON.parse(row.data_json || '{}');
+    const del = env.DB.prepare("DELETE FROM management_collector_bookings WHERE booking_id=? AND lab_id=? AND collector_account_id=? AND sync_status='pending'")
+      .bind(id, actor.lab_id, actor.id);
+    if (existing.collectionRequestId) {
+      const [deleted] = await env.DB.batch([
+        del,
+        env.DB.prepare("UPDATE management_collection_requests SET status='accepted', bill_booking_id=NULL, local_sync_status='pending' WHERE request_id=? AND lab_id=? AND assignee_id=? AND bill_booking_id=? AND NOT EXISTS (SELECT 1 FROM management_collector_bookings WHERE booking_id=?)")
+          .bind(existing.collectionRequestId, actor.lab_id, actor.id, id, id),
+      ]);
+      if (deleted?.meta?.changes !== 1) return reply(409, { message:'This booking has already synced to the lab. Delete it at the lab.' });
+    } else {
+      const deleted = await del.run();
+      if (deleted?.meta?.changes !== 1) return reply(409, { message:'This booking has already synced to the lab. Delete it at the lab.' });
+    }
+    return reply(200, { deleted:true, bookingId:id });
+  }
+  if (request.method === 'PATCH') {
+    if (!sameOrigin(request)) return reply(403, { message:'Forbidden' });
+    if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type') || '')) return reply(415, { message:'Invalid request' });
+    let input;
+    try { input = await bodyJson(request); } catch { return reply(400, { message:'Invalid request' }); }
+    const patient = input?.patient;
+    if (!input || !UUID.test(input.bookingId || '')
+      || !patient || typeof patient !== 'object' || Array.isArray(patient)
+      || Object.keys(patient).some(k => !['name','phone','address','age','gender'].includes(k))
+      || typeof patient.name !== 'string' || !patient.name.trim() || patient.name.length > 150
+      || typeof patient.phone !== 'string' || patient.phone.length > 40 || typeof patient.address !== 'string' || patient.address.length > 300
+      || !(patient.age === null || (Number.isInteger(patient.age) && patient.age >= 0 && patient.age <= 150))
+      || !['male','female','other','unknown'].includes(patient.gender)
+      || !Number.isSafeInteger(input.collectionFeePaise) || input.collectionFeePaise < 0
+      || (actor.role==='associate' && input.collectionFeePaise!==0)
+      || Object.keys(input).some(k => !['bookingId','patient','items','collectionFeePaise','amountPaidPaise','paymentMode'].includes(k))) return reply(400, { message:'Invalid booking details' });
+    const id = input.bookingId.toLowerCase();
+    const row = await env.DB.prepare('SELECT bill_no, data_json, created_at, sync_status, expires_at FROM management_collector_bookings WHERE booking_id=? AND lab_id=? AND collector_account_id=?')
+      .bind(id, actor.lab_id, actor.id).first();
+    if (!row) return reply(404, { message:'Booking not found' });
+    if (row.expires_at <= now) return reply(410, { message:'This online bill has expired' });
+    if (row.sync_status !== 'pending') return reply(409, { message:'This booking has already synced to the lab. Edit it at the lab.' });
+    const existing = JSON.parse(row.data_json || '{}');
+    const catalogue = await env.DB.prepare(`SELECT c.revision,c.items_json,c.collection_fee_paise,l.display_name FROM management_catalogue_state c
+      JOIN management_labs l ON l.lab_id=c.lab_id AND l.active=1 WHERE c.lab_id=?`).bind(actor.lab_id).first();
+    if (!catalogue) return reply(503, { message:'The lab catalogue has not synchronized yet' });
+    const normalizedPatient = { name:patient.name.trim(), phone:patient.phone.trim(), address:patient.address.trim(), age:patient.age, gender:patient.gender };
+    if (existing.collectionRequestId && JSON.stringify(existing.patient) !== JSON.stringify(normalizedPatient)) {
+      return reply(409, { message:'Patient details must match the assigned collection request' });
+    }
+    let priced;
+    try {
+      const fee = chooseCollectionFee(catalogue.collection_fee_paise, input.collectionFeePaise);
+      priced = priceCollectorBooking({ items:input.items, catalogue:JSON.parse(catalogue.items_json), collectionFeePaise:fee, amountPaidPaise:input.amountPaidPaise, paymentMode:input.paymentMode });
+    } catch { return reply(400, { message:'Invalid tests, prices, collection fee or payment' }); }
+    const updatedData = {
+      ...existing,
+      labName: catalogue.display_name,
+      patient: normalizedPatient,
+      catalogueRevision: catalogue.revision,
+      ...priced,
+    };
+    const canonical = {
+      bookingId: id,
+      catalogueRevision: catalogue.revision,
+      patient: normalizedPatient,
+      items: input.items,
+      collectionFeePaise: input.collectionFeePaise,
+      amountPaidPaise: input.amountPaidPaise,
+      paymentMode: input.paymentMode,
+      ...(existing.collectionRequestId ? { collectionRequestId: existing.collectionRequestId } : {}),
+    };
+    const newHash = await hash(JSON.stringify(canonical));
+    const updated = await env.DB.prepare("UPDATE management_collector_bookings SET request_hash=?, data_json=? WHERE booking_id=? AND lab_id=? AND collector_account_id=? AND sync_status='pending' AND expires_at>?")
+      .bind(newHash, JSON.stringify(updatedData), id, actor.lab_id, actor.id, now).run();
+    if (updated?.meta?.changes !== 1) return reply(409, { message:'This booking has already synced to the lab. Edit it at the lab.' });
+    return reply(200, { billNo:row.bill_no, ...updatedData, createdAt:row.created_at, syncStatus:'pending' });
+  }
   if (request.method !== 'POST') return reply(405, { message:'Method not allowed' });
   if (!sameOrigin(request)) return reply(403, { message:'Forbidden' });
   if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type') || '')) return reply(415, { message:'Invalid request' });

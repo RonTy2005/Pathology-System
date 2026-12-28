@@ -5,18 +5,18 @@ const {hashManagedPassword}=require('../src/services/managedPassword');
 const {createCloudSyncTransport}=require('../src/services/cloudSyncTransport');
 const {createCloudCollectorProvision}=require('../src/services/cloudCollectorProvision');
 
-async function approveCollector(cloud,env) {
+async function approveCollector(cloud,env,role='agent') {
   const {default:worker}=await import('../cloud-portal/worker.mjs');
-  const token='1'.repeat(64);
+  const token=require('node:crypto').randomBytes(32).toString('hex');
   const origin='https://example.test';
-  const owner=await cloud.run("INSERT INTO management_accounts(username,password_hash,role) VALUES('superadmin','unused','owner')");
+  const owner=await cloud.first("SELECT id FROM management_accounts WHERE role='owner'") || await cloud.run("INSERT INTO management_accounts(username,password_hash,role) VALUES('superadmin','unused','owner')");
   await cloud.run('INSERT INTO management_sessions VALUES(?,?,?,?)',[require('node:crypto').createHash('sha256').update(token).digest('hex'),owner.id,Date.now()+60000,Date.now()]);
   const headers={origin,cookie:'__Host-labshield_session='+token,'content-type':'application/json'};
   const response=await worker.fetch(new Request(origin+'/api/management/accounts?pending=1',{headers}),env);
   const {pending}=await response.json();
   assert.equal(pending.length,1);
   const item=pending[0];
-  assert.equal(item.role,'agent');
+  assert.equal(item.role,role);
   const approval=await worker.fetch(new Request(origin+'/api/management/accounts?labId='+item.lab_id,{headers,method:'PATCH',
     body:JSON.stringify({accountId:item.id,expectedRevision:item.sync_revision,action:'activate'})}),env);
   assert.equal(approval.status,200);
@@ -134,6 +134,81 @@ test('installed server links automatically and activates queued collectors witho
     assert.equal(login.status,200);
     assert.equal((await cloud.first('SELECT count(*) AS n FROM management_accounts WHERE lab_id IS NOT NULL')).n,1);
     assert.equal((await cloud.first('SELECT lab_id FROM management_accounts WHERE lab_id IS NOT NULL')).lab_id,service.labId);
+
+    const express=require('express'), app=express();
+    app.use(express.json());
+    app.use((req,res,next)=>{req.user={id:employee.id,role:'admin',permissions:['manage_associates'],accessControls:{add_associate:true}};next();});
+    app.use('/associates',require('../src/routes/associateRoutes').associateRouter);
+    app.use((err,req,res,next)=>res.status(err.statusCode||500).json({message:err.message}));
+    const server=await new Promise(resolve=>{const srv=app.listen(0,'127.0.0.1',()=>resolve(srv));});
+    const endpoint='http://127.0.0.1:'+server.address().port+'/associates';
+    const credentials={username:'partner.test',password:'test.pass'};
+    const create=onlineAccount=>fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({name:'Sample Partner',associateType:'partner',commissionPercent:12,onlineAccount})});
+    try {
+      assert.equal((await create({...credentials,password:'123'})).status,400);
+      assert.equal((await create({...credentials,username:'ONLINE.TEST'})).status,409);
+      const created=await create(credentials);
+      assert.equal(created.status,201,await created.text());
+      assert.equal((await create(credentials)).status,409);
+      assert.equal((await get("SELECT count(*) AS n FROM associates WHERE name='Sample Partner'")).n,1);
+      const status=async()=> (await (await fetch(endpoint+'?setup=1')).json()).associates.find(a=>a.online_username===credentials.username);
+      assert.equal((await status()).online_status,'pending');
+      await service.retryAssociateLinks();
+      await service.retryAssociateLinks();
+      assert.equal((await cloud.first("SELECT active FROM management_accounts WHERE role='associate'")).active,0);
+      const associateId=(await status()).id;
+      const editLogin=async(previousUsername,username,password='')=>{
+        const response=await fetch(endpoint+'/'+associateId,{method:'PATCH',headers:{'content-type':'application/json'},
+          body:JSON.stringify({onlineAccount:{previousUsername,username,password}})});
+        assert.equal(response.status,200,await response.text());
+        await service.retryAssociateLinks();
+        assert.equal(await get('SELECT 1 FROM associate_login_changes'),undefined);
+      };
+      await editLogin('partner.test','partner.pending');
+      assert.equal((await cloud.first("SELECT active FROM management_accounts WHERE username='partner.pending'")).active,0);
+      await service.retryAssociateLinks();
+      await approveCollector(cloud,env,'associate');
+      await service.retryAssociateLinks();
+      await editLogin('partner.pending','partner.test');
+      await service.retryAssociateLinks();
+      assert.equal((await status()).online_status,'active');
+      assert.equal((await get("SELECT count(*) AS n FROM associate_online_requests")).n,0);
+      const session=await worker.fetch(new Request(origin+'/api/management/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(credentials)}),env);
+      assert.equal(session.status,200);
+      await editLogin('partner.test','partner.test','new.test.pass');
+      const loginWith=async password=>worker.fetch(new Request(origin+'/api/management/session',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({...credentials,password})}),env);
+      assert.equal((await loginWith(credentials.password)).status,401);
+      assert.equal((await loginWith('new.test.pass')).status,200);
+      assert.equal((await get("SELECT count(*) AS n FROM logs WHERE meta LIKE '%new.test.pass%'")).n,0);
+      const partner=await status();
+      const account=await cloud.first("SELECT id,sync_revision FROM management_accounts WHERE role='associate'");
+      assert.equal((await fetch(endpoint+'/'+partner.id,{method:'DELETE'})).status,200);
+      assert.equal(await status(),undefined);
+      assert.ok(await get('SELECT 1 FROM retired_online_links WHERE pending_username IS NOT NULL'));
+      await service.retryRetirements();
+      assert.equal(await get('SELECT 1 FROM retired_online_links WHERE pending_username IS NOT NULL'),undefined);
+      assert.equal((await cloud.first('SELECT password_hash FROM management_accounts WHERE id=?',[account.id])).password_hash,'');
+      assert.equal(await cloud.first('SELECT 1 FROM management_sessions WHERE account_id=?',[account.id]),null);
+      assert.equal((await create(credentials)).status,201);
+      await service.retryAssociateLinks();
+      const next=await cloud.first("SELECT id,sync_revision FROM management_accounts WHERE username='partner.test'");
+      assert.notEqual(next.id,account.id);
+      await run("UPDATE retired_online_links SET pending_username='partner.test'");
+      await service.retryRetirements();
+      assert.ok(await cloud.first("SELECT 1 FROM management_accounts WHERE username='partner.test'"));
+      const ownerToken='a'.repeat(64);
+      const owner=await cloud.first("SELECT id FROM management_accounts WHERE role='owner'");
+      await cloud.run('INSERT INTO management_sessions VALUES(?,?,?,?)',[require('node:crypto').createHash('sha256').update(ownerToken).digest('hex'),owner.id,Date.now()+60000,Date.now()]);
+      const deletion=await worker.fetch(new Request(origin+'/api/management/accounts?labId='+service.labId,{
+        method:'DELETE',headers:{origin,cookie:'__Host-labshield_session='+ownerToken,'content-type':'application/json'},
+        body:JSON.stringify({accountId:next.id,expectedRevision:next.sync_revision})}),env);
+      assert.equal(deletion.status,200);
+      await service.retryRetirements();
+      assert.equal(await status(),undefined);
+      assert.equal(await get('SELECT 1 FROM associate_online_requests'),undefined);
+      assert.equal(await get('PRAGMA foreign_key_check'),undefined);
+    } finally { server.close(); }
   } finally {
     service?.stop();
     await connection.closeDatabase();

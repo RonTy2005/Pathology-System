@@ -121,6 +121,7 @@ async function updateAccount(data,actor,actorPermissions,labId,env) {
   if (current.role==='staff' && env.STAFF_SYNC_ENABLED !== '1') return reply(403,{message:'Staff accounts are managed in the lab application.'});
   if (current.role==='lab_admin' && actor.role!=='owner') return reply(403,{message:'Only the platform owner can manage this administrator'});
   if (current.sync_revision!==data.expectedRevision) return reply(409,{message:'Account changed. Refresh before editing.'});
+  if (current.role!=='staff' && data.active===false && current.active) return reply(400,{message:'Use the superadmin Deactivate action to permanently delete this login.'});
   const username=typeof data.username==='string'?data.username.trim():current.username;
   const fullName=typeof data.fullName==='string'?data.fullName.trim():current.full_name;
   const localRole=current.role==='lab_admin'?(current.source_user_key ? 'admin' : null):current.role==='staff'?(data.localRole || current.local_role || 'na'):null;
@@ -174,7 +175,7 @@ async function changeAccountAccess({accountId,expectedRevision},action,actor,lab
     LEFT JOIN management_account_restrictions r ON r.account_id=a.id
     WHERE a.id=? AND a.lab_id=? AND a.role<>'owner'`).bind(accountId,labId).first();
   if (!current || current.state==='deleted') return reply(404,{message:'Account not found'});
-  const remove=action==='delete';
+  const remove=action==='delete' || action==='deactivate';
   const active=action==='activate' ? 1 : 0;
   const conflict=()=>reply(409,{message:'Account changed. Refresh and try again.'});
   if (current.sync_revision!==expectedRevision || (!remove && current.active===active)) return conflict();
@@ -201,6 +202,8 @@ async function changeAccountAccess({accountId,expectedRevision},action,actor,lab
   if (remove) {
     // Preserve past bookings, commission attribution and provisioning receipts.
     // Old activation retries must never silently recreate this login.
+    changes.push(env.DB.prepare(`INSERT OR IGNORE INTO management_retired_links(lab_id,source_associate_key)
+      SELECT lab_id,source_associate_key FROM management_collector_links WHERE account_id=? AND lab_id=? AND ${matched}`).bind(accountId,labId,...own));
     changes.push(env.DB.prepare(`DELETE FROM management_collector_links WHERE account_id=? AND lab_id=? AND ${matched}`).bind(accountId,labId,...own));
   }
   const [updated]=await env.DB.batch(changes);

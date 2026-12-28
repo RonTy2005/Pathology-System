@@ -224,13 +224,42 @@ function getBusinessName() {
   return currentBusinessName;
 }
 
+let currentBusinessLogoDataUrl = null;
+
+function applyBusinessBrandToElement(element) {
+  if (!element) return;
+  const isSidebarBrand = element.classList.contains("brand") && Boolean(element.closest(".sidebar"));
+  if (!isSidebarBrand) {
+    element.textContent = currentBusinessName;
+    return;
+  }
+  element.textContent = "";
+  const validLogo = typeof currentBusinessLogoDataUrl === "string"
+    && /^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,/i.test(currentBusinessLogoDataUrl);
+  element.classList.toggle("has-logo", validLogo);
+  if (validLogo) {
+    const logo = document.createElement("img");
+    logo.className = "sidebar-business-logo";
+    logo.src = currentBusinessLogoDataUrl;
+    logo.alt = `${currentBusinessName} logo`;
+    element.append(logo);
+  }
+  const label = document.createElement("span");
+  label.className = "sidebar-brand-name";
+  label.textContent = currentBusinessName;
+  element.append(label);
+}
+
 function setBusinessName(value) {
   const nextBusinessName = String(value || "").trim() || DEFAULT_BUSINESS_NAME;
   currentBusinessName = nextBusinessName;
-  document.querySelectorAll(".brand, [data-business-name]").forEach((element) => {
-    element.textContent = nextBusinessName;
-  });
+  document.querySelectorAll(".brand, [data-business-name]").forEach(applyBusinessBrandToElement);
   return currentBusinessName;
+}
+
+function setBusinessLogo(dataUrl) {
+  currentBusinessLogoDataUrl = typeof dataUrl === "string" && dataUrl.trim() ? dataUrl.trim() : null;
+  document.querySelectorAll(".sidebar .brand").forEach(applyBusinessBrandToElement);
 }
 
 async function loadBusinessBranding() {
@@ -238,6 +267,9 @@ async function loadBusinessBranding() {
     const response = await fetch("/api/settings/branding");
     if (!response.ok) return;
     const settings = await response.json();
+    currentBusinessLogoDataUrl = typeof settings.businessLogoDataUrl === "string" && settings.businessLogoDataUrl.trim()
+      ? settings.businessLogoDataUrl.trim()
+      : null;
     setBusinessName(settings.businessName);
   } catch (_error) {
     // Keep the installed default visible if branding cannot be loaded.

@@ -235,12 +235,12 @@ function getConnectionPath() {
   return path.join(app.getPath("userData"), "server-connection.json");
 }
 
-async function prepareServerDatabase() {
+async function prepareServerDatabase({ targetDataDir = stableUserDataPath } = {}) {
   const packagedCataloguePath = path.join(process.resourcesPath || appRoot, "labshield-catalogue.db");
   const sqlite3 = require(path.join(appRoot, "node_modules", "sqlite3")).verbose();
   return migrateServerDatabase({
     appDataDirectory: app.getPath("appData"),
-    dataDirectory: stableUserDataPath,
+    dataDirectory: targetDataDir,
     packagedCataloguePath,
     sqlite3,
     appVersion: app.getVersion(),
@@ -386,19 +386,33 @@ async function connectToLanServer({ forceDiscovery = false } = {}) {
 }
 
 async function startLocalServer() {
+  const localUrl = "http://127.0.0.1:3000";
+  const { isLabServer } = require(path.join(appRoot, "src", "services", "lanClientDiscovery"));
+
+  // Prefer the headless Windows background service when it is already running.
+  // That way opening or closing the LabShield Server window never disconnects
+  // client PCs on the LAN.
+  publishConnectionStatus({ phase: "starting", message: "Connecting to LabShield background service…" });
+  if (await isLabServer(localUrl, 800)) {
+    await mainWindow.loadURL(`${localUrl}/login.html`);
+    return;
+  }
+
   publishConnectionStatus({ phase: "starting", message: "Preparing laboratory data…" });
-  const databasePreparation = await prepareServerDatabase();
+  const programDataDir = process.env.ProgramData || process.env.ALLUSERSPROFILE || "C:\\ProgramData";
+  const sharedDataDir = path.join(programDataDir, "LabShield Server");
+  const useSharedDataDir = process.platform === "win32" && app.isPackaged;
+  const targetDataDir = useSharedDataDir ? sharedDataDir : app.getPath("userData");
+  const databasePreparation = await prepareServerDatabase({ targetDataDir });
   process.env.LAB_LMS_APP_ROOT = appRoot;
-  process.env.LAB_LMS_DATA_DIR = app.getPath("userData");
+  process.env.LAB_LMS_DATA_DIR = targetDataDir;
   if (databasePreparation?.initializedFromSeed) process.env.LAB_LMS_FRESH_CATALOGUE = "1";
   else delete process.env.LAB_LMS_FRESH_CATALOGUE;
 
   const { bootstrap } = require(path.join(appRoot, "server.js"));
   serverInstance = await bootstrap();
-  const localUrl = "http://127.0.0.1:3000";
   publishConnectionStatus({ phase: "starting", message: "Starting the central LabShield server…" });
 
-  const { isLabServer } = require(path.join(appRoot, "src", "services", "lanClientDiscovery"));
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (await isLabServer(localUrl, 800)) {
       await mainWindow.loadURL(`${localUrl}/login.html`);

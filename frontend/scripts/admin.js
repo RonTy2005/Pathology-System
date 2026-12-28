@@ -2617,18 +2617,31 @@ function resetDoctorForm() {
   showMessage("doctorMessage", "");
 }
 
+let activeAssociates = [];
 async function loadAssociates() {
-  const data = await API.request("/api/associates?includeInactive=1");
-  associateList.innerHTML = data.associates.filter(a => a.active).map(
+  const data = await API.request("/api/associates?setup=1");
+  activeAssociates = data.associates.filter(a => a.active);
+  renderAssociateList();
+}
+
+function renderAssociateList() {
+  const type = document.getElementById("associateType").value;
+  const records = activeAssociates.filter(a => a.associate_type === type);
+  if (!records.length) {
+    associateList.textContent = type === 'collector' ? 'No active collectors.' : 'No active associates.';
+    return;
+  }
+  associateList.innerHTML = records.map(
     (associate) => `
       <div class="list-item">
-        <strong>${associate.name}</strong><br />
-        <span>${associate.associate_code} • ${associate.associate_type} • ${associate.phone || "No phone"}</span><br />
+        <strong>${escapeHtml(associate.name)}</strong><br />
+        <span>${escapeHtml(associate.associate_code)} • ${escapeHtml(associate.associate_type)} • ${escapeHtml(associate.phone || "No phone")}</span><br />
         <span>${associate.associate_type === 'collector' ? (Number(associate.commission_percent || 0) ? `Legacy commission ${Number(associate.commission_percent).toFixed(2)}% — review` : 'Collection fee') : `Commission ${Number(associate.commission_percent || 0).toFixed(2)}%`}</span>
         <div class="actions-row">
           <button class="secondary-btn" data-edit-associate="${associate.id}" type="button">Edit</button>
           ${associate.associate_type !== 'collector' || Number(associate.commission_percent || 0) ? `<button class="secondary-btn" data-ledger-associate="${associate.id}" type="button">Ledger</button>` : ''}
-          ${associate.associate_type === 'partner' ? `<button class="secondary-btn" data-link-online-associate="${associate.id}" type="button">Link online login</button>` : ''}
+          ${associate.online_username ? `<span>Online ID · ${escapeHtml(associate.online_username)} · ${associate.online_status === 'conflict' ? 'ID unavailable, edit to retry' : escapeHtml(associate.online_status)}</span>` : ''}
+          ${associate.associate_type === 'partner' && !associate.online_username ? `<button class="secondary-btn" data-link-online-associate="${associate.id}" type="button">Link online login</button>` : ''}
           <button class="danger-btn" data-delete-associate="${associate.id}" type="button">Deactivate</button>
         </div>
       </div>
@@ -2648,7 +2661,7 @@ async function loadAssociates() {
   associateList.querySelectorAll("[data-ledger-associate]").forEach((button) => {
     button.addEventListener("click", () => {
       const assocId = button.dataset.ledgerAssociate;
-      const assoc = data.associates.find(a => a.id == assocId);
+      const assoc = records.find(a => a.id == assocId);
       if (assoc) {
         document.getElementById("ledgerAssociateName").textContent = assoc.name;
         document.getElementById("ledgerAssociateId").value = assoc.id;
@@ -2661,7 +2674,7 @@ async function loadAssociates() {
 
   associateList.querySelectorAll("[data-edit-associate]").forEach((button) => {
     button.addEventListener("click", () => {
-      const assoc = data.associates.find((a) => a.id == button.dataset.editAssociate);
+      const assoc = records.find((a) => a.id == button.dataset.editAssociate);
       if (!assoc) return;
 
       document.getElementById("editingAssociateId").value = assoc.id;
@@ -2670,9 +2683,9 @@ async function loadAssociates() {
       document.getElementById("associateType").value = assoc.associate_type || "collector";
       document.getElementById("associatePhone").value = assoc.phone || "";
       document.getElementById("associateCommission").value = assoc.commission_percent || 0;
+      resetAssociateOnline(assoc);
       updateAssociateCommissionField();
       document.getElementById("associateNotes").value = assoc.notes || "";
-      document.getElementById("saveAssociateBtn").textContent = "Update associate";
       document.getElementById("clearAssociateFormBtn").hidden = false;
       
       showMessage("associateMessage", `Editing ${assoc.name}`);
@@ -2684,14 +2697,14 @@ async function loadAssociates() {
   associateList.querySelectorAll("[data-delete-associate]").forEach((button) => {
     button.addEventListener("click", async () => {
       const assocId = button.dataset.deleteAssociate;
-      const assoc = data.associates.find(a => a.id == assocId);
-      if (!confirm(`Deactivate "${assoc.name}" in this lab? Past bills and payments will be kept. If linked online, disable the website login and sync outstanding bookings first. Deactivating here stops new booking imports for this ID.`)) return;
+      const assoc = records.find(a => a.id == assocId);
+      if (!confirm(`Deactivate "${assoc.name}" in this lab? This permanently deletes the linked online login when the lab syncs. Past bills, payments and offline staff accounts are kept.`)) return;
       button.disabled = true;
       try {
         await API.request(`/api/associates/${assocId}?_=${Date.now()}`, { method: "DELETE" });
         if (document.getElementById("editingAssociateId").value === assocId) document.getElementById("clearAssociateFormBtn").click();
         await loadAssociates();
-        showMessage("associateMessage", "Deactivated in this lab. Website access is managed separately.");
+        showMessage("associateMessage", "Deactivated. Any linked online ID will be deleted on sync.");
       } catch (error) {
         button.disabled = false;
         console.error('Deactivate associate error:', error);
@@ -3013,14 +3026,73 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
   }
 });
 
+const onlineOption = document.getElementById('associateOnlineOption');
+const onlineEnabled = document.getElementById('associateOnlineEnabled');
+const onlineUsername = document.getElementById('associateOnlineUsername');
+const onlinePassword = document.getElementById('associateOnlinePassword');
+const onlineToggle = document.getElementById('toggleAssociateOnlinePassword');
+
+const associateHelp = document.getElementById('associateCredentialHelp');
+const createCredentialHelp = associateHelp.textContent;
+let originalOnlineId = '';
+let associateChangePending = false;
+
+function showAssociatePassword(show) {
+  onlinePassword.type = show ? 'text' : 'password';
+  onlineToggle.setAttribute('aria-pressed',String(show));
+  onlineToggle.setAttribute('aria-label',show ? 'Hide associate password' : 'Show associate password');
+}
+function updateAssociateOnline() {
+  const enabled = !onlineOption.hidden && (!!originalOnlineId || onlineEnabled.checked);
+  document.getElementById('associateOnlineFields').hidden = !enabled;
+  for (const input of [onlineUsername,onlinePassword]) {
+    input.disabled = !enabled || associateChangePending;
+    input.required = !input.disabled && (input === onlineUsername || !originalOnlineId);
+  }
+  if (!enabled) {
+    onlinePassword.value = '';
+    showAssociatePassword(false);
+  }
+  document.getElementById('associateLoginHelp').hidden = onlineOption.hidden || enabled;
+}
+function resetAssociateOnline(record) {
+  const retry = record?.online_status === 'conflict';
+  originalOnlineId = retry ? '' : (record?.online_username || '');
+  document.getElementById('associateOnlineChoice').hidden = !!originalOnlineId;
+  onlineEnabled.checked = retry;
+  associateChangePending = !!record?.requested_username;
+  onlineToggle.disabled = associateChangePending;
+  onlineUsername.value = record?.requested_username || record?.online_username || '';
+  onlinePassword.placeholder = originalOnlineId ? 'Leave blank to keep current password' : '';
+  document.querySelector('label[for="associateOnlinePassword"]').textContent = originalOnlineId ? 'New online password' : 'Online associate password';
+  associateHelp.textContent = associateChangePending
+    ? 'A login change is waiting to sync. Reopen Edit after synchronization to change the login again.'
+    : originalOnlineId
+    ? 'Leave the password blank to keep it. Changing the ID or password signs the associate out when the change syncs.'
+    : createCredentialHelp;
+  document.getElementById('associateType').disabled = !!record?.online_username;
+  onlinePassword.value = '';
+  showAssociatePassword(false);
+}
+onlineToggle.addEventListener('click',()=>showAssociatePassword(onlinePassword.type==='password'));
+onlineEnabled.addEventListener('change',updateAssociateOnline);
+
 function updateAssociateCommissionField() {
   const collector=document.getElementById('associateType').value === 'collector';
+  const editing = document.getElementById('editingAssociateId').value;
+  document.getElementById('saveAssociateBtn').textContent = (editing ? 'Update ' : 'Add ') + (collector ? 'collector' : 'associate');
+  onlineOption.hidden = collector || !hasPermission('manage_associates');
+  if (onlineOption.hidden) onlineEnabled.checked = false;
+  updateAssociateOnline();
   document.getElementById('associateCommission').disabled=collector;
   document.getElementById('associateCommissionHelp').textContent=collector
     ? 'Collectors use a collection fee. Existing legacy commission settings are preserved for review.'
     : 'Set the commission percentage for this associate or partner center.';
 }
-document.getElementById('associateType').addEventListener('change',updateAssociateCommissionField);
+document.getElementById('associateType').addEventListener('change', () => {
+  updateAssociateCommissionField();
+  renderAssociateList();
+});
 updateAssociateCommissionField();
 
 document.getElementById("associateForm").addEventListener("submit", async (event) => {
@@ -3035,6 +3107,11 @@ document.getElementById("associateForm").addEventListener("submit", async (event
       commissionPercent: Number(document.getElementById("associateCommission").value || 0),
       notes: document.getElementById("associateNotes").value.trim(),
     };
+    const username=onlineUsername.value.trim();
+    if (!onlinePassword.disabled && (!originalOnlineId || username!==originalOnlineId || onlinePassword.value)) {
+      payload.onlineAccount = {username,password:onlinePassword.value};
+      if (originalOnlineId) payload.onlineAccount.previousUsername=originalOnlineId;
+    }
     if (payload.associateType === 'collector') {
       if (editingId) delete payload.commissionPercent;
       else payload.commissionPercent=0;
@@ -3055,6 +3132,9 @@ document.getElementById("associateForm").addEventListener("submit", async (event
     }
     
     document.getElementById("clearAssociateFormBtn").click();
+    if (payload.onlineAccount?.previousUsername) showMessage('associateMessage','Associate saved. Login changes will apply after synchronization.');
+    else if (payload.onlineAccount) showMessage('associateMessage','Associate saved. Online ID requested for superadmin approval.');
+    else showMessage('associateMessage','Associate saved.');
     await loadAssociates();
   } catch (error) {
     showMessage("associateMessage", error.message, true);
@@ -3062,9 +3142,11 @@ document.getElementById("associateForm").addEventListener("submit", async (event
 });
 
 document.getElementById("clearAssociateFormBtn")?.addEventListener("click", () => {
+  const type = document.getElementById("associateType").value;
   document.getElementById("associateForm").reset();
+  resetAssociateOnline();
+  document.getElementById("associateType").value = type;
   document.getElementById("editingAssociateId").value = "";
-  document.getElementById("saveAssociateBtn").textContent = "Add associate";
   document.getElementById("clearAssociateFormBtn").hidden = true;
   updateAssociateCommissionField();
   showMessage("associateMessage", "");

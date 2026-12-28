@@ -42,7 +42,7 @@ async function main() {
   const win=new BrowserWindow({show:false,webPreferences:{contextIsolation:true}});
   try {
     await win.loadURL(`http://127.0.0.1:${server.address().port}/workspace/`);
-    await win.webContents.executeJavaScript(`new Promise((resolve,reject)=>{let n=0;const timer=setInterval(()=>{const d=document.querySelector('#owner-admins');if(!d.hidden&&!d.open){document.querySelector('[data-section=subscriptions]').click();d.open=true;}const b=document.querySelector('#account-list button');if(b){clearInterval(timer);b.click();resolve()}else if(++n>100){clearInterval(timer);reject(Error('Account did not load'))}},50)})`);
+    await win.webContents.executeJavaScript(`new Promise((resolve,reject)=>{let n=0;const timer=setInterval(()=>{const tab=document.querySelector('[data-section=accounts]');if(tab && tab.getAttribute('aria-current')!=='page' && document.getElementById('account-lab').value)tab.click();const b=document.querySelector('#account-list button');if(b){clearInterval(timer);b.click();resolve()}else if(++n>100){clearInterval(timer);reject(Error('Account did not load'))}},50)})`);
     const state=await win.webContents.executeJavaScript(`(()=>{const f=document.querySelector('#create-account');return {name:f.elements.fullName.value,role:f.elements.localRole.value,passwordRequired:f.elements.password.required,permission:document.querySelector('#account-permissions input[value="view_reports"]').checked,control:document.querySelector('#account-controls input[value="add_doctor"]').checked}})()`);
     assert.deepEqual(state,{name:'Test Admin',role:'na',passwordRequired:false,permission:true,control:false});
     await win.webContents.executeJavaScript(`(()=>{const f=document.querySelector('#create-account');f.elements.fullName.value='Updated Admin';f.requestSubmit()})()`);
@@ -59,17 +59,15 @@ async function main() {
       await evaluate(`window.confirm=()=>${accept}; document.querySelector('[aria-label="${action} partner"]').click()`);
       if(!accept)return;
       await evaluate(`new Promise((resolve,reject)=>{let n=0;const timer=setInterval(()=>{
-        if(document.getElementById('owner-account-status').textContent==='partner was ${action.toLowerCase()}d.'){clearInterval(timer);resolve();}
+        if(document.getElementById('owner-account-status').textContent==='partner was deleted.'){clearInterval(timer);resolve();}
         else if(++n>80){clearInterval(timer);reject(Error('Status did not change'))}
       },25)})`);
     };
-    await click('Deactivate');
-    await click('Activate');
-    await click('Delete',false);
-    assert.equal(requests.length,2);
-    await click('Delete');
+    await click('Deactivate and delete',false);
+    assert.equal(requests.length,0);
+    await click('Deactivate and delete');
     const lab='lab_'+'1'.repeat(32);
-    assert.deepEqual(requests,[['PATCH','deactivate',3,lab],['PATCH','activate',4,lab],['DELETE',undefined,5,lab]]);
+    assert.deepEqual(requests,[['DELETE',undefined,3,lab]]);
     assert.equal(await evaluate("document.querySelectorAll('#account-list [data-action=delete]').length"),2);
     console.log('Owner account activation, deactivation, cancellation and deletion passed.');
     console.log('Account editing retains permissions, uses the expected revision and does not send an unchanged password.');

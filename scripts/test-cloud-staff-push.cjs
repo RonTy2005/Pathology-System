@@ -16,6 +16,7 @@ test('local staff push retries a lost response without sending plaintext or dupl
   const fetchImpl=async(url,options)=>{lastBody=options.body;const result=await worker.fetch(new Request(url,options),env);if(lose){lose=false;throw new Error('connection lost');}return result;};
   try {
     await l.run('CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password TEXT,role TEXT,full_name TEXT,permissions TEXT,access_controls TEXT,diagnostic_modalities TEXT,active INTEGER)');
+    await l.run('CREATE TABLE retired_online_links(user_id INTEGER,role TEXT)');
     await l.run('CREATE TABLE online_associate_links(audit_user_id INTEGER)');
     await l.run("INSERT INTO users VALUES (1,'offline.staff',?,'na','Staff','[\"manage_patients\"]','{}',NULL,1)",[hashManagedPassword('test-password-123')]);
     await l.run("INSERT INTO users VALUES (2,'legacy.staff','legacy','na','Legacy','[]','{}',NULL,1)");

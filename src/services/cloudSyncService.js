@@ -62,6 +62,7 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
   let staffIdentity = null;
   let staffIdentityTransport = null;
   let collectorLinkTransport = null;
+  let syncRetirements;
   let bookingImporter = null;
   let collectionRequests = null;
   let collectionRequestsStarted = false;
@@ -125,16 +126,75 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     })();
     try { await linkCheck; } finally { linkCheck = null; }
   }
+  let associateTransport = null;
+  let lastAssociate = 0;
   let associateLinksRunning=false;
+  async function syncAssociateEdit(row) {
+    if (!associateTransport) return false;
+    try {
+      const result=await associateTransport.provisionCollector({
+        action:'editAssociate',sourceAssociateKey:row.source_associate_key,requestId:row.request_id,
+        previousUsername:row.online_username,username:row.new_username,passwordHash:row.new_hash
+      });
+      if (!result?.updated) throw new Error('Invalid associate update response');
+      await transaction(async()=>{
+        const change=await run('DELETE FROM associate_login_changes WHERE associate_id=? AND request_id=?',[row.associate_id,row.request_id]);
+        if (!change.changes) return;
+        await run('UPDATE online_associate_links SET online_username=?,sync_status=? WHERE associate_id=?',
+          [row.new_username,result.activated?'active':'pending',row.associate_id]);
+        if (result.activated) await run('DELETE FROM associate_online_requests WHERE associate_id=?',[row.associate_id]);
+        else if (row.new_hash) await run('UPDATE associate_online_requests SET password_hash=? WHERE associate_id=?',[row.new_hash,row.associate_id]);
+        if (row.new_username!==row.online_username) {
+          await run("DELETE FROM online_collection_assignees WHERE username=? AND role='associate'",[row.online_username]);
+          await run("UPDATE collection_requests SET assignee_username=? WHERE assignee_username=? COLLATE NOCASE AND assignee_role='associate' AND sync_status='pending'",[row.new_username,row.online_username]);
+        }
+      });
+    } catch (error) {
+      // A new offline registration can still be waiting for its first upload.
+      if (error.status===404 && row.sync_status==='pending') return false;
+      if (error.code==='username_conflict' || error.code==='revision_conflict' || error.status===404)
+        await run('UPDATE associate_login_changes SET conflict=1,password_hash=NULL WHERE request_id=?',[row.request_id]);
+      else onError(error);
+    }
+    return true;
+  }
   async function flushAssociateLinks() {
     if (!onlineAllowed()) return;
     if(!collectorLinkTransport || !registered || associateLinksRunning)return;
     associateLinksRunning=true;
     try {
-      const rows=await all(`SELECT l.associate_id,l.online_username,c.source_associate_key FROM online_associate_links l
+      const rows=await all(`SELECT l.associate_id,l.online_username,c.source_associate_key,a.name,r.password_hash,l.sync_status,
+        e.request_id,e.username AS new_username,e.password_hash AS new_hash FROM online_associate_links l
+        LEFT JOIN associate_online_requests r ON r.associate_id=l.associate_id
+        LEFT JOIN associate_login_changes e ON e.associate_id=l.associate_id AND e.conflict=0
         JOIN cloud_collector_identity c ON c.associate_id=l.associate_id JOIN associates a ON a.id=l.associate_id
-        WHERE l.sync_status='pending' AND a.active=1 ORDER BY l.associate_id LIMIT 25`);
+        WHERE (l.sync_status='pending' OR e.request_id IS NOT NULL) AND a.active=1 AND a.associate_type='partner'
+          AND (r.status IS NULL OR r.status='pending') AND (SELECT online_ids_enabled FROM business_settings WHERE id=1)=1
+        ORDER BY l.associate_id<=?,l.associate_id LIMIT 25`,[lastAssociate]);
       for(const row of rows) {
+        lastAssociate=row.associate_id;
+        if (row.request_id && await syncAssociateEdit(row)) continue;
+        if (row.password_hash) {
+          if (!associateTransport) continue;
+          try {
+            const response=await associateTransport.provisionCollector({role:'associate',username:row.online_username,
+              sourceAssociateKey:row.source_associate_key,fullName:row.name,passwordHash:row.password_hash});
+            if (row.request_id && (response?.activated || response?.pendingApproval)) {
+              await syncAssociateEdit(row);
+              continue;
+            }
+            if (response?.activated!==true) continue;
+            await transaction(async()=>{
+              await run("UPDATE online_associate_links SET sync_status='active' WHERE associate_id=? AND online_username=?",[row.associate_id,row.online_username]);
+              await run('DELETE FROM associate_online_requests WHERE associate_id=?',[row.associate_id]);
+            });
+          } catch (error) {
+            if (error.code==='username_conflict' || error.code==='revision_conflict')
+              await run("UPDATE associate_online_requests SET status='conflict' WHERE associate_id=?",[row.associate_id]);
+            else onError(error);
+          }
+          continue;
+        }
         const result=await collectorLinkTransport.linkCollector({collectorUsername:row.online_username,sourceAssociateKey:row.source_associate_key});
         if(result?.linked!==true)throw new Error('Invalid online associate response');
         await run("UPDATE online_associate_links SET sync_status='active' WHERE associate_id=? AND online_username=?",[row.associate_id,row.online_username]);
@@ -286,6 +346,7 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
         registered = true;
       }
       if (licenseStatus && !licenseStatus().writable) return {sent:0,failed:0,revoked:0};
+      if (syncRetirements) syncRetirements().catch(onError);
       if (managementReady && onlineAllowed()) startQueues();
       else checkLabLink(false, enrollmentResult).catch(onError);
       for (const item of await queue.pendingRevocations()) {
@@ -352,6 +413,7 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
       catalogueTimer = setInterval(() => { flushCatalogue(); }, 5 * 60 * 1000);
       catalogueTimer.unref?.();
       collectorLinkTransport = createCloudSyncTransport({ ...opts, endpoint: `${base.origin}/internal/collector-link/${labId}` });
+      syncRetirements=require('./onlineRetirement').createRetirementSync({get,all,run,transaction,send:collectorLinkTransport.linkCollector});
     }
     if (enableCollectorBookings) {
       try {
@@ -376,6 +438,7 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     if (enableCollectorProvision && enableManagementMonitoring) {
       const transport=createCloudSyncTransport({...opts,endpoint:`${base.origin}/internal/collector-provision/${labId}`});
       const read=readQueue || (work=>work({all}));
+      associateTransport=transport;
       collectorProvision=createCloudCollectorProvision({all:(sql,params)=>read(reader=>reader.all(sql,params)),run,transport});
       collectorProvisionTimer=setInterval(()=>{flushCollectorProvision();flushAssociateLinks().catch(onError);},30000);
       collectorProvisionTimer.unref?.();
@@ -447,7 +510,7 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
     return {
       ...(staffIdentity ? { checkStaffIdentity } : {}),
       ...(collectionRequests ? { retryCollectionRequests:flushCollectionRequests } : {}),
-      ...(collectorLinkTransport ? { linkOnlineCollector, retryAssociateLinks:flushAssociateLinks } : {}),
+      ...(collectorLinkTransport ? { linkOnlineCollector, retryRetirements:()=>syncRetirements(true), retryAssociateLinks:flushAssociateLinks } : {}),
       ...(staffPusher ? { managedStaffPasswords:true, retryStaffSync:flushStaff } : {}),
     };
   }

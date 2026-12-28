@@ -131,8 +131,20 @@ function validateBusinessLogoImage(value) {
 // are visible only to a signed-in Super Admin.
 settingsRouter.get("/branding", async (_req, res, next) => {
   try {
-    const settings = await getBusinessSettings();
-    res.json({ businessName: settings.businessName });
+    const settings = await getBusinessSettings({ includeBusinessLogo: true });
+    let licenseConfigured = true;
+    let licenseActive = true;
+    try {
+      const subscription = await getSubscriptionStatus();
+      licenseConfigured = Boolean(subscription?.configured);
+      licenseActive = Boolean(subscription?.active);
+    } catch (_error) {
+      licenseConfigured = false;
+      licenseActive = false;
+    }
+    const rawLogo = typeof settings.businessLogoDataUrl === "string" ? settings.businessLogoDataUrl : "";
+    const businessLogoDataUrl = /^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,/i.test(rawLogo) ? rawLogo : null;
+    res.json({ businessName: settings.businessName, businessLogoDataUrl, licenseConfigured, licenseActive });
   } catch (error) {
     next(error);
   }

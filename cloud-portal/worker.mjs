@@ -40,6 +40,78 @@ function withStudioCredit(html) {
   return /<\/body\s*>/i.test(html) ? html.replace(/<\/body\s*>/i, `${credit}</body>`) : html + credit;
 }
 
+function renderPendingBookingBill(booking, profile) {
+  const money = paise => `₹${((Number(paise) || 0) / 100).toFixed(2)}`;
+  const labName = profile?.businessName || booking.labName || 'Diagnostic Centre';
+  const address = profile?.address || '';
+  const phone = profile?.phone || '';
+  const bookedDate = booking.createdAt ? new Date(booking.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : '';
+  const patient = booking.patient || {};
+  const lines = Array.isArray(booking.lines) ? booking.lines : [];
+  const subtotal = Number.isSafeInteger(booking.subtotalPaise) ? booking.subtotalPaise : lines.reduce((sum, item) => sum + (item.pricePaise || 0), 0);
+  const rowsHtml = lines.map((line, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(line.name)}${line.code ? `<div class="code">${escapeHtml(line.code)}</div>` : ''}</td><td class="num">${money(line.pricePaise)}</td></tr>`).join('');
+  return withStudioCredit(`<!doctype html>
+<html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bill ${escapeHtml(booking.billNo || '')} | ${escapeHtml(labName)}</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:24px 14px;background:#eef5f2;color:#143631;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+.sheet{max-width:760px;margin:0 auto;background:#fff;border:1px solid #d4e5de;border-top:6px solid #0a6f60;border-radius:14px;padding:28px;box-shadow:0 12px 32px rgba(13,53,48,.07)}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:18px;border-bottom:1px solid #cfe2da}
+.brand h1{margin:2px 0 4px;font-size:22px;color:#0e332d}.meta{font-size:12.5px;color:#5a756d}
+.bill-meta{text-align:right}.badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:750;background:#fff4db;color:#8e5807;border:1px solid #f0d08a}
+.bill-no{margin-top:8px;font-weight:800;font-size:14px;color:#113630;font-family:ui-monospace,Consolas,monospace}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 20px;padding:18px 0;border-bottom:1px solid #e6f0ec}
+.field span{display:block;font-size:11px;color:#6c857d;text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+.field strong{display:block;font-size:14px;color:#113630;margin-top:2px;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:13.5px}
+th,td{padding:10px 12px;border:1px solid #dcebe5;text-align:left;vertical-align:top}
+th{background:#f0f8f5;color:#355d52;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+th.num,td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.code{font-size:11px;color:#6a847c;font-family:ui-monospace,Consolas,monospace;margin-top:2px}
+.summary{margin:18px 0 0 auto;max-width:290px}
+.sum-row{display:flex;justify-content:space-between;padding:7px 10px;border-bottom:1px solid #e5efeb;font-size:13.5px;font-variant-numeric:tabular-nums}
+.sum-row.total{background:#e7f6f1;color:#085d50;font-weight:800;border-radius:8px;border:0;margin:4px 0}
+.note{margin-top:18px;padding:12px 14px;border-radius:10px;background:#f7fbf9;border:1px solid #dcebe5;font-size:12.5px;color:#4f6d64}
+.actions{max-width:760px;margin:14px auto 0;display:flex;justify-content:flex-end}
+.print-btn{border:0;border-radius:10px;padding:10px 18px;background:#0a6f60;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.print-btn:hover{background:#08594d}
+@media(max-width:560px){body{padding:12px 8px}.sheet{padding:18px 14px}.head{flex-direction:column}.bill-meta{text-align:left}.grid{grid-template-columns:1fr}.summary{max-width:none}}
+@media print{body{background:#fff;padding:0}.sheet{box-shadow:none;border:0;border-top:4px solid #0a6f60;border-radius:0;padding:16px}.actions{display:none!important}}
+</style></head><body>
+<div class="sheet">
+  <div class="head">
+    <div class="brand">
+      <div class="meta" style="font-weight:800;letter-spacing:.09em;color:#0a6f60">ONLINE BOOKING RECEIPT</div>
+      <h1>${escapeHtml(labName)}</h1>
+      ${address ? `<div class="meta">${escapeHtml(address)}</div>` : ''}
+      ${phone ? `<div class="meta">Phone: ${escapeHtml(phone)}</div>` : ''}
+    </div>
+    <div class="bill-meta">
+      <span class="badge">Recorded online · Awaiting lab sync</span>
+      <div class="bill-no">${escapeHtml(booking.billNo || '')}</div>
+      ${bookedDate ? `<div class="meta">${escapeHtml(bookedDate)}</div>` : ''}
+    </div>
+  </div>
+  <div class="grid">
+    <div class="field"><span>Patient name</span><strong>${escapeHtml(patient.name || 'Patient')}</strong></div>
+    <div class="field"><span>Phone</span><strong>${escapeHtml(patient.phone || '—')}</strong></div>
+    <div class="field"><span>Age / Gender</span><strong>${patient.age != null ? `${escapeHtml(patient.age)} yrs` : '—'} · ${escapeHtml(patient.gender || 'unknown')}</strong></div>
+    <div class="field"><span>Payment mode</span><strong style="text-transform:uppercase">${escapeHtml(booking.paymentMode || 'cash')}</strong></div>
+    ${patient.address ? `<div class="field" style="grid-column:1/-1"><span>Address</span><strong>${escapeHtml(patient.address)}</strong></div>` : ''}
+  </div>
+  <table><thead><tr><th style="width:42px">#</th><th>Test</th><th class="num" style="width:120px">Amount</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+  <div class="summary">
+    <div class="sum-row"><span>Tests subtotal</span><strong>${money(subtotal)}</strong></div>
+    ${booking.collectionFeePaise > 0 ? `<div class="sum-row"><span>Collection fee</span><strong>${money(booking.collectionFeePaise)}</strong></div>` : ''}
+    <div class="sum-row total"><span>Total</span><span>${money(booking.totalPaise)}</span></div>
+    <div class="sum-row"><span>Amount paid</span><strong>${money(booking.amountPaidPaise)}</strong></div>
+    <div class="sum-row"><span>Amount due</span><strong>${money(booking.duePaise)}</strong></div>
+  </div>
+  <div class="note">This bill has been recorded online and is waiting to synchronize with the lab server. Your official lab bill and reports will appear on this same link once synchronized.</div>
+</div>
+<div class="actions"><button class="print-btn" type="button" onclick="window.print()">Print / Save PDF</button></div>
+</body></html>`);
+}
+
 function renderStatusPage(data, token, links) {
   const paid = data.paymentComplete;
   const ready = data.reports.length > 0;
@@ -414,7 +486,40 @@ export default {
     if (!match || request.method !== 'GET') return reply(404, { message: 'Not found' });
     const tokenHash = await digest(match[1]);
     const row = await env.DB.prepare('SELECT lab_id, object_key, expires_at, updated_at FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
-    if (!row) return expiredResponse(match[2] !== 'status', 404);
+    if (!row) {
+      if (['bill', 'status', 'status-page'].includes(match[2])) {
+        const pendingRow = await env.DB.prepare(`SELECT lab_id, bill_no, data_json, created_at FROM management_collector_bookings
+          WHERE json_extract(data_json, '$.patientPortalToken') = ? AND expires_at > ? LIMIT 1`).bind(match[1], Date.now()).first();
+        if (pendingRow) {
+          const booking = { ...JSON.parse(pendingRow.data_json), billNo: pendingRow.bill_no, createdAt: pendingRow.created_at };
+          let profile = null;
+          if (env.REPORTS?.get) {
+            try {
+              const profileObj = await env.REPORTS.get(`bill-profiles/${pendingRow.lab_id}.json`);
+              if (profileObj) profile = await profileObj.json();
+            } catch { /* Render cleanly without lab profile metadata if unavailable. */ }
+          }
+          if (match[2] === 'bill') return reply(200, renderPendingBookingBill(booking, profile), 'text/html; charset=utf-8');
+          const statusData = {
+            patientName: booking.patient?.name || '',
+            billNo: booking.billNo || '',
+            registeredAt: booking.createdAt ? new Date(booking.createdAt).toISOString() : '',
+            paymentComplete: booking.duePaise === 0,
+            reports: [],
+          };
+          if (match[2] === 'status') return reply(200, {
+            ...statusData,
+            paymentStatus: statusData.paymentComplete ? 'paid' : 'payment_pending',
+            reportStatus: 'in_progress',
+            reportAvailable: false,
+            reports: [],
+            message: 'Your booking has been recorded online and is waiting to synchronize with the laboratory server.',
+          });
+          return reply(200, renderStatusPage(statusData, match[1], []), 'text/html; charset=utf-8');
+        }
+      }
+      return expiredResponse(match[2] !== 'status', 404);
+    }
     const object = await env.REPORTS.get(row.object_key);
     if (!object) return reply(503, { message: 'Record temporarily unavailable' });
     const data = await object.json();

@@ -1,5 +1,7 @@
-// Use only server-side, lab-scoped catalogue records. The browser may choose
-// tests but may never supply their prices, discounts, or payment status.
+// Use server-side, lab-scoped catalogue records as the source of truth for
+// available tests and default prices. Authenticated collectors and associates
+// with billing access may supply a per-patient override pricePaise for a test
+// line; discounts/payment status are always computed server-side.
 // A visit-specific fee can only be accepted after the caller checks the user's
 // billing permission; otherwise use the lab's trusted default.
 export function chooseCollectionFee(defaultFeePaise, requestedFeePaise) {
@@ -22,15 +24,20 @@ export function priceCollectorBooking({ items, catalogue, collectionFeePaise, am
   const lines = [];
   let subtotalPaise = 0;
   for (const item of items) {
-    if (!item || typeof item !== 'object' || Array.isArray(item) || Object.keys(item).some(key => key !== 'testKey')
+    if (!item || typeof item !== 'object' || Array.isArray(item)
+      || Object.keys(item).some(key => key !== 'testKey' && key !== 'pricePaise')
       || typeof item.testKey !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(item.testKey) || selected.has(item.testKey)) throw new Error('Invalid test selection');
+    if (item.pricePaise !== undefined && (!Number.isSafeInteger(item.pricePaise) || item.pricePaise < 0 || item.pricePaise > 100000000000)) {
+      throw new Error('Invalid test price');
+    }
     selected.add(item.testKey);
     const test = available.get(item.testKey);
     if (!test || !Number.isSafeInteger(test.pricePaise) || test.pricePaise < 0
       || test.pricePaise > 100000000000 || typeof test.name !== 'string' || !test.name.trim()) throw new Error('A selected test is unavailable');
-    subtotalPaise += test.pricePaise;
+    const unitPricePaise = item.pricePaise === undefined ? test.pricePaise : item.pricePaise;
+    subtotalPaise += unitPricePaise;
     if (!Number.isSafeInteger(subtotalPaise) || subtotalPaise > 100000000000) throw new Error('Total is too large');
-    lines.push({ testKey: item.testKey, name: test.name, ...(typeof test.code === 'string' ? {code:test.code} : {}), pricePaise: test.pricePaise });
+    lines.push({ testKey: item.testKey, name: test.name, ...(typeof test.code === 'string' ? {code:test.code} : {}), pricePaise: unitPricePaise });
   }
   const totalPaise = subtotalPaise + collectionFeePaise;
   if (!Number.isSafeInteger(totalPaise) || totalPaise > 100000000000) throw new Error('Total is too large');

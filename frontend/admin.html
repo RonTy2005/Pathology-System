@@ -710,26 +710,40 @@
             <div class="window-header">
               <div>
                 <div class="eyebrow">Associate Setup</div>
-                <h2>Collectors and partner centers</h2>
+                <h2>Associates and collectors</h2>
               </div>
               <button class="ghost-btn window-close" data-close-window="#window-associate-setup" type="button">Close</button>
             </div>
             <form id="associateForm" class="stack compact">
               <input id="editingAssociateId" type="hidden" />
               <div class="inline-grid">
-                <input id="associateCode" placeholder="Auto-generated (Collector ID)" disabled />
+                <input id="associateCode" placeholder="Auto-generated ID" disabled />
                 <input id="associateName" placeholder="Collector / associate name" required />
               </div>
               <div class="inline-grid">
-                <select id="associateType">
-                  <option value="collector">Collector</option>
-                  <option value="partner">Associate / partner center</option>
-                </select>
+                <label>Account type and list
+                  <select id="associateType">
+                    <option value="partner">Associates / partner centers</option>
+                    <option value="collector">Collectors</option>
+                  </select>
+                </label>
                 <input id="associatePhone" placeholder="Phone" />
               </div>
               <input id="associateCommission" type="number" min="0" step="0.01" placeholder="Associate commission %" />
               <p id="associateCommissionHelp" class="helper">Collectors use a collection fee. Commission is for associates and partner centers.</p>
-              <p class="helper">For online associate billing, create an associate login with patient registration and billing permissions, then use Link online login on this associate's record.</p>
+              <div id="associateOnlineOption" hidden>
+                <label id="associateOnlineChoice"><input type="checkbox" id="associateOnlineEnabled" /> Create online ID for this associate</label>
+                <div id="associateOnlineFields" hidden>
+                  <div class="inline-grid">
+                    <label class="field">Online associate ID
+                      <input id="associateOnlineUsername" autocomplete="off" minlength="3" maxlength="64" disabled />
+                    </label>
+                      <div class="field"><label for="associateOnlinePassword">Online associate password</label><div class="user-password-field"><input id="associateOnlinePassword" type="password" disabled autocomplete="new-password" minlength="4" maxlength="128" /><button id="toggleAssociateOnlinePassword" type="button" aria-label="Show associate password" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
+                  </div>
+                  <p id="associateCredentialHelp" class="helper">Use 3–64 characters for the ID and at least 4 for the password. Sign-in starts after sync and superadmin approval.</p>
+                </div>
+              </div>
+              <p class="helper" id="associateLoginHelp">Already have an online ID? Save the associate first, then choose Link online login.</p>
               <textarea id="associateNotes" rows="3" placeholder="Notes or route details"></textarea>
               <div class="actions-row">
                 <button class="primary-btn" id="saveAssociateBtn" type="submit">Add associate</button>

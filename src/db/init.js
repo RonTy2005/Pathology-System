@@ -225,6 +225,22 @@ async function createTables() {
     audit_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), sync_status TEXT NOT NULL DEFAULT 'pending' CHECK(sync_status IN ('pending','active'))
   )`);
 
+  await run(`CREATE TABLE IF NOT EXISTS retired_online_links (
+    source_associate_key TEXT PRIMARY KEY, associate_id INTEGER NOT NULL REFERENCES associates(id),
+    user_id INTEGER NOT NULL, role TEXT NOT NULL, pending_username TEXT COLLATE NOCASE
+  )`);
+  await run(`CREATE INDEX IF NOT EXISTS retired_online_users ON retired_online_links(user_id,role)`);
+  await run(`CREATE TABLE IF NOT EXISTS associate_login_changes (
+    associate_id INTEGER PRIMARY KEY REFERENCES online_associate_links(associate_id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL UNIQUE, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT, conflict INTEGER NOT NULL DEFAULT 0
+  )`);
+  await run(`CREATE TABLE IF NOT EXISTS associate_online_requests (
+    associate_id INTEGER PRIMARY KEY REFERENCES online_associate_links(associate_id),
+    password_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','conflict'))
+  )`);
+
   // Collector access is separate from the employee's offline login. Existing
   // links are retained; new collector records are created automatically.
   await run(`CREATE TABLE IF NOT EXISTS staff_collector_links (

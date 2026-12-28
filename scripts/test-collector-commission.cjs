@@ -36,7 +36,8 @@ test('collectors use zero commission while existing commission records remain in
       assert.equal((await get("SELECT COUNT(*) n FROM logs WHERE action='associate_deactivated' AND entity_id=?",[String(id)])).n,1);
     }
     assert.equal((await get('SELECT amount FROM associate_payments WHERE associate_id=?',[linked.id])).amount,123);
-    assert.ok(await get('SELECT * FROM online_associate_links WHERE associate_id=?',[linked.id]));
+    assert.equal(await get('SELECT * FROM online_associate_links WHERE associate_id=?',[linked.id]),undefined);
+    assert.equal((await get('SELECT count(*) n FROM retired_online_links WHERE pending_username IS NOT NULL')).n,2);
     assert.equal((await get('SELECT active FROM users WHERE id=1')).active,1);
     assert.equal(await get('PRAGMA foreign_key_check'),undefined);
     // A cloud refresh can still return both website logins.

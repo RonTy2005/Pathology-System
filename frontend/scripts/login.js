@@ -5,8 +5,13 @@ async function showFirstRunMessage() {
   try {
     const response = await fetch("/api/settings/branding");
     if (!response.ok) return;
-    await response.json();
-    if (loginNote) loginNote.textContent = "Sign in with your assigned account. The lab administrator pairs this server on first use.";
+    const data = await response.json();
+    if (loginNote) {
+      const needsLicence = data?.licenseConfigured === false || data?.licenseActive === false;
+      loginNote.textContent = needsLicence
+        ? "Sign in with your assigned account. The lab administrator pairs this server on first use."
+        : "Sign in with your account credentials.";
+    }
   } catch (_error) {
     // Keep the standard sign-in message when facility branding is unavailable.
   }

@@ -9,7 +9,8 @@ const collectionRequestRouter=express.Router();
 collectionRequestRouter.use(allowPermissions(PERMISSIONS.ASSIGN_COLLECTION_CASES));
 // The portal can refresh this roster even after a local deactivation.
 const availableAssignees = `SELECT username,name,role FROM online_collection_assignees r
-  WHERE NOT EXISTS (SELECT 1 FROM associates a
+  WHERE NOT EXISTS (SELECT 1 FROM retired_online_links t WHERE t.pending_username=r.username AND t.role=r.role)
+    AND NOT EXISTS (SELECT 1 FROM associates a
     LEFT JOIN staff_collector_links s ON s.associate_id=a.id
     LEFT JOIN online_associate_links o ON o.associate_id=a.id
     WHERE a.active=0 AND ((r.role='agent' AND r.username=s.collector_username)

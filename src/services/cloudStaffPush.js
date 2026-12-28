@@ -33,7 +33,7 @@ function createCloudStaffPush({run,get,all,send,revoke}) {
       }
       const revocationReviews=await get('SELECT count(*) AS count FROM cloud_staff_revocations WHERE conflict=1');
       needsReview+=Number(revocationReviews?.count||0);
-      const users=await all('SELECT id,password FROM users u WHERE NOT EXISTS (SELECT 1 FROM online_associate_links o WHERE o.audit_user_id=u.id) ORDER BY id');
+      const users=await all('SELECT id,password FROM users u WHERE NOT EXISTS (SELECT 1 FROM online_associate_links o WHERE o.audit_user_id=u.id) AND NOT EXISTS (SELECT 1 FROM retired_online_links t WHERE t.user_id=u.id AND t.role=\'associate\') ORDER BY id');
       for (const user of users) {
         const identity=await identities.describe(user.id);
         if (identity?.status==='manual_setup_required') continue;

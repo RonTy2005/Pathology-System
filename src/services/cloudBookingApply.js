@@ -22,7 +22,10 @@ function createCloudBookingApplier({ run, get, nextPatientCode, createToken, ass
     const collector = await get(`SELECT a.id,a.name,a.associate_code,COALESCE(s.staff_user_id,o.audit_user_id) AS staff_user_id,
       COALESCE(s.collector_username,o.online_username) AS online_username,CASE WHEN s.staff_user_id IS NOT NULL THEN 'agent' ELSE 'associate' END AS online_role FROM cloud_collector_identity c
       JOIN associates a ON a.id=c.associate_id LEFT JOIN staff_collector_links s ON s.associate_id=a.id
-      LEFT JOIN online_associate_links o ON o.associate_id=a.id WHERE c.source_associate_key=? AND a.active=1 AND (s.staff_user_id IS NOT NULL OR o.audit_user_id IS NOT NULL)`, [data.associateKey]);
+      LEFT JOIN online_associate_links o ON o.associate_id=a.id WHERE c.source_associate_key=? AND a.active=1 AND (s.staff_user_id IS NOT NULL OR o.audit_user_id IS NOT NULL)
+      UNION ALL SELECT a.id,a.name,a.associate_code,t.user_id,'!retired-'||t.source_associate_key,t.role
+      FROM retired_online_links t JOIN associates a ON a.id=t.associate_id
+      WHERE t.source_associate_key=?`, [data.associateKey,data.associateKey]);
     if (!collector) throw new Error('Collector is not linked to this installation');
     const tests = [], seen = new Set();
     let subtotal = 0;

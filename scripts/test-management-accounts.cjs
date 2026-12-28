@@ -101,16 +101,13 @@ test('cloud account creation is tenant scoped, audited and globally unique', asy
     assert.equal((await patch(1,labA,disable)).status,200);
     assert.equal((await first('SELECT active FROM management_accounts WHERE id=?',[collector.id])).active,0);
     assert.equal((await first('SELECT COUNT(*) AS n FROM management_sessions WHERE account_id=?',[collector.id])).n,0);
-    assert.equal((await patch(2,labA,{...target,expectedRevision:3,active:true,fullName:'Collector',permissions:[]})).status,403);
-    assert.equal((await patch(1,labA,{...target,expectedRevision:3,action:'activate'})).status,200);
-    assert.equal((await first('SELECT active FROM management_accounts WHERE id=?',[collector.id])).active,1);
-    assert.equal((await remove(1,labA,target)).status,409);
-    const deletion={...target,expectedRevision:4};
+    assert.equal((await patch(2,labA,{...target,expectedRevision:3,active:true,fullName:'Collector',permissions:[]})).status,404);
+    assert.equal((await patch(1,labA,{...target,expectedRevision:3,action:'activate'})).status,404);
+    const deletion={...target,expectedRevision:3};
     assert.equal((await remove(2,labA,deletion)).status,403);
     assert.equal((await remove(1,labB,deletion)).status,404);
     assert.equal((await remove(1,labA,deletion,'https://wrong.example')).status,403);
-    await run('INSERT INTO management_sessions VALUES (?,?,?,?)',['live2',collector.id,Date.now()+60000,Date.now()]);
-    assert.equal((await remove(1,labA,deletion)).status,200);
+    assert.ok(await first("SELECT 1 FROM management_retired_links WHERE source_associate_key='old-source'"));
     assert.equal((await remove(1,labA,deletion)).status,404);
     assert.equal((await patch(1,labA,{...target,expectedRevision:5,action:'activate'})).status,404);
     assert.equal((await first('SELECT COUNT(*) AS n FROM management_sessions WHERE account_id=?',[collector.id])).n,0);
@@ -120,7 +117,7 @@ test('cloud account creation is tenant scoped, audited and globally unique', asy
     const list=await worker.fetch(new Request(`https://example.test/api/management/accounts?labId=${labA}`,{headers:{cookie:`__Host-labshield_session=${token(1)}`}}),env);
     assert.equal((await list.json()).accounts.some(item=>item.id===collector.id),false);
     const events=await all('SELECT action FROM management_audit WHERE target_id=? AND actor_id=1 AND lab_id=? ORDER BY id',[String(collector.id),labA]);
-    assert.deepEqual(events.results.slice(-3).map(row=>row.action),['account_deactivated','account_activated','account_deleted']);
+    assert.equal(events.results.at(-1).action,'account_deactivated');
     assert.equal((await post(1,labA,{ ...account,username:'collector',role:'agent',permissions:[] })).status,201);
     assert.notEqual((await first("SELECT id FROM management_accounts WHERE username='collector'")).id,collector.id);
   } finally { await new Promise(resolve => db.close(resolve)); }
