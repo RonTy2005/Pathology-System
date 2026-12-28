@@ -1439,7 +1439,7 @@ async function shareAndDownloadReport(visitId, includeLetterhead = null, shareVi
         message: [
           `Dear ${contact.patientName || patientName || "Patient"},`,
           `Your lab report for Bill ${contact.billNo || billNo || ""} is ready.`,
-          `The PDF has been saved to this computer. Attach it in WhatsApp, or open the secure report here: ${contact.reportUrl}`,
+          `Open your secure report here: ${contact.reportUrl}`,
         ].join("\n"),
       };
     }

@@ -456,6 +456,7 @@ visitRouter.put(
         },
       });
 
+      require('../services/cloudSyncNotifier').notifyCloudSync();
       res.json({ ok: true, reportFile: storedFile });
     } catch (error) {
       next(error);
@@ -608,6 +609,7 @@ visitRouter.put(
            FROM imaging_text_reports WHERE visit_test_id = ?`,
         [study.id]
       );
+      require('../services/cloudSyncNotifier').notifyCloudSync();
       res.json({ ok: true, report: {
         id: report.id,
         title: report.title,
@@ -1447,6 +1449,15 @@ visitRouter.patch(
         details: `Updated the patient phone number while sharing report ${visit.bill_no}`,
       });
 
+      const syncService = require('../services/cloudSyncRuntime').getCloudSyncService();
+      if (syncService?.flush) {
+        try {
+          await Promise.race([
+            syncService.flush(),
+            new Promise(resolve => setTimeout(resolve, 8000)),
+          ]);
+        } catch (_error) { /* Keep sharing available if offline. */ }
+      }
       const businessSettings = await getBusinessSettings();
       res.json({
         patientId: visit.patient_id,
@@ -2064,6 +2075,7 @@ visitRouter.post(
       meta: { parameterCount: parameters.length },
     });
 
+    require('../services/cloudSyncNotifier').notifyCloudSync();
     res.json({ ok: true, parameters: resolvedParameters });
   } catch (error) {
     next(error);
@@ -2180,6 +2192,7 @@ visitRouter.post(
     }
 
     const savedReport = await get('SELECT * FROM reports WHERE visit_id = ?', [req.params.id]);
+    require('../services/cloudSyncNotifier').notifyCloudSync();
     res.json({
       ok: true,
       doctor: resolvedReferringDoctor?.doctor || null,
