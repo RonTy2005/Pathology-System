@@ -25,7 +25,7 @@ async function main() {
       else if (pathname === '/api/settings/branding') data = { businessName: 'Test Lab' };
       else if (pathname === '/api/settings/business') data = { businessName: 'Test Lab' };
       else if (pathname === '/api/patients/search' || pathname === '/api/visits/patient/1') data = [];
-      else if (pathname === '/api/visits/latest-for-patient/1') data = { visit: { id: 1, total: 100, discount: 0, amount_paid: 25, payment_mode: 'cash', sample_source: 'lab' }, tests: [{ visit_test_id: 11, test_id: 1, name: 'Hb', code: 'HB', price: 100 }] };
+      else if (pathname === '/api/visits/latest-for-patient/1') data = { visit: { id: 1, bill_no: 'TEST-1', created_at: '2026-03-05 03:10:42', total: 100, discount: 0, amount_paid: 25, payment_mode: 'cash', sample_source: 'lab' }, tests: [{ visit_test_id: 11, test_id: 1, name: 'Hb', code: 'HB', price: 100 }] };
       else if (pathname === '/api/tests') data = { tests: [{ id: 2, name: 'FBS & PPBS', code: 'FBS_PPBS', category: 'Biochemistry', price: 50 }] };
       res.end(JSON.stringify(data)); return;
     }
@@ -81,6 +81,54 @@ async function main() {
     assert.deepEqual(state, { entriesVisible: true, registrationHidden: true, paymentDisabled: true, referralHidden: true, total:'Rs. 93.75', due:'Rs. 68.75', discountDisabled:true });
     assert.deepEqual(submitted, { tests: [{id:2,visitPrice:0}], priceChanges: [{visitTestId:11,visitPrice:68.25}], collectionFee:25.50 });
     console.log('Technician can price new and existing visit tests without registration or payment controls.');
+    const checkVisitDate = async (url, method, expectedBody) => {
+      const result = await win.webContents.executeJavaScript(`(async () => {
+        const original = API.request;
+        let saved;
+        API.request = async (url, options) => {
+          if (url === '/api/visits/patient/1') return [
+            {id:1,bill_no:'TEST-1',created_at:'2026-03-05 03:10:42',total:100},
+            {id:2,bill_no:'TEST-2',created_at:'2026-02-11 12:15:00',total:80}
+          ];
+          if (url === '/api/visits/latest-for-patient/1?visitId=2') {
+            return {visit:{id:2,bill_no:'TEST-2',created_at:'2026-02-11 12:15:00',total:80, sample_source:'lab'},tests:[]};
+          }
+          if (options?.body) {
+            saved = {url, method:options.method, body:JSON.parse(options.body)};
+            return {visit:{id:1}};
+          }
+          return original(url, options);
+        };
+        selectPatientForEdit({id:1,name:'Test',age:30,gender:'Female',created_at:'2026-01-01'});
+        const field = document.getElementById('editPatientDate');
+        for (let i=0; i<150 && field.disabled; i++) await new Promise(resolve => setTimeout(resolve,10));
+        if (field.disabled || field.readOnly || field.type !== 'datetime-local') throw Error('Visit date locked');
+        if (new Date(field.value).toISOString() !== '2026-03-05T03:10:00.000Z') throw Error('Incorrect visit time');
+        document.querySelector('[data-edit-history-visit="2"]').click();
+        for (let i=0; i<150 && field.disabled; i++) await new Promise(resolve => setTimeout(resolve,10));
+        if (field.disabled || new Date(field.value).toISOString() !== '2026-02-11T12:15:00.000Z') throw Error('Incorrect older visit time');
+        if (!document.getElementById('managementSelectedPatient').textContent.includes('TEST-2')) throw Error('Incorrect bill selected');
+        field.value = '';
+        if (field.checkValidity()) throw Error('Blank date allowed');
+        field.value = '2026-03-04T09:11';
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+        const preview = document.getElementById('generateEditedBillBtn');
+        if (preview.form !== patientEditForm || preview.parentElement.hidden === hasPermission('manage_billing')) throw Error('Bill preview permission or location');
+        document.getElementById('savePatientEditBtn').click();
+        for (let i=0; i<150 && patientEditForm.dataset.saving; i++) await new Promise(resolve => setTimeout(resolve,10));
+        return saved;
+      })()`);
+      assert.deepEqual(result, {url, method, body:{...expectedBody,registrationTime:new Date('2026-03-04T09:11').toISOString()}});
+    };
+    await checkVisitDate('/api/visits/2/tests', 'POST', {priceChanges:[]});
+    user.permissions = [];
+    user.accessControls = {edit_patient_details:true};
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/reception.html?details=1#patient-management`);
+    assert.equal(await win.webContents.executeJavaScript(`(() => {
+      selectPatientForEdit({id:1,name:'Test',age:30,gender:'Female',created_at:'2026-01-01'});
+      return document.getElementById('editPatientDate').disabled && !document.getElementById('editPatientName').disabled;
+    })()`), true);
+    user.accessControls = {};
     user.role = 'receptionist';
     user.permissions = ['manage_patients', 'manage_billing'];
     await win.loadURL(`http://127.0.0.1:${server.address().port}/reception.html?registration=1#new-visit`);
@@ -197,6 +245,9 @@ async function main() {
       'Rs. 20.50', ['saved',1,11,0,20.50], ['print',1,0,20.50],
       'Rs. 0.00', ['saved',1,null,0,0], ['view',1,0,0], 'Rs. 120.00', ['saved',1,11,120,0]]);
     console.log('Existing bill saves prices and collection charges before preview and print, including clearing the fee alone.');
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/reception.html?date=1#patient-management`);
+    await checkVisitDate('/api/patients/1', 'PATCH', {visitId:2});
+    console.log('Visit date changes work for both entry editors and reception. Details-only users cannot change them.');
 
     user.role = 'admin';
     user.permissions = ['manage_patients'];
@@ -225,6 +276,18 @@ async function main() {
       };
     })()`);
     assert.deepEqual(registration, { group: 'Patients', visible: true, sidebarHidden: true, draft: 'Test draft' });
+    const ana = await win.webContents.executeJavaScript(`(() => {
+      testsCache = [
+        {id:12,name:'Semen Analysis',price:350},
+        {id:13,name:'ANF (Anti Nuclear Factor) Qualitative',sample_type:'Serum',price:400}
+      ];
+      testCatalogSearch.value = 'ANA';
+      testCatalogSearch.dispatchEvent(new Event('input', {bubbles:true}));
+      const first = testList.querySelector('.list-item');
+      return [first.querySelector('strong').textContent, first.querySelector('[data-preview-test]').dataset.previewTest];
+    })()`);
+    assert.deepEqual(ana, ['ANA / ANF (Anti Nuclear Antibody) - Qualitative', '13']);
+    console.log('Searching ANA in the catalogue shows the existing qualitative ANF report first with its preview.');
     user.permissions = ['edit_patient_entries', 'manage_billing'];
     await win.loadURL(adminPage + '?restricted=1#window-new-visit');
     const restricted = await win.webContents.executeJavaScript(`({
@@ -264,6 +327,35 @@ async function main() {
       })()`);
       assert.deepEqual(sputum, {initial:[['date','2025-12-31'],['text',''],['date','2026-01-01'],['text','']],
         reopened:['2025-12-31','First result','2026-01-03','Second result']});
+      const pregnancyRows = require('../src/services/urinePregnancy').entryRows({name:'Preg Colour'}, [
+        {parameter_name:'Urine hCG, Qualitative Result', normal_range:'Historical reference'},
+        {parameter_name:'Kit / Platform'}, {parameter_name:'Method / Assay'},
+      ]);
+      const pregnancy = await win.webContents.executeJavaScript(`(async () => {
+        const tech = typeof loadPatientVisit === 'function';
+        const load = tech ? loadPatientVisit : loadResultsVisit;
+        const save = tech ? saveResultForm : saveResultsForm;
+        const test = {id:11, test_id:1, name:'Preg Colour', category:'Serology', status:'pending', results:[]};
+        API.request = async (url, options) => {
+          if (url === '/api/visits/1') return {visit:{}, tests:[test]};
+          if (url.startsWith('/api/tests?')) return {tests:[{id:1, name:test.name, parameters:${JSON.stringify(pregnancyRows)}}]};
+          if (url.endsWith('/results')) test.results = JSON.parse(options.body).parameters;
+          return {};
+        };
+        await load(1);
+        const field = () => document.querySelector('[data-result-form] [data-parameter-row] input[list]');
+        const rows = field().form.querySelectorAll('[data-parameter-row]');
+        const result = [rows.length, rows[0].querySelector('span').textContent.trim(), field().value, Array.from(field().list.options, option => option.value)];
+        for (const value of ['Positive', 'Negative']) {
+          field().value = value;
+          field().dispatchEvent(new Event('input', {bubbles:true}));
+          await save(field().form);
+          await load(1);
+          result.push(field().value);
+        }
+        return result;
+      })()`);
+      assert.deepEqual(pregnancy, [1, 'Result', '', ['Positive','Negative'], 'Positive', 'Negative']);
       const culture = await win.webContents.executeJavaScript(`(async () => {
         const tech = typeof loadPatientVisit === 'function';
         const load = tech ? loadPatientVisit : loadResultsVisit;

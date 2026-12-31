@@ -4,7 +4,7 @@ const { nextDailyPatientCode, nextDailySequenceId } = require("../db/sequences")
 const { allowPermissions, allowRoles, hasPermission } = require("../middleware/auth");
 const { logAction } = require("../services/logService");
 const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES } = require("../config/constants");
-const { resolveRegistrationTests, insertRegistrationTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee } = require("../services/registrationTestService");
+const { resolveRegistrationTests, insertRegistrationTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee, updateVisitRegistrationTime } = require("../services/registrationTestService");
 const { createPatientPortalToken } = require("../utils/patientPortal");
 
 const patientRouter = express.Router();
@@ -375,6 +375,14 @@ patientRouter.patch("/:id", async (req, res, next) => {
 
     const priceChanges = req.body.priceChanges ?? [];
     const editsCharges = priceChanges.length || req.body.collectionFee !== undefined;
+    const editsDate = req.body.registrationTime !== undefined;
+    const dateOnly = editsDate && Object.keys(req.body).every(field => field === "visitId" || field === "registrationTime");
+    if (editsDate && TECHNICIAN_ROLES.includes(req.user.role) && !hasPermission(req.user, PERMISSIONS.EDIT_PATIENT_ENTRIES)) {
+      return res.status(403).json({ message: "Edit patient entries permission is required to change the registration date." });
+    }
+    if (editsDate && !req.body.visitId) {
+      return res.status(400).json({ message: "Select a visit before changing its registration date." });
+    }
     if (!Array.isArray(priceChanges) || (editsCharges && !req.body.visitId)) {
       return res.status(400).json({ message: "Select a bill before editing prices." });
     }
@@ -382,7 +390,7 @@ patientRouter.patch("/:id", async (req, res, next) => {
         && !hasPermission(req.user, PERMISSIONS.EDIT_PATIENT_ENTRIES)) {
       return res.status(403).json({ message: "Billing or Edit patient entries permission is required to edit existing prices." });
     }
-    if (!canEditDetails && !testConfigs.length && !editsCharges) {
+    if (!canEditDetails && !testConfigs.length && !editsCharges && !dateOnly) {
       return res.status(403).json({ message: "Patient editing is disabled for this user" });
     }
 
@@ -426,6 +434,12 @@ patientRouter.patch("/:id", async (req, res, next) => {
     let visit = null;
 
     if (latestVisit) {
+      if (editsDate) {
+        await updateVisitRegistrationTime(latestVisit, req.body.registrationTime, req.user.id);
+        if (dateOnly) {
+          return { patient, visit: await get("SELECT * FROM visits WHERE id = ?", [latestVisit.id]) };
+        }
+      }
       const { collectionFee } = await resolveVisitCollectionFee(latestVisit, req.body.collectionFee, req.user.id);
       if (priceChanges.length) await updateVisitPrices(latestVisit.id, priceChanges, req.user.id);
       // Add any new tests that are not already on this visit
@@ -504,7 +518,7 @@ patientRouter.patch("/:id", async (req, res, next) => {
       return { patient, visit };
     });
 
-    if (result.visit && editsCharges) require('../services/cloudSyncNotifier').notifyCloudSync();
+    if (result.visit && (editsCharges || editsDate)) require('../services/cloudSyncNotifier').notifyCloudSync();
     res.json(result);
   } catch (error) {
     next(error);

@@ -17,12 +17,11 @@ function parseAdditionalReportText(value) {
 function renderAdditionalReportText(value) {
   return parseAdditionalReportText(value).map(([text, bold]) => bold ? `<strong>${escapeAdditionalReportHtml(text)}</strong>` : escapeAdditionalReportHtml(text)).join('');
 }
-function joinAdditionalReportTexts(tests) {
+function joinAdditionNotes(notes) {
   const parts = [];
-  for (const test of tests) {
-    if (!String(test.additional_report_text || '').trim()) continue;
+  for (const note of notes) {
     if (parts.length) parts.push(['\n\n', false]);
-    parts.push([`${test.name}:\n`, false], ...parseAdditionalReportText(test.additional_report_text));
+    parts.push(...parseAdditionalReportText(note));
   }
   return parts.some(part => part[1]) ? RICH_PREFIX + JSON.stringify(parts) : parts.map(part => part[0]).join('');
 }
@@ -49,26 +48,46 @@ function renderAdditionalRows(rows) {
   return rows.map((row) => `<tr data-additional-report-row><td>${escapeAdditionalReportHtml(row.investigation)}</td><td>${escapeAdditionalReportHtml(row.result)}</td><td>${escapeAdditionalReportHtml(row.referenceValue)}</td><td>${escapeAdditionalReportHtml(row.unit)}</td></tr>`).join("");
 }
 
+function reportAdditionBlocks(test) {
+  let blocks = test.additional_report_blocks_json;
+  if (typeof blocks === 'string') {
+    try { blocks = JSON.parse(blocks); } catch { blocks = null; }
+  }
+  if (Array.isArray(blocks) && blocks.length) return blocks;
+  const rows = parseAdditionalReportRows(test.additional_report_rows_json);
+  const text = String(test.additional_report_text || '');
+  return [...(rows.length ? [{rows}] : []), ...(text.trim() ? [{text}] : [])];
+}
+
+function combinedAdditionBlocks(tests) {
+  return tests.flatMap(test => {
+    const blocks = reportAdditionBlocks(test);
+    if (!blocks.length) return [];
+    return [{ text: `${test.name}:` }, ...blocks];
+  });
+}
+
+function renderBlockRows(blocks, differential = false) {
+  return blocks.map(block => block.rows ? renderAdditionalRows(block.rows)
+    : `<tr ${differential ? 'data-differential-note' : 'data-additional-report-text'}><td colspan="4"><div class="additional-report-text"><p>${renderAdditionalReportText(block.text)}</p></div></td></tr>`
+  ).join('');
+}
+
 function differentialContent(json) {
   if (!json) return '';
   let addition;
   try { addition = JSON.parse(json); } catch { return ''; }
-  const text = String(addition?.text || '');
-  const note = text.trim()
-    ? `<tr data-differential-note><td colspan="4"><div class="additional-report-text"><p>${renderAdditionalReportText(text)}</p></div></td></tr>`
-    : '';
-  return renderAdditionalRows(parseAdditionalReportRows(addition?.rows)) + note;
+  return renderBlockRows(reportAdditionBlocks({
+    additional_report_blocks_json: addition?.blocks,
+    additional_report_text: addition?.text,
+    additional_report_rows_json: addition?.rows,
+  }), true);
 }
 
 function appendAdditionalReportText(html, tests = []) {
   if (tests.length !== 1) return html;
-  const test = tests[0] || {};
-  const text = String(test.additional_report_text || "");
-  const rows = parseAdditionalReportRows(test.additional_report_rows_json);
-  if (!text.trim() && !rows.length) return html;
-  const textMarkup = text.trim()
-    ? `<section class="additional-report-text" data-additional-report-text><p>${renderAdditionalReportText(text)}</p></section>`
-    : "";
+  const blocks = reportAdditionBlocks(tests[0] || {});
+  if (!blocks.length) return html;
   const contentStart = html.search(/<div\b[^>]*class=["'][^"']*\bmain-content\b[^"']*["'][^>]*>/i);
   const marker = html.indexOf("<!-- supplemental-report-content -->", contentStart);
   if (contentStart < 0 || marker < 0) return html;
@@ -93,35 +112,39 @@ function appendAdditionalReportText(html, tests = []) {
       });
     }
   }
+  // Notes preceding a manual test span the result grid. Trailing notes stay
+  // outside the grid, as they did on previously saved reports.
+  let lastTableEnd = blocks.length;
+  while (lastTableEnd && !blocks[lastTableEnd - 1].rows) lastTableEnd--;
+  let remaining = blocks;
   let output = html;
-  if (rows.length && resultTable) {
+  if (lastTableEnd && resultTable) {
     const tableBody = html.slice(resultTable.openEnd, resultTable.closeStart);
     const closeBodyIndex = tableBody.lastIndexOf("</tbody>");
     if (closeBodyIndex >= 0) {
-      const rowMarkup = renderAdditionalRows(rows);
+      const rowMarkup = renderBlockRows(blocks.slice(0, lastTableEnd));
+      remaining = blocks.slice(lastTableEnd);
       const insertion = resultTable.openEnd + closeBodyIndex;
       output = html.slice(0, insertion) + rowMarkup + html.slice(insertion);
     }
   }
 
-  // Every existing report format has a results table. This compact fallback
-  // keeps data visible for any future narrative-only template without adding a
-  // titled secondary table.
-  const rowFallbackMarkup = rows.length && output === html
-    ? `<div class="additional-report-inline-rows" data-additional-report-rows>${rows.map((row) => `<div data-additional-report-row><span>${escapeAdditionalReportHtml(row.investigation)}</span><span>${escapeAdditionalReportHtml(row.result)}</span><span>${escapeAdditionalReportHtml(row.referenceValue)}</span><span>${escapeAdditionalReportHtml(row.unit)}</span></div>`).join("")}</div>`
-    : "";
-  if (textMarkup || rowFallbackMarkup) {
+  if (remaining.length) {
+    const markup = remaining.map(({rows, text}) => rows
+      ? `<div class="additional-report-rows" data-additional-report-rows><table><tbody>${renderAdditionalRows(rows)}</tbody></table></div>`
+      : `<section class="additional-report-text" data-additional-report-text><p>${renderAdditionalReportText(text)}</p></section>`
+    ).join('');
     let insertion = resultTable
       ? resultTable.closeEnd + (output.length - html.length)
       : marker;
     if (!resultTable || output === html) {
       const narrative = output.slice(contentStart, insertion);
-    const notes = /<(?:div|section)\b[^>]*class=["'][^"']*\b[\w-]*notes\b[^"']*["'][^>]*>/i.exec(narrative);
-    if (notes) insertion = contentStart + notes.index;
+      const notes = /<(?:div|section)\b[^>]*class=["'][^"']*\b[\w-]*notes\b[^"']*["'][^>]*>/i.exec(narrative);
+      if (notes) insertion = contentStart + notes.index;
     }
-    output = output.slice(0, insertion) + rowFallbackMarkup + textMarkup + output.slice(insertion);
+    output = output.slice(0, insertion) + markup + output.slice(insertion);
   }
   return output;
 }
 
-module.exports = { differentialContent, appendAdditionalReportText, parseAdditionalReportRows, joinAdditionalReportTexts };
+module.exports = { differentialContent, appendAdditionalReportText, parseAdditionalReportRows, combinedAdditionBlocks, joinAdditionNotes };

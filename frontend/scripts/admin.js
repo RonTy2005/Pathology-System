@@ -1,4 +1,4 @@
-const currentAdminUser = protectPage();
+let currentAdminUser = protectPage();
 if (!currentAdminUser) {
   throw new Error("Sign in to access this workspace.");
 }
@@ -165,7 +165,7 @@ const ROLE_DEFAULTS = {
 
 const PERMISSION_LABELS = [
   ["manage_patients", "Patient registration (New Patient workspace)"],
-  ["edit_patient_entries", "Edit patient entries (add or remove tests, edit prices and collection charges)"],
+  ["edit_patient_entries", "Edit patient entries (change registration date and time, add or remove tests, edit prices and collection charges)"],
   ["manage_billing", "Billing and bill access"],
   ["collect_due_payments", "Bill collection (collect outstanding due amounts)"],
   ["delete_patients", "Delete patients"],
@@ -1284,49 +1284,6 @@ function clearReportBodyFormatting() {
   recordReportBodyHistory();
 }
 
-function getSelectedPermissions() {
-  return Array.from(permissionGrid.querySelectorAll("input[type='checkbox']:checked")).map((input) => input.value);
-}
-
-function getSelectedAccessControls() {
-  return ACCESS_CONTROL_LABELS.reduce((controls, [key]) => {
-    controls[key] = Boolean(accessControlGrid.querySelector(`input[value='${key}']`)?.checked);
-    return controls;
-  }, {});
-}
-
-function setPermissionSelection(selectedPermissions) {
-  permissionGrid.querySelectorAll("input[type='checkbox']").forEach((input) => {
-    input.checked = selectedPermissions.includes(input.value);
-  });
-}
-
-function renderPermissionGrid(role = document.getElementById("role").value, selectedPermissions = ROLE_DEFAULTS[role] || []) {
-  permissionGrid.innerHTML = PERMISSION_LABELS
-    .map(
-      ([value, label]) => `
-        <label class="permission-item">
-          <input type="checkbox" value="${value}" ${selectedPermissions.includes(value) ? "checked" : ""} />
-          <span>${label}</span>
-        </label>
-      `
-    )
-    .join("");
-}
-
-function renderAccessControlGrid(selectedControls = {}) {
-  accessControlGrid.innerHTML = ACCESS_CONTROL_LABELS
-    .map(
-      ([value, label]) => `
-        <label class="permission-item">
-          <input type="checkbox" value="${value}" ${selectedControls[value] ? "checked" : ""} />
-          <span>${label}</span>
-        </label>
-      `
-    )
-    .join("");
-}
-
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1408,38 +1365,17 @@ function renderIdCardSearchResults(query = "") {
   });
 }
 
-function renderPermissionGrid(role = document.getElementById("role")?.value || "na", permissions = ROLE_DEFAULTS[role] || []) {
-  const selectedPermissions = Array.isArray(permissions) ? permissions : [];
-  permissionGrid.innerHTML = PERMISSION_LABELS.map(([key, label]) => `
-    <label class="permission-item">
-      <input type="checkbox" data-permission="${key}" ${selectedPermissions.includes(key) ? 'checked' : ''} />
-      <span>${label}</span>
-    </label>
-  `).join('');
-}
-
-function setPermissionSelection(permissions = []) {
-  const selectedPermissions = Array.isArray(permissions) ? permissions : [];
-  PERMISSION_LABELS.forEach(([key]) => {
-    const checkbox = permissionGrid.querySelector(`[data-permission="${key}"]`);
-    if (checkbox) checkbox.checked = selectedPermissions.includes(key);
-  });
-}
-
-function getSelectedPermissions() {
-  return Array.from(permissionGrid.querySelectorAll('input[data-permission]:checked')).map(cb => cb.dataset.permission);
-}
-
 function renderUserModalityOptions(selected = []) {
   document.getElementById("userDiagnosticModalityOptions").innerHTML = DiagnosticModalities.MODALITIES.map(({ key, label }) => `
     <label class="permission-item">
-      <input type="checkbox" value="${key}" ${selected.includes(key) ? "checked" : ""} ${!isAdminRole() && !DiagnosticModalities.forTechnician(currentAdminUser.role, currentAdminUser.diagnosticModalities).includes(key) ? 'disabled' : ''} />
+      <input type="checkbox" value="${key}" ${selected.includes(key) ? "checked" : ""} />
       <span>${label}</span>
     </label>
   `).join("");
 }
 
 let editingCollector = null;
+let employeeEditRequest = 0;
 let editingOriginalPassword = null;
 let editingOriginalCollectorPassword = null;
 function refreshCollectorFields() {
@@ -1456,6 +1392,7 @@ function refreshCollectorFields() {
 }
 
 function resetUserForm() {
+  employeeEditRequest++;
   document.getElementById("userForm").reset();
   document.getElementById("editingUserId").value = "";
   editingCollector=null;
@@ -1508,12 +1445,12 @@ function renderPermissionGrid(role = document.getElementById("role")?.value || "
   const selectedPermissions = Array.isArray(permissions) ? permissions : [];
   permissionGrid.innerHTML = PERMISSION_LABELS.filter(([key]) => key !== 'assign_collection_cases').map(([key, label]) => `
     <label class="permission-item">
-      <input type="checkbox" data-permission="${key}" ${selectedPermissions.includes(key) && (isAdminRole() || hasPermission(key)) ? 'checked' : ''} ${!isAdminRole() && !hasPermission(key) ? 'disabled' : ''} />
+      <input type="checkbox" data-permission="${key}" ${selectedPermissions.includes(key) ? 'checked' : ''} />
       <span>${label}</span>
     </label>
   `).join('');
-  const assignment=document.getElementById('assignCollectionCasesPermission');
-  if(assignment){assignment.disabled=!isAdminRole() && !hasPermission('assign_collection_cases');assignment.checked=selectedPermissions.includes('assign_collection_cases') && !assignment.disabled;}
+  const assignment = document.getElementById('assignCollectionCasesPermission');
+  if (assignment) assignment.checked = selectedPermissions.includes('assign_collection_cases');
 }
 
 function setPermissionSelection(permissions = []) {
@@ -1522,18 +1459,19 @@ function setPermissionSelection(permissions = []) {
     const checkbox = permissionGrid.querySelector(`[data-permission="${key}"]`);
     if (checkbox) checkbox.checked = selectedPermissions.includes(key);
   });
-  const assignment=document.getElementById('assignCollectionCasesPermission');if(assignment)assignment.checked=selectedPermissions.includes('assign_collection_cases') && !assignment.disabled;
+  document.getElementById('assignCollectionCasesPermission').checked = selectedPermissions.includes('assign_collection_cases');
 }
 
 function getSelectedPermissions() {
-  const selected=Array.from(permissionGrid.querySelectorAll('input[data-permission]:checked')).map(cb => cb.dataset.permission);
-  const assignment=document.getElementById('assignCollectionCasesPermission');if(assignment?.checked && !assignment.disabled)selected.push('assign_collection_cases');return selected;
+  const selected = Array.from(permissionGrid.querySelectorAll('input[data-permission]:checked'), cb => cb.dataset.permission);
+  if (document.getElementById('assignCollectionCasesPermission').checked) selected.push('assign_collection_cases');
+  return selected;
 }
 
 function renderAccessControlGrid(accessControls = {}) {
   accessControlGrid.innerHTML = ACCESS_CONTROL_LABELS.map(([key, label]) => `
     <label class="permission-item">
-      <input type="checkbox" data-access-control="${key}" ${accessControls[key] && (isAdminRole() || hasAccessControl(key)) ? 'checked' : ''} ${!isAdminRole() && !hasAccessControl(key) ? 'disabled' : ''} />
+      <input type="checkbox" data-access-control="${key}" ${accessControls[key] ? 'checked' : ''} />
       <span>${label}</span>
     </label>
   `).join('');
@@ -1564,10 +1502,47 @@ function getPermissionsForEdit(user) {
   return Array.isArray(user.permissions) ? user.permissions : (ROLE_DEFAULTS[user.role] || []);
 }
 
-function applyRoleDefaults(role) {
+// Keep the employee's saved ticks separate from the signed-in editor's
+// authority. A late session response must not reset edits in progress.
+let savedEmployeeAccess = null;
+function updateUserGrantLimits() {
+  const admin = isAdminRole();
+  const permissions = new Set(currentAdminUser.permissions || []);
+  const modalities = DiagnosticModalities.forTechnician(currentAdminUser.role, currentAdminUser.diagnosticModalities);
+  document.getElementById('userGrantHelp').hidden = admin;
+  document.querySelectorAll('#role option').forEach(option => {
+    option.disabled = !admin && !['na', currentAdminUser.role].includes(option.value);
+  });
+  function update(box, allowed, saved) {
+    box.disabled = !admin && !allowed;
+    if (box.disabled) box.checked = Boolean(saved);
+  }
+  permissionGrid.querySelectorAll('[data-permission]').forEach(box => {
+    const key = box.dataset.permission;
+    update(box, permissions.has(key), savedEmployeeAccess?.permissions.includes(key));
+  });
+  update(document.getElementById('assignCollectionCasesPermission'), permissions.has('assign_collection_cases'),
+    savedEmployeeAccess?.permissions.includes('assign_collection_cases'));
+  accessControlGrid.querySelectorAll('[data-access-control]').forEach(box => {
+    const key = box.dataset.accessControl;
+    update(box, currentAdminUser.accessControls?.[key] === true, savedEmployeeAccess?.controls[key]);
+  });
+  document.querySelectorAll('#userDiagnosticModalityOptions input').forEach(box => {
+    update(box, modalities.includes(box.value), savedEmployeeAccess?.modalities.includes(box.value));
+  });
+}
+
+function applyRoleDefaults(role, employee = null) {
   document.getElementById("userDiagnosticModalities").hidden = role !== DiagnosticModalities.TECHNICIAN_ROLE;
+  savedEmployeeAccess = employee && {
+    permissions: getPermissionsForEdit(employee),
+    controls: employee.access_controls || {},
+    modalities: DiagnosticModalities.forTechnician(employee.role, employee.diagnostic_modalities),
+  };
   renderPermissionGrid(role, ROLE_DEFAULTS[role] || []);
-  renderAccessControlGrid(ROLE_ACCESS_CONTROL_DEFAULTS[role] || {});
+  if (savedEmployeeAccess) setPermissionSelection(savedEmployeeAccess.permissions);
+  renderAccessControlGrid(savedEmployeeAccess?.controls || ROLE_ACCESS_CONTROL_DEFAULTS[role] || {});
+  updateUserGrantLimits();
 }
 
 function resetTestForm() {
@@ -1777,8 +1752,24 @@ function initializeSectionNavigation() {
   });
 
   configureSectionAccess();
-  document.addEventListener("labshield:session-updated", () => {
+  document.addEventListener("labshield:session-updated", ({ detail }) => {
+    currentAdminUser = detail.user;
+    updateUserGrantLimits();
     configureSectionAccess();
+    const employees = document.getElementById("window-employee-management");
+    if (employees && !canOpenWindow("#window-employee-management")) {
+      resetUserForm();
+      usersCache = [];
+      userList.replaceChildren();
+      if (!employees.hidden) {
+        employees.hidden = true;
+        if (isCatalogueWorkspaceUser() && !canManageTests() && !hasPermission("manage_associates")) {
+          window.location.replace(getRoleHome(currentAdminUser.role, currentAdminUser));
+        } else {
+          openTaskWindow("#window-overview");
+        }
+      }
+    }
     const associates = document.getElementById("window-associate-setup");
     if (associates && !associates.hidden && !canOpenWindow("#window-associate-setup")) {
       associates.hidden = true;
@@ -1887,9 +1878,9 @@ document.getElementById('dailyPatientReviewResults')?.addEventListener('click', 
 });
 
 function trackingEventMarkup(event) {
-  const labels = { patient:'Patient', name:'Name', patientCode:'Patient ID', billNo:'Bill', testName:'Test', tests:'Tests', category:'Category', amount:'Amount', discount:'Discount', mode:'Payment mode', newDue:'Due', enteredRegistrationTime:'Registration date', receivedAt:'Received on', reportedAt:'Reported on', scanDone:'Scan completed', parameterCount:'Parameters', visitCount:'Visits', testCount:'Tests', reportCount:'Reports' };
+  const labels = { patient:'Patient', name:'Name', patientCode:'Patient ID', billNo:'Bill', testName:'Test', tests:'Tests', category:'Category', amount:'Amount', discount:'Discount', mode:'Payment mode', newDue:'Due', previousRegistrationTime:'Previous registration date', enteredRegistrationTime:'Registration date', receivedAt:'Received on', reportedAt:'Reported on', scanDone:'Scan completed', parameterCount:'Parameters', visitCount:'Visits', testCount:'Tests', reportCount:'Reports' };
   const details = Object.entries(event.details || {}).filter(([key]) => labels[key]).map(([key, value]) => {
-    const display = ['enteredRegistrationTime', 'receivedAt', 'reportedAt'].includes(key) ? formatActivityTimestamp(value) : Array.isArray(value) ? value.join(', ') : String(value);
+    const display = ['previousRegistrationTime', 'enteredRegistrationTime', 'receivedAt', 'reportedAt'].includes(key) ? formatActivityTimestamp(value) : Array.isArray(value) ? value.join(', ') : String(value);
     return `${escapeHtml(labels[key])}: ${escapeHtml(display)}`;
   }).join(' · ');
   const action = String(event.action || '').replace(/_/g, ' ');
@@ -2056,7 +2047,7 @@ async function loadDashboard() {
       (log) => {
         let meta = {};
         try { meta = JSON.parse(log.meta || '{}') || {}; } catch (_) { /* Older log entries may not have metadata. */ }
-        const enteredDate = ['visit_create', 'patient_register', 'patient_register_tests', 'patient_create'].includes(log.action)
+        const enteredDate = ['visit_create', 'patient_register', 'patient_register_tests', 'patient_create', 'visit_registration_updated'].includes(log.action)
           && meta.enteredRegistrationTime;
         return `
         <div class="list-item">
@@ -2351,8 +2342,19 @@ function renderUsers() {
   });
   userList.querySelectorAll("[data-edit-user]").forEach((button) => {
     button.addEventListener("click", async () => {
-      const dataForUser = await API.request(`/api/users/${button.dataset.editUser}`);
-      const user = dataForUser.user;
+      const request = ++employeeEditRequest;
+      let user;
+      try {
+        const [allowed, data] = await Promise.all([
+          refreshEditorSession(),
+          API.request(`/api/users/${button.dataset.editUser}`, { cache: 'no-store' }),
+        ]);
+        if (!allowed || request !== employeeEditRequest) return;
+        user = data.user;
+      } catch (error) {
+        if (request === employeeEditRequest) showMessage("userMessage", error.message, true);
+        return;
+      }
       document.getElementById("editingUserId").value = user.id;
       document.getElementById("fullName").value = user.full_name || "";
       document.getElementById("employeeCode").value = user.employee_code || "";
@@ -2365,17 +2367,19 @@ function renderUsers() {
       document.getElementById("saveUserBtn").textContent = "Update user";
       selectedProfileImage = user.profile_image || "";
       renderUserModalityOptions(modalities);
-      applyRoleDefaults(role);
-      setPermissionSelection(getPermissionsForEdit(user));
-      renderAccessControlGrid(user.access_controls || {});
+      applyRoleDefaults(role, user);
       configureCredentialFieldsForEdit(user);
       editingOriginalPassword=null;
       if (user.role !== 'superadmin' && !user.is_protected_system_admin) {
         try {
           const secret=await API.request(`/api/users/${user.id}/reveal-password`);
+          if (request !== employeeEditRequest) return;
           if (secret.available) { editingOriginalPassword=secret.password; passwordInput.value=secret.password; }
           else credentialHelp.textContent='This older password is unavailable. Enter a new password to enable viewing.';
-        } catch (error) { credentialHelp.textContent=error.message || 'Password unavailable. Enter a new password to enable viewing.'; }
+        } catch (error) {
+          if (request !== employeeEditRequest) return;
+          credentialHelp.textContent=error.message || 'Password unavailable. Enter a new password to enable viewing.';
+        }
       }
       editingCollector=user.collector || null;
       document.getElementById('alsoCollector').checked=Boolean(editingCollector);
@@ -2389,12 +2393,16 @@ function renderUsers() {
       if (editingCollector) {
         try {
           const secret=await API.request(`/api/users/${user.id}/collector/reveal-password`);
+          if (request !== employeeEditRequest) return;
           if (secret.available) { editingOriginalCollectorPassword=secret.password; document.getElementById('collectorPassword').value=secret.password; }
           else document.getElementById('collectorPasswordHelp').textContent=secret.message || 'This collector password is unavailable.';
-        } catch(error) { document.getElementById('collectorPasswordHelp').textContent=error.message || 'Collector password unavailable.'; }
+        } catch(error) {
+          if (request !== employeeEditRequest) return;
+          document.getElementById('collectorPasswordHelp').textContent=error.message || 'Collector password unavailable.';
+        }
       }
       showMessage("userMessage", `Editing ${user.full_name || user.username}`);
-      openTaskWindow("#window-employee-management");
+      document.getElementById("userForm").scrollIntoView({ block: "start" });
     });
   });
 
@@ -2443,6 +2451,21 @@ document.getElementById('retryCollectorAccess')?.addEventListener('click', async
   }
 });
 
+async function refreshEditorSession() {
+  const { user, changed } = await refreshSessionUser();
+  if (!user || user.id !== currentAdminUser.id) return false;
+  if (changed || JSON.stringify(user) !== JSON.stringify(currentAdminUser)) {
+    document.dispatchEvent(new CustomEvent('labshield:session-updated', { detail: { user } }));
+  }
+  return user.permissions.includes('manage_users');
+}
+
+window.addEventListener('focus', () => {
+  if (!document.getElementById('window-employee-management').hidden) {
+    refreshEditorSession().catch(error => showMessage('userMessage', error.message, true));
+  }
+});
+
 async function loadUsers() {
   if (!userList) return;
 
@@ -2452,7 +2475,8 @@ async function loadUsers() {
   }
 
   try {
-    const data = await API.request("/api/users");
+    const [allowed, data] = await Promise.all([refreshEditorSession(), API.request("/api/users", { cache: 'no-store' })]);
+    if (!allowed || !hasPermission('manage_users')) return;
     usersCache = Array.isArray(data.users) ? data.users : [];
     const pending = document.getElementById('pendingCollectorAccess');
     if (pending) {
@@ -2792,7 +2816,9 @@ function renderTestList(query = "") {
   testList.innerHTML = filteredTests
     .map((test) => {
       const billingOnly = ReportEligibility.isBillingOnlyTest(test);
-      const parameterSummary = (test.parameters || []).length
+      const parameterSummary = !test.is_bundle && isUrinePregnancyTest(test) && !String(test.report_body || '').trim()
+        ? "Result (Positive / Negative)"
+        : (test.parameters || []).length
         ? test.parameters
             .map((parameter) => `${parameter.parameter_name}${parameter.unit ? ` (${parameter.unit})` : ""}${parameter.normal_range ? ` - ${parameter.normal_range}` : ""}${parameter.entry_mode === "calculated" ? " • Auto-calculated" : ""}`)
             .join(", ")
@@ -2800,7 +2826,7 @@ function renderTestList(query = "") {
 
       return `
         <div class="list-item">
-          <strong>${test.name}</strong><br />
+          <strong>${escapeHtml(catalogueDisplayName(test))}</strong><br />
           <span>${test.code || "No code"} • ${test.category || "General"} • ${test.sample_type || "Sample type not set"}</span><br />
           <span>Price: ${currency(test.price)} • Process: ${test.turnaround_hours || 24} hours</span><br />
           <span>${billingOnly ? 'Billing only - no report format required' : parameterSummary}</span>
@@ -3028,12 +3054,6 @@ document.getElementById("userForm").addEventListener("submit", async (event) => 
 
     resetUserForm();
     await loadUsers();
-    if (editingUserId && String(editingUserId) === String(getUser()?.id || "")) {
-      try {
-        const me = await API.request("/api/auth/me");
-        if (me?.user) localStorage.setItem("labUser", JSON.stringify(me.user));
-      } catch (_error) { /* Keep current session data if refresh fails. */ }
-    }
     if (collectorSetup) {
       const saved = usersCache.find(user => user.collector_username === collectorSetup.username);
       const state = saved?.collector_online_status;
@@ -4271,7 +4291,6 @@ feeForm?.addEventListener('submit',async event=>{
         showMessage('collectorFeeMessage', 'Default collection fee saved. Online billing is still being set up.');
       } catch (error) { showMessage('collectorFeeMessage', error.message || 'Unable to save collection fee.', true); }
     });
-    if (!isAdminRole()) document.querySelectorAll('#role option').forEach(option => { option.disabled = !['na', currentAdminUser.role].includes(option.value); });
     if (isCatalogueWorkspaceUser()) {
       const home = getRoleHome(currentAdminUser.role, currentAdminUser);
       if (home && !home.startsWith('admin.html')) {

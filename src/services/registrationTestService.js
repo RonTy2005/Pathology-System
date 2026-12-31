@@ -2,6 +2,7 @@ const { get, run } = require("../db/helpers");
 const { expandTestBundleConfigs } = require("./testBundleService");
 const { getAssignedTechnicianId } = require("./testAssignmentService");
 const { logAction } = require("./logService");
+const { parseDisplayDate } = require("../utils/displayDate");
 
 function createValidationError(message) {
   const error = new Error(message);
@@ -188,7 +189,22 @@ async function resolveVisitCollectionFee(visit, value, userId) {
   return { collectionFee, feeChanged };
 }
 
+// Correct only this bill's date. The patient profile and the original
+// registration event keep their own timestamps.
+async function updateVisitRegistrationTime(visit, value, userId) {
+  if (value === undefined) return false;
+  const enteredRegistrationTime = parseDisplayDate(value, "registration");
+  if (enteredRegistrationTime === visit.created_at) return false;
+  await run("UPDATE visits SET created_at = ? WHERE id = ?", [enteredRegistrationTime, visit.id]);
+  await logAction({
+    userId, action: "visit_registration_updated", entityType: "visit", entityId: visit.id,
+    meta: { previousRegistrationTime: visit.created_at, enteredRegistrationTime, billNo: visit.bill_no },
+  });
+  return true;
+}
+
 module.exports = {
+  updateVisitRegistrationTime,
   resolveVisitCollectionFee,
   parseCollectionFee,
   resolveRegistrationTests,

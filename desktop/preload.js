@@ -1,5 +1,4 @@
 const { contextBridge, ipcRenderer } = require("electron");
-const os = require("os");
 
 contextBridge.exposeInMainWorld("labLmsConnection", {
   getStatus: () => ipcRenderer.invoke("lab-lms:connection-status"),
@@ -12,8 +11,21 @@ contextBridge.exposeInMainWorld("labLmsConnection", {
   },
 });
 
+// Chromium can omit text/rtf on Windows. Only supply Word's alternate
+// clipboard format during a real paste into the report writing area.
+let canReadWordPaste = false;
+window.addEventListener("paste", (event) => {
+  canReadWordPaste = event.isTrusted && !!event.target?.closest?.("#imagingTextReportBody");
+  if (canReadWordPaste) setTimeout(() => { canReadWordPaste = false; }, 0);
+}, true);
+
 contextBridge.exposeInMainWorld("labLmsDesktop", {
-  legacyWindows: process.platform === "win32" && /^6\.1(?:\.|$)/.test(os.release()),
+  takeWordPaste: () => {
+    if (!canReadWordPaste) return null;
+    canReadWordPaste = false;
+    return ipcRenderer.invoke("lab-lms:word-paste").catch(() => null);
+  },
+  legacyWindows: process.platform === "win32" && process.argv.includes("--labshield-legacy-windows"),
   saveReportPdf: (html, fileName) => ipcRenderer.invoke("lab-lms:save-report-pdf", { html, fileName }),
   saveBillPdf: (html, fileName) => ipcRenderer.invoke("lab-lms:save-report-pdf", { html, fileName, kind: "bill" }),
   requestRepaint: () => ipcRenderer.send("lab-lms:request-repaint"),

@@ -1863,21 +1863,23 @@ body:has(.app-shell) {
   font-size: 24px;
 }
 
-.result-additional-text [data-additional-text-holder] {
-  margin-top: 10px;
+.result-additional-text [data-additional-block] {
+  margin-bottom: 12px;
+}
+
+.additional-text-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
 .additional-report-mode-options {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 10px;
-}
-
-.additional-report-mode-options .is-selected {
-  background: var(--primary, #0f766e);
-  color: #fff;
-  border-color: var(--primary, #0f766e);
+  margin-top: 10px;
 }
 
 .additional-test-table-wrap {

@@ -18,7 +18,7 @@ function trackingEvent(row) {
   let meta = {};
   try { meta = JSON.parse(row.meta || '{}') || {}; } catch (_) { /* Legacy logs may have no metadata. */ }
   const details = {};
-  for (const key of ['patient', 'name', 'patientCode', 'billNo', 'testName', 'tests', 'category', 'amount', 'discount', 'mode', 'newDue', 'enteredRegistrationTime', 'receivedAt', 'reportedAt', 'scanDone', 'parameterCount', 'visitCount', 'testCount', 'reportCount']) {
+  for (const key of ['patient', 'name', 'patientCode', 'billNo', 'testName', 'tests', 'category', 'amount', 'discount', 'mode', 'newDue', 'previousRegistrationTime', 'enteredRegistrationTime', 'receivedAt', 'reportedAt', 'scanDone', 'parameterCount', 'visitCount', 'testCount', 'reportCount']) {
     const value = meta[key];
     if (typeof value === 'string') details[key] = value.slice(0, 300);
     else if (typeof value === 'number' || typeof value === 'boolean') details[key] = value;
@@ -51,7 +51,7 @@ dashboardRouter.get('/tracking/activity', allowRoles(ROLES.ADMIN), async (req, r
     if (query) { clauses.push("(l.action LIKE ? OR u.full_name LIKE ? OR u.username LIKE ? OR l.entity_id LIKE ? OR l.meta LIKE ? OR p.name LIKE ? OR p.patient_code LIKE ? OR v.bill_no LIKE ?)"); params.push(...Array(8).fill(`%${query}%`)); }
     const prior = `SELECT COUNT(*) FROM logs prev WHERE prev.action = l.action AND prev.entity_type = l.entity_type AND prev.entity_id = l.entity_id AND prev.id <= l.id`;
     if (filter === 'changes') clauses.push(`(l.action LIKE '%\\_update' ESCAPE '\\' OR l.action LIKE '%\\_updated' ESCAPE '\\' OR l.action IN ('result_entered','report_finalized','imaging_text_report_saved','imaging_text_report_finalized','visit_test_removed'))`);
-    if (filter === 'backdated') clauses.push(`l.action IN ('visit_create','patient_register','patient_register_tests') AND CASE WHEN json_valid(l.meta) THEN date(json_extract(l.meta, '$.enteredRegistrationTime'), 'localtime') < date(l.created_at, 'localtime') ELSE 0 END`);
+    if (filter === 'backdated') clauses.push(`l.action IN ('visit_create','patient_register','patient_register_tests','visit_registration_updated') AND CASE WHEN json_valid(l.meta) THEN date(json_extract(l.meta, '$.enteredRegistrationTime'), 'localtime') < date(l.created_at, 'localtime') ELSE 0 END`);
     if (filter === 'backdated_reports') clauses.push(`l.action IN ('report_finalized','imaging_text_report_finalized') AND CASE WHEN json_valid(l.meta) THEN date(json_extract(l.meta, '$.reportedAt'), 'localtime') < date(l.created_at, 'localtime') ELSE 0 END`);
     if (filter === 'repeat_results') clauses.push(`l.action = 'result_entered' AND l.entity_type = 'visit_test' AND l.entity_id IS NOT NULL AND (${prior}) > 1`);
     if (filter === 'repeat_prints') clauses.push(`l.action IN ('report_printed','bill_printed','imaging_report_print_requested') AND l.entity_id IS NOT NULL AND (${prior}) > 1`);
@@ -116,7 +116,7 @@ dashboardRouter.get('/tracking/daily-patients', allowRoles(ROLES.ADMIN), async (
              WHEN l.entity_type = 'imaging_text_report' THEN ivt.visit_id
              WHEN l.action IN ('patient_register','patient_register_tests') AND json_valid(l.meta) THEN CAST(json_extract(l.meta, '$.visitId') AS INTEGER) END AS visit_id,
         CASE WHEN l.entity_type = 'patient' THEN CAST(l.entity_id AS INTEGER) END AS patient_id,
-        CASE WHEN l.action IN ('visit_create','patient_register','patient_register_tests') AND json_valid(l.meta)
+        CASE WHEN l.action IN ('visit_create','patient_register','patient_register_tests','visit_registration_updated') AND json_valid(l.meta)
              THEN CASE WHEN date(json_extract(l.meta, '$.enteredRegistrationTime'), 'localtime') < date(l.created_at, 'localtime') THEN 1 ELSE 0 END ELSE 0 END AS backdated
       FROM logs l
       LEFT JOIN visit_tests vt ON l.entity_type = 'visit_test' AND vt.id = CAST(l.entity_id AS INTEGER)
@@ -124,7 +124,7 @@ dashboardRouter.get('/tracking/daily-patients', allowRoles(ROLES.ADMIN), async (
       LEFT JOIN imaging_text_reports ir ON l.entity_type = 'imaging_text_report' AND ir.id = CAST(l.entity_id AS INTEGER)
       LEFT JOIN visit_tests ivt ON ivt.id = ir.visit_test_id
       WHERE l.created_at >= datetime(?, '-1 day') AND l.created_at < datetime(?, '+2 days') AND date(l.created_at, 'localtime') = ?
-        AND l.action IN ('patient_create','patient_register','patient_register_tests','patient_delete','visit_create','result_entered','report_finalized','report_printed','bill_printed','imaging_report_uploaded','imaging_text_report_saved','imaging_text_report_finalized','imaging_report_print_requested')
+        AND l.action IN ('patient_create','patient_register','patient_register_tests','patient_delete','visit_create','visit_registration_updated','result_entered','report_finalized','report_printed','bill_printed','imaging_report_uploaded','imaging_text_report_saved','imaging_text_report_finalized','imaging_report_print_requested')
     ), grouped AS (
       SELECT MAX(id) AS last_id, MAX(visit_id) AS visit_id, MAX(patient_id) AS patient_id,
         MAX(backdated) AS backdated_registration,

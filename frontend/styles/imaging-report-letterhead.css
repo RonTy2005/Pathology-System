@@ -172,3 +172,22 @@
   .imaging-sheet-pagination > thead td { height: var(--imaging-letterhead-header); }
   .imaging-sheet-pagination > tfoot td { height: var(--imaging-letterhead-footer); }
 }
+.imaging-editable-report img:not(.imaging-report-signature img),
+.imaging-letterhead-sheet .content img:not(.imaging-report-signature img) {
+  max-width: 100%;
+  max-height: 220mm;
+  object-fit: contain;
+}
+.imaging-editable-report table[data-imaging-borderless],
+.imaging-letterhead-sheet .content table[data-imaging-borderless] {
+  max-width: 100%;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.imaging-editable-report table[data-imaging-borderless] > :is(tbody, thead, tfoot) > tr > :is(td, th),
+.imaging-letterhead-sheet .content table[data-imaging-borderless] > :is(tbody, thead, tfoot) > tr > :is(td, th),
+.imaging-editable-report :is(td, th)[data-imaging-borderless],
+.imaging-letterhead-sheet .content :is(td, th)[data-imaging-borderless] {
+  border: 0;
+  padding: 0;
+}

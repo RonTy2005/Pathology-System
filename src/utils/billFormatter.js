@@ -79,6 +79,8 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
   const reportAvailable = billData.reportAvailable === true;
   const paymentComplete = billData.paymentComplete === true;
   const tests = billData.tests || [];
+  // Leave space for the stamp on busy bills without reducing the type size.
+  const rowPadding = tests.length > 18 ? ".5mm" : tests.length > 14 ? ".85mm" : "1.6mm";
 
   const doctorName = billData.doctor ? escapeHtml(billData.doctor.name) : "Not specified";
   const associateName = escapeHtml(billData.visit.associate_label || "Direct at facility");
@@ -237,6 +239,9 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
         .items-table thead { display: table-header-group; }
         .items-table tr, .bill-summary { break-inside: avoid; page-break-inside: avoid; }
         .bill-summary { margin-top: auto; }
+        /* Keep the stamp area with the signature on the final page. The sheet
+           padding (or @page margin in print) already leaves 8mm at the bottom. */
+        .bill-summary-content { padding-bottom: calc(25mm - 8mm); }
         .items-table, .items-table tbody tr:last-child { break-after: avoid; }
         .bill-summary { break-before: avoid; }
         .items-table { width: 100%; border-collapse: collapse; margin-top: 2mm; table-layout: fixed; }
@@ -244,9 +249,8 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
         .items-table th.serial, .items-table td.serial { width: 10mm; text-align: center; }
         .items-table th.test-code, .items-table td.test-code { width: 36mm; }
         .items-table th.amount, .items-table td.amount { width: 34mm; text-align: right; }
-        .items-table td { min-height: 8mm; padding: 1.6mm 1.8mm; border: 1px solid var(--line); vertical-align: middle; font-size: 13px; overflow-wrap: anywhere; word-break: break-word; }
+        .items-table td { min-height: 8mm; padding: ${rowPadding} 1.8mm; border: 1px solid var(--line); vertical-align: middle; font-size: 13px; overflow-wrap: anywhere; word-break: break-word; }
         .bill-reference { float: right; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
-        ${tests.length > 15 ? ".items-table td { padding-block: .85mm; }" : ""}
         .items-table td.service strong { font-size: 13px; }
         .items-table td.test-code { color: var(--muted); font-size: 11.5px; }
         .settlement { display: grid; grid-template-columns: 1fr 57mm; gap: 5mm; align-items: start; margin-top: 2.5mm; }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, powerMonitor, powerSaveBlocker, screen, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, powerMonitor, powerSaveBlocker, screen, shell } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const os = require("os");
 const fs = require("fs/promises");
@@ -19,7 +19,8 @@ const { getInitialWindowBounds } = require("./windowSizing");
 // layers after a long scroll.  Let Chromium use its software renderer there:
 // the app remains responsive and previously painted sections do not return as
 // blank areas when the user scrolls back up.
-if (process.platform === "win32" && /^6\.1(?:\.|$)/.test(os.release())) {
+const legacyWindows = process.platform === "win32" && /^6\.1(?:\.|$)/.test(os.release());
+if (legacyWindows) {
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch("disable-gpu-compositing");
 }
@@ -444,6 +445,7 @@ function createMainWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      additionalArguments: legacyWindows ? ["--labshield-legacy-windows"] : [],
       preload: path.join(__dirname, "preload.js"),
     },
   });
@@ -474,6 +476,17 @@ const saveReportPdf = createReportPdfHandler({
   app,
   getParentWindow: () => mainWindow,
 });
+ipcMain.handle("lab-lms:word-paste", (event) => {
+  const server = appMode === "server" ? "http://127.0.0.1:3000" : connectedServerUrl;
+  if (!server || !mainWindow || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== event.sender.mainFrame) return null;
+  const page = new URL(event.senderFrame.url);
+  if (page.origin !== new URL(server).origin ||
+      !/^\/(ct|mri|usg|diagnostic)_technician\.html$/.test(page.pathname)) return null;
+  const rtf = clipboard.readRTF();
+  return rtf.length <= 8 * 1024 * 1024 && /\{\\pict\b/i.test(rtf) ? rtf : null;
+});
+
 ipcMain.handle("lab-lms:save-report-pdf", (event, payload) => {
   if (!mainWindow || event.sender.id !== mainWindow.webContents.id) {
     throw new Error("PDF requests are only accepted from the LabShield window.");

@@ -2,9 +2,12 @@ const { getCbcHeading, getCbcParameters, getCbcVariant } = require("../config/cb
 const { supplementReportHtml } = require("../services/reportContentService");
 const urineCulture = require("../../frontend/scripts/urineCulture");
 const { routineProfile, routineRows, stoolObt } = require('../services/routineExaminations');
+const urinePregnancy = require('../services/urinePregnancy');
+const { isUrinePregnancyTest } = urinePregnancy;
+const { isAnfQualitativeTest } = require('../../frontend/scripts/catalogueSearch');
 const semen = require('../services/semenAnalysis');
 const { sputumAfbDays, dailyFields, sputumDates } = require("../config/sputumAfb");
-const { differentialContent, appendAdditionalReportText, joinAdditionalReportTexts } = require("./reportAdditionalText");
+const { differentialContent, appendAdditionalReportText, combinedAdditionBlocks } = require("./reportAdditionalText");
 const { buildQrCodeDataUrl } = require("./qrCode");
 const { getCombinationDefinition } = require("../services/reportCombinationRepair");
 const { getCellReportDefinition } = require("../services/cellReportService");
@@ -1558,15 +1561,6 @@ function isAsoTiterTest(test) {
   return code === "aso001" || name.includes("antistreptolysin") || name.includes("asotiter") || name === "aso";
 }
 
-function isAnfQualitativeTest(test) {
-  const name = normalizeParameterName(test?.name);
-  const code = normalizeParameterName(test?.code);
-  return code === "anfqual001"
-    || name === "anfantinuclearfactorqualitative"
-    || name === "anfantinudearfactorqualitative"
-    || name === "antinuclearfactoranfqualitative";
-}
-
 function isAldehydeTest(test) {
   const name = normalizeParameterName(test?.name);
   const code = normalizeParameterName(test?.code);
@@ -1722,6 +1716,7 @@ function isHbdhTest(test) {
 
 function usesScreeningTable(test) {
   return isHivIAndIiTest(test)
+    || (isUrinePregnancyTest(test) && !String(test?.report_body || '').trim())
     || (typhidot.matches(test) && !String(test?.report_body || '').trim())
     || (isHcvRapidScreeningTest(test) && !isHcvTotalAntibodyTest(test) && !isHepatitisCRnaPcrQuantitativeTest(test))
     || (isHbsAgTest(test) && !isHbsAgQuantitativeTest(test) && !isHepatitisBViralDnaQualitativeTest(test));
@@ -2227,11 +2222,6 @@ function is24HourUrineProteinTest(test) {
 function isUrineProteinAlbuminTest(test) {
   const name = normalizeParameterName(test?.name);
   return ["urineproteinalbumin", "unneproteinalbumin", "proteinalbuminurine"].includes(name);
-}
-
-function isUrinePregnancyTest(test) {
-  const name = normalizeParameterName(test?.name);
-  return ["urinepregnancytest", "pregnancytesturine", "unnepregnancytest", "urinehcgqualitative", "hcgurinequalitative"].includes(name);
 }
 
 function isUrinePorphobilinogenTest(test) {
@@ -8737,6 +8727,10 @@ function lftReportFields(lftWithGgt) {
 
 // Keep the original parameter objects, including calculation settings and lab ranges.
 function orderResultEntryParameters(test) {
+  if (isAnfQualitativeTest(test) && !String(test.report_body || '').trim() && test.parameters?.length === 1) {
+    return [{ ...test.parameters[0], entryLabel: "ANA / ANF, Qualitative", entryOptions: ["Negative", "Positive", "Equivocal"] }];
+  }
+  if (isUrinePregnancyTest(test)) return urinePregnancy.entryRows(test, test.parameters);
   if (typhidot.matches(test) && !String(test.report_body || '').trim()) {
     return test.parameters.map(parameter => {
       const field = typhidot.fieldFor(parameter);
@@ -16251,9 +16245,13 @@ function buildAnfQualitativeReportBody(test) {
     "ANA / ANF",
     "Antinuclear Antibody",
     "ANA, Qualitative",
+    "ANA (Antinuclear Antibody), Qualitative",
+    "ANA",
+    "ANA Result",
+    "ANA Screen",
     "Result",
   ];
-  const result = findReportParameter(test, aliases) || {};
+  const result = findReportParameter(test, aliases) || (test.parameters?.length === 1 && test.parameters[0]) || {};
   const value = String(result.value || "").trim() || "-";
   const status = getQualitativeResultStatus(value);
   const specimen = test.sample_type || "Serum";
@@ -16273,7 +16271,7 @@ function buildAnfQualitativeReportBody(test) {
         <tr>
           <td><strong>ANTINUCLEAR FACTOR (ANF) / ANTINUCLEAR ANTIBODY (ANA), QUALITATIVE</strong><div class="single-analyte-method">Qualitative antibody screen</div></td>
           <td><strong class="${status?.className || ""}">${escapeHtml(value)}</strong></td>
-          <td>Negative</td>
+          <td>${escapeHtml(reportReference(result, "Negative"))}</td>
           <td></td>
         </tr>
       </tbody>
@@ -19188,51 +19186,25 @@ function buildUrinePorphobilinogenReportBody(test) {
   `;
 }
 
-// Urine hCG screening and assay-dependent detection / validity guidance:
-// https://www.medlineplus.gov/lab-tests/pregnancy-test/
-// https://www.fda.gov/medical-devices/home-use-tests/pregnancy
-// https://www.medline.com/media/catalog/Docs/MKT/MPL_PKG_MPH11025HCG_INS_P-T%20%281%29.pdf
+// https://www.nhs.uk/pregnancy/trying-for-a-baby/doing-a-pregnancy-test/
 function buildUrinePregnancyReportBody(test) {
-  const field = aliases => (test?.parameters || []).find(parameter =>
-    aliases.map(normalizeParameterName).includes(normalizeParameterName(parameter.parameter_name))) || {};
-  const text = parameter => escapeHtml(String(parameter?.value ?? "").trim() || "-").replace(/\r?\n/g, "<br />");
-  const result = field(["Urine hCG, Qualitative Result", "Urine Pregnancy Test", "Pregnancy Test Result", "Urine hCG Result", "hCG Qualitative Result", "Result"]);
-  const cutOff = field(["Assay Cut-off / Detection Limit, if supplied", "Assay Cut-off / Detection Limit", "Detection Limit", "Cut-off"]);
-  const textRow = (label, aliases) => `<tr><td><strong>${escapeHtml(label)}</strong></td><td colspan="3">${text(field(aliases))}</td></tr>`;
-  return `
-    <div class="urine-pregnancy-report" data-report-content="urine-pregnancy-test">
-      <table class="results-table single-analyte-table urine-pregnancy-table">
-        <thead><tr><th style="width:34%">Investigation</th><th style="width:22%">Result</th><th style="width:30%">Reference / Interpretation</th><th style="width:14%">Unit</th></tr></thead>
-        <tbody>
-          <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td colspan="3">${escapeHtml(String(test?.sample_type || "").trim() || "Urine")}</td></tr>
-          ${textRow("Collection Date / Time", ["Collection Date / Time", "Collection Date", "Collection Time"])}
-          <tr class="thyroid-antibodies-section"><td colspan="4"><strong>URINE hCG - QUALITATIVE</strong></td></tr>
-          <tr><td><strong>Urine hCG, Qualitative Result</strong></td><td>${text(result)}</td><td>${escapeHtml(reportReference(result, "Negative / hCG not detected (assay-specific)"))}</td><td>${escapeHtml(String(result.unit || "").trim())}</td></tr>
-          ${textRow("Method / Assay", ["Method / Assay", "Method / Reagent", "Method", "Assay"])}
-          ${textRow("Kit / Platform", ["Kit / Platform", "Kit", "Platform"])}
-          ${String(cutOff.value ?? "").trim() ? `<tr><td><strong>Assay Cut-off / Detection Limit</strong></td><td>${text(cutOff)}</td><td>${escapeHtml(reportReference(cutOff, "Manufacturer / laboratory-validated limit"))}</td><td>${escapeHtml(String(cutOff.unit || "").trim() || "mIU/mL")}</td></tr>` : ""}
-          ${textRow("Control / Test Validity, if applicable", ["Control / Test Validity, if applicable", "Control / Test Validity", "Control Status", "Test Validity"])}
-          ${textRow("Clinical Details / Testing Timing", ["Clinical Details / Testing Timing", "Clinical Details", "Testing Timing"])}
-          ${textRow("Laboratory Interpretation", ["Laboratory Interpretation", "Interpretation", "Impression"])}
-          ${textRow("Comments / Limitations", ["Comments / Limitations", "Comments", "Remarks"])}
-        </tbody>
-      </table>
-      <div class="single-analyte-notes report-template-notes urine-pregnancy-notes">
-        <div class="report-note-heading">Clinical use :</div>
-        <p>This qualitative test checks urine for human chorionic gonadotropin (hCG) to support assessment of suspected pregnancy. It does not provide a numerical hCG level or gestational age.</p>
-        <div class="report-note-heading">Interpretation guide :</div>
-        <table class="notes-table"><thead><tr><th>Reported finding</th><th>Explanation</th></tr></thead><tbody>
-          <tr><td>Positive / hCG detected</td><td>hCG detected according to the assay criteria; pregnancy is likely. Clinical confirmation and appropriate follow-up are required.</td></tr>
-          <tr><td>Negative / hCG not detected</td><td>hCG not detected at the assay threshold. Testing too early or using dilute urine can give a negative result despite pregnancy; seek clinician-directed repeat testing if suspicion remains.</td></tr>
-          <tr><td>Invalid / non-interpretable</td><td>Do not treat an invalid test as negative. Follow the kit and laboratory instructions for repeat testing and report only a valid, reviewed result.</td></tr>
-        </tbody></table>
-        <div class="report-note-heading">Reference and method note :</div>
-        <p>The usual non-pregnant expected finding is negative. Detection limits and reading times depend on the kit; no universal numerical cut-off is assigned here. Record the actual method, kit and applicable validity checks.</p>
-        <div class="report-note-heading">Limitations :</div>
-        <p>Interpret with symptoms, testing timing and medication history; hCG-containing fertility treatment can affect results. Follow collection instructions and avoid excessive fluid intake before testing. A blank result is unreported, not negative; quantitative serum beta-hCG is a separate investigation.</p>
-      </div>
-    </div>
-  `;
+  const result = urinePregnancy.findResult(test.parameters);
+  if (result?.include_in_report === 0 || result?.include_in_report === false) return '';
+  const value = String(result?.value ?? '').trim();
+  let interpretation = '';
+  if (/^positive$/i.test(value)) {
+    interpretation = 'A positive result usually indicates pregnancy. Consult your doctor about the next steps.';
+  } else if (/^negative$/i.test(value)) {
+    interpretation = 'Testing too early can give a negative result. If you still suspect pregnancy, repeat the test in a few days.';
+  }
+  return `<div class="urine-pregnancy-report" data-report-content="urine-pregnancy-test">
+    <table class="results-table urine-pregnancy-table">
+      <tbody><tr><td><strong>Result</strong></td><td>${escapeHtml(value || '-')}</td></tr></tbody>
+    </table>
+    ${interpretation ? `<div class="report-template-notes urine-pregnancy-notes">
+      <div class="report-note-heading">Interpretation</div>${escapeHtml(interpretation)}
+    </div>` : ''}
+  </div>`;
 }
 
 // Screening versus measured albumin / protein and creatinine-normalized assays:
@@ -22491,7 +22463,7 @@ function combinedUrinePages(test) {
   const rows = test.parameters || [];
   if (!urineCulture.matchesCombined(test) || test.is_outside || !urineCulture.formatOf(rows)) return [test];
   return [
-    { ...test, name: 'Urine RE', code: 'URINERE', report_body: '', additional_report_text: '', additional_report_rows_json: null,
+    { ...test, name: 'Urine RE', code: 'URINERE', report_body: '', additional_report_text: '', additional_report_rows_json: null, additional_report_blocks_json: null,
       parameters: rows.filter(p => !urineCulture.isCultureField(p)) },
     { ...test, name: 'Urine Culture', code: 'URINECULTURE', report_body: '',
       parameters: rows.filter(urineCulture.isCultureField) },
@@ -22531,7 +22503,7 @@ function buildReportHtml(reportData) {
         code: "HBTLCDLCESR",
         sample_type: sourceTests.find(test => test.sample_type)?.sample_type || "Whole Blood",
         parameters: sourceTests.flatMap(test => Array.isArray(test.parameters) ? test.parameters : []),
-        additional_report_text: joinAdditionalReportTexts(sourceTests),
+        additional_report_blocks_json: combinedAdditionBlocks(sourceTests),
       }],
       _singleTestPage: true,
     });
@@ -23121,7 +23093,7 @@ function buildReportHtml(reportData) {
         if (reportData.tests.length === 1 && isDengueIggTest(t)) return "DENGUE FEVER ANTIBODY, IgG";
         if (reportData.tests.length === 1 && isDengueIgmTest(t)) return "DENGUE FEVER ANTIBODY, IgM";
         if (reportData.tests.length === 1 && isAldehydeTest(t)) return "ALDEHYDE TEST (AT)";
-        if (reportData.tests.length === 1 && isAnfQualitativeTest(t)) return "ANTINUCLEAR FACTOR (ANF), QUALITATIVE";
+        if (reportData.tests.length === 1 && isAnfQualitativeTest(t)) return "ANTINUCLEAR ANTIBODY (ANA) / ANF, QUALITATIVE";
         if (reportData.tests.length === 1 && isHdvAntibodyTest(t)) return "HEPATITIS D VIRUS (HDV) ANTIBODY";
         if (reportData.tests.length === 1 && isHevAntibodyIgmTest(t)) return "HEPATITIS E VIRUS (HEV) ANTIBODY IgM";
         if (reportData.tests.length === 1 && isHevAntibodyIggTest(t)) return "HEPATITIS E VIRUS (HEV) ANTIBODY IgG";
@@ -23242,7 +23214,7 @@ function buildReportHtml(reportData) {
         }
         if (reportData.tests.length === 1 && is24HourUrineProteinTest(t) && !String(t.report_body || "").trim()) return "TOTAL PROTEIN, 24-HOUR URINE";
         if (reportData.tests.length === 1 && isUrineProteinAlbuminTest(t) && !String(t.report_body || "").trim()) return "URINE PROTEIN / ALBUMIN";
-        if (reportData.tests.length === 1 && isUrinePregnancyTest(t) && !String(t.report_body || "").trim()) return "URINE PREGNANCY TEST (QUALITATIVE hCG)";
+        if (reportData.tests.length === 1 && isUrinePregnancyTest(t) && !String(t.report_body || "").trim()) return "URINE PREGNANCY TEST";
         if (reportData.tests.length === 1 && isUrinePorphobilinogenTest(t) && !String(t.report_body || "").trim()) return "PORPHOBILINOGEN (PBG), URINE";
         if (reportData.tests.length === 1 && isUrineObtThreeDayTest(t) && !String(t.report_body || "").trim()) return "URINE OBT (THREE CONSECUTIVE DAYS)";
         if (reportData.tests.length === 1 && isUrinaryVmaTest(t) && !String(t.report_body || "").trim()) return "URINARY VMA (VANILLYLMANDELIC ACID)";

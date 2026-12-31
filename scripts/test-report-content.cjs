@@ -2465,7 +2465,7 @@ test('qualitative ANF uses a dedicated autoimmune screening report', () => {
       sample_type: 'Serum',
       parameters: [{ parameter_name: 'Result', value: 'Positive', unit: '', normal_range: '' }],
     }));
-    assert.match(html, /<div class="test-title">ANTINUCLEAR FACTOR \(ANF\), QUALITATIVE<\/div>/);
+    assert.match(html, /<div class="test-title">ANTINUCLEAR ANTIBODY \(ANA\) \/ ANF, QUALITATIVE<\/div>/);
     assert.match(html, /ANTINUCLEAR FACTOR \(ANF\) \/ ANTINUCLEAR ANTIBODY \(ANA\), QUALITATIVE/);
     assert.match(html, />Positive</);
     assert.match(html, /<td>Negative<\/td>/);
@@ -5333,53 +5333,52 @@ test('Urine Protein Albumin fills only unused blank urine entries and preserves 
   } finally { await db.close(); }
 });
 
-test('Urine Pregnancy Test uses a qualitative urine hCG format with laboratory-entered method and validity', () => {
-  for (const name of ['Urine Pregnancy Test', 'Pregnancy Test (Urine)', 'UnnePregnancyTest', 'Urine hCG Qualitative']) {
+test('Urine Pregnancy Test prints one result row even for older multi-field reports', () => {
+  for (const name of ['Urine Pregnancy Test', 'Preg Colour', 'UPT', 'Pregnancy Test (Urine)', 'UnnePregnancyTest', 'Urine hCG Qualitative']) {
     const input = { name, parameters: [
       { parameter_name: 'Urine hCG, Qualitative Result', value: 'Positive', normal_range: 'Negative - kit-specific' },
-      { parameter_name: 'Collection Date / Time', value: '2026-10-14 09:00' },
-      { parameter_name: 'Method / Assay', value: 'Recorded urine hCG method' },
+      { parameter_name: 'Collection Date / Time', value: '2026-01-01' },
+      { parameter_name: 'Method / Assay', value: 'Recorded urine hCG method', include_in_report: 0 },
       { parameter_name: 'Kit / Platform', value: 'Actual laboratory kit' },
       { parameter_name: 'Assay Cut-off / Detection Limit, if supplied', value: '20', unit: 'mIU/mL' },
       { parameter_name: 'Control / Test Validity, if applicable', value: 'Valid control - recorded' },
-      { parameter_name: 'Comments / Limitations', value: 'Clinical follow-up\nReview <timing>' },
-    ], additional_report_text: 'Clinician-entered advice' };
+      { parameter_name: 'Comments / Limitations', value: 'Clinical follow-up' },
+    ] };
     const original = JSON.stringify(input);
     const html = buildReportHtml(sampleReport(input));
-    assert.match(html, /<div class="test-title">URINE PREGNANCY TEST \(QUALITATIVE hCG\)<\/div>/);
-    assert.match(html, /data-report-content="urine-pregnancy-test"/);
-    assert.match(html, />Positive<\/td><td>Negative - kit-specific<\/td><td><\/td>/);
-    assert.match(html, /Recorded urine hCG method/);
-    assert.match(html, /Actual laboratory kit/);
-    assert.match(html, />20<\/td><td>Manufacturer \/ laboratory-validated limit<\/td><td>mIU\/mL/);
-    assert.match(html, /Valid control - recorded/);
-    assert.match(html, /Clinical follow-up<br \/>Review &lt;timing&gt;/);
-    assert.match(html, /Testing too early or using dilute urine/);
-    assert.match(html, /Do not treat an invalid test as negative/);
-    assert.ok(html.indexOf('Clinician-entered advice') > html.indexOf('<strong>Comments / Limitations</strong>'));
-    assert.ok(html.indexOf('Clinician-entered advice') < html.indexOf('<div class="single-analyte-notes report-template-notes urine-pregnancy-notes">'));
+    assert.match(html, /<div class="test-title">URINE PREGNANCY TEST<\/div>/);
+    const body = html.match(/data-report-content="urine-pregnancy-test">([\s\S]*?)<\/table>/)?.[1];
+    assert.equal(body?.replace(/<[^>]+>/g, ' ').trim().replace(/\s+/g, ' '), 'Result Positive');
+    assert.match(html, /urine-pregnancy-notes[\s\S]*A positive result usually indicates pregnancy/);
+    assert.doesNotMatch(html, /Recorded urine hCG method|Negative - kit-specific|Actual laboratory kit|Valid control - recorded|Clinical follow-up/);
     assert.equal(JSON.stringify(input), original);
     const schema = getFallbackReportParameters({ name });
-    assert.equal(schema.length, 9);
+    assert.equal(schema.length, 1);
+    assert.equal(schema[0].parameterName, 'Result');
     assert.equal(schema[0].unit, '');
-    assert.ok(schema.every(p => p.entryMode === 'manual'));
+    assert.equal(schema[0].normalRange, '');
+    assert.equal(schema[0].entryMode, 'manual');
   }
 });
 
-test('Urine Pregnancy Test keeps unreported results and cut-offs blank without implying valid or negative', () => {
+test('Urine Pregnancy Test never infers negative and preserves historical and custom results', () => {
   const blank = buildReportHtml(sampleReport({ name: 'Urine Pregnancy Test', parameters: [] }));
-  assert.match(blank, /<strong>Urine hCG, Qualitative Result<\/strong><\/td><td>-<\/td>/);
-  assert.match(blank, /<strong>Control \/ Test Validity, if applicable<\/strong><\/td><td colspan="3">-<\/td>/);
-  assert.doesNotMatch(blank, /<strong>Assay Cut-off \/ Detection Limit<\/strong>/);
-  assert.doesNotMatch(blank, />25<\/td>/);
+  assert.match(blank, /<strong>Result<\/strong><\/td><td>-<\/td>/);
+  assert.doesNotMatch(blank, />Negative<\/td>/);
+  const hidden = buildReportHtml(sampleReport({ name: 'UPT', parameters: [
+    { parameter_name: 'Result', value: 'Positive', include_in_report: 0 },
+  ] }));
+  assert.doesNotMatch(hidden, />Positive<\/td>/);
   const invalid = buildReportHtml(sampleReport({ name: 'Urine Pregnancy Test', parameters: [
     { parameter_name: 'Urine hCG, Qualitative Result', value: 'Invalid - repeat required' },
     { parameter_name: 'Control / Test Validity, if applicable', value: 'Control not valid' },
   ] }));
   assert.match(invalid, />Invalid - repeat required<\/td>/);
-  assert.match(invalid, /Control not valid/);
+  assert.doesNotMatch(invalid, /Control not valid/);
   const legacy = buildReportHtml(sampleReport({ name: 'Urine Pregnancy Test', parameters: [{ parameter_name: 'Result', value: 'Historical finding', normal_range: 'Historical reference' }] }));
-  assert.match(legacy, />Historical finding<\/td><td>Historical reference/);
+  assert.match(legacy, />Historical finding<\/td>/);
+  assert.doesNotMatch(legacy, /Historical reference/);
+  for (const html of [blank, hidden, invalid, legacy]) assert.doesNotMatch(html, /urine-pregnancy-notes/);
   const manual = buildReportHtml(sampleReport({ name: 'Urine Pregnancy Test', report_body: 'Lab note <preserved>', parameters: [] }));
   assert.match(manual, /Lab note &lt;preserved&gt;/);
   assert.doesNotMatch(manual, /data-report-content="urine-pregnancy-test"/);
@@ -9098,9 +9097,9 @@ test('local catalogue: existing report bodies stay unchanged inside the paginati
         continue;
       }
       if (isUrinePregnancy) {
-        assert.match(newHtml, /URINE PREGNANCY TEST \(QUALITATIVE hCG\)/);
+        assert.match(newHtml, /<div class="test-title">URINE PREGNANCY TEST<\/div>/);
         assert.match(newHtml, /data-report-content="urine-pregnancy-test"/);
-        assert.match(newHtml, /Testing too early or using dilute urine/);
+        assert.doesNotMatch(newHtml, /urine-pregnancy-notes/);
         continue;
       }
       if (isUrinePorphobilinogen) {

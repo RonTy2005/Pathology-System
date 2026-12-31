@@ -265,7 +265,6 @@
               </div>
             </div>
 
-            <div id="editBillChangedBanner" hidden style="background: rgba(255,180,0,0.12); border: 1px solid rgba(255,180,0,0.4); border-radius: 12px; padding: 14px 18px; margin-top: 8px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;"><span style="font-weight: 600;">&#9888; Bill amount has changed.</span><button class="primary-btn" id="generateEditedBillBtn" type="button">Generate New Bill</button><button class="ghost-btn" id="printEditedBillBtn" type="button" hidden>Print New Bill</button></div>
           <div class="actions-row">
               <button class="secondary-btn" id="savePatientDetailsBtn" type="button">Save patient details</button>
               <button class="primary-btn" type="submit">Generate bill</button>
@@ -401,8 +400,8 @@
               </select>
             </label>
             <label class="field">
-              <span>Registration Date</span>
-              <input id="editPatientDate" readonly style="background: var(--bg-muted);" />
+              <span id="editPatientDateLabel">Registration date and time</span>
+              <input id="editPatientDate" type="datetime-local" max="9999-12-31T23:59" required disabled />
             </label>
           </div>
           
@@ -526,7 +525,7 @@
           </div>
           </div>
           <div class="actions-row">
-            <button class="primary-btn" id="savePatientEditBtn" type="submit">Update patient & tests</button>
+            <button class="primary-btn" id="savePatientEditBtn" type="submit">Update patient &amp; visit</button>
             <button class="secondary-btn" id="cancelPatientEdit" type="button">Cancel</button>
             <button class="danger-btn" id="deleteSelectedPatientBtn" type="button" hidden>Delete patient</button>
           </div>
@@ -626,7 +625,6 @@
             </label>
           </div>
           <p id="paymentBalancePreview" class="muted"></p>
-          <div id="editBillChangedBanner" hidden style="background: rgba(255,180,0,0.12); border: 1px solid rgba(255,180,0,0.4); border-radius: 12px; padding: 14px 18px; margin-top: 8px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;"><span style="font-weight: 600;">&#9888; Bill amount has changed.</span><button class="primary-btn" id="generateEditedBillBtn" type="button">Generate New Bill</button><button class="ghost-btn" id="printEditedBillBtn" type="button" hidden>Print New Bill</button></div>
           <div class="actions-row">
             <button class="primary-btn" type="submit">Receive Payment</button>
             <button class="secondary-btn" id="cancelPaymentBtn" type="button">Cancel</button>
@@ -885,7 +883,6 @@
               <div>Online Difference: <strong id="onlineVariance">Rs. 0.00</strong></div>
               <div>Total Difference: <strong id="totalVariance">Rs. 0.00</strong></div>
             </div>
-            <div id="editBillChangedBanner" hidden style="background: rgba(255,180,0,0.12); border: 1px solid rgba(255,180,0,0.4); border-radius: 12px; padding: 14px 18px; margin-top: 8px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;"><span style="font-weight: 600;">&#9888; Bill amount has changed.</span><button class="primary-btn" id="generateEditedBillBtn" type="button">Generate New Bill</button><button class="ghost-btn" id="printEditedBillBtn" type="button" hidden>Print New Bill</button></div>
           <div class="actions-row">
               <button class="primary-btn" id="saveAccountCheckBtn" type="button">Save Account Check</button>
             </div>

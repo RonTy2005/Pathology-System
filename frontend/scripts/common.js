@@ -1680,7 +1680,7 @@ function normalizeAdditionalResultRows(value) {
     }
   }
   if (!Array.isArray(rows)) return [];
-  return rows.slice(0, 50).map((row) => ({
+  return rows.map((row) => ({
     investigation: String(row?.investigation ?? ""),
     result: String(row?.result ?? ""),
     referenceValue: String(row?.referenceValue ?? ""),
@@ -1699,32 +1699,53 @@ function renderAdditionalResultRow(row = {}, disabled = false) {
   </tr>`;
 }
 
+function renderReportAdditionBlock(block, disabled = false) {
+  const lock = disabled ? 'disabled' : '';
+  if (Array.isArray(block.rows)) {
+    return `<div data-additional-block="test">
+      <div class="additional-test-table-wrap" data-additional-test-table>
+        <table class="additional-test-entry-table">
+          <thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th><th aria-label="Row actions"></th></tr></thead>
+          <tbody data-additional-test-rows>${block.rows.map(row => renderAdditionalResultRow(row, disabled)).join('')}</tbody>
+        </table>
+      </div>
+      <button type="button" class="secondary-btn" data-additional-test-row-add ${lock}>Add row</button>
+      <div class="report-addition-suggestion-menu" data-additional-row-suggestions hidden aria-label="Previously used test additions"></div>
+    </div>`;
+  }
+  return `<div data-additional-block="text">
+    <div class="additional-text-heading">
+      <span>Additional report text (optional)</span>
+      <button type="button" class="danger-btn compact-btn" data-remove-additional-text aria-label="Remove text box" ${lock}>Remove</button>
+    </div>
+    <textarea hidden data-additional-report-text ${lock}>${escapeResultFieldHtml(block.text)}</textarea>
+    <div class="additional-rich-editor" data-additional-rich-editor contenteditable="${!disabled}" role="textbox" aria-multiline="true" aria-label="Additional report text" data-placeholder="Enter advice, instructions, or additional text for this report.">${renderAdditionalRichText(block.text)}</div>
+    <small class="helper">Select text and press Ctrl+B to toggle bold.</small>
+    <div class="report-addition-suggestion-menu" data-additional-text-suggestions hidden aria-label="Previously used report text"></div>
+  </div>`;
+}
+
 function renderResultAdditionalText(test, disabled = false, position = "end") {
   const text = String(test.additional_report_text || "");
   const rows = normalizeAdditionalResultRows(test.additional_report_rows_json);
-  const expanded = text.trim().length > 0 || rows.length > 0;
-  const selectedMode = rows.length ? "test" : (text.trim() ? "text" : "");
-  const holderId = `additional-report-text-${test.id}-${position}`;
-  const savedRows = escapeResultFieldHtml(JSON.stringify(rows));
+  let blocks = test.additional_report_blocks_json;
+  if (typeof blocks === 'string') {
+    try { blocks = JSON.parse(blocks); } catch { blocks = null; }
+  }
+  // Old reports printed the manual rows first, followed by a single note.
+  if (!Array.isArray(blocks) || !blocks.length) {
+    blocks = [];
+    if (rows.length) blocks.push({ rows });
+    if (text.trim()) blocks.push({ text });
+  }
+  const menuId = `additional-report-options-${test.id}-${position}`;
+  const lock = disabled ? 'disabled' : '';
   return `<div class="result-additional-text" data-addition-position="${position}">
-    <button type="button" class="secondary-btn result-additional-text-toggle" data-additional-text-toggle aria-label="${position === 'differential' ? 'Add content below Differential Count' : 'Add optional report content'}" aria-controls="${holderId}" aria-expanded="${expanded}" ${disabled ? "disabled" : ""}>+</button>
-    <div id="${holderId}" data-additional-text-holder data-saved-additional-rows="${savedRows}" ${expanded ? "" : "hidden"}>
-      <div class="additional-report-mode-options" role="group" aria-label="Optional report content type">
-        <button type="button" class="secondary-btn ${selectedMode === "text" ? "is-selected" : ""}" data-additional-mode="text" aria-pressed="${selectedMode === "text"}" ${disabled ? "disabled" : ""}>Text box</button>
-        <button type="button" class="secondary-btn ${selectedMode === "test" ? "is-selected" : ""}" data-additional-mode="test" aria-pressed="${selectedMode === "test"}" ${disabled ? "disabled" : ""}>Test addition</button>
-      </div>
-      <div data-additional-mode-panel="text" ${selectedMode === "text" ? "" : "hidden"}>
-        <label for="${holderId}-input">Additional report text (optional)</label>
-        <textarea hidden data-additional-report-text data-saved-additional-text="${escapeResultFieldHtml(text)}" ${disabled ? "disabled" : ""}>${escapeResultFieldHtml(text)}</textarea>
-        <div id="${holderId}-input" class="additional-rich-editor" data-additional-rich-editor contenteditable="${disabled ? 'false' : 'true'}" role="textbox" aria-multiline="true" aria-label="Additional report text" data-placeholder="Enter advice, instructions, or additional text for this report.">${renderAdditionalRichText(text)}</div>
-        <small class="helper">Select text and press Ctrl+B to toggle bold.</small>
-        <div class="report-addition-suggestion-menu" data-additional-text-suggestions hidden aria-label="Previously used report text"></div>
-      </div>
-      <div data-additional-mode-panel="test" ${selectedMode === "test" ? "" : "hidden"}>
-        <div class="additional-test-table-wrap" data-additional-test-table ${rows.length ? "" : "hidden"}><table class="additional-test-entry-table"><thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th><th aria-label="Row actions"></th></tr></thead><tbody data-additional-test-rows>${rows.map((row) => renderAdditionalResultRow(row, disabled)).join("")}</tbody></table></div>
-        <button type="button" class="secondary-btn" data-additional-test-row-add ${disabled ? "disabled" : ""}>Add row</button>
-        <div class="report-addition-suggestion-menu" data-additional-row-suggestions hidden aria-label="Previously used test additions"></div>
-      </div>
+    <div data-additional-blocks>${blocks.map(block => renderReportAdditionBlock(block, disabled)).join('')}</div>
+    <button type="button" class="secondary-btn result-additional-text-toggle" data-additional-text-toggle aria-label="${position === 'differential' ? 'Add content below Differential Count' : 'Add optional report content'}" aria-controls="${menuId}" aria-expanded="false" ${lock}>+</button>
+    <div class="additional-report-mode-options" id="${menuId}" data-additional-text-holder role="group" aria-label="Optional report content type" hidden>
+      <button type="button" class="secondary-btn" data-additional-mode="text" ${lock}>Text box</button>
+      <button type="button" class="secondary-btn" data-additional-mode="test" ${lock}>Test addition</button>
     </div>
   </div>`;
 }
@@ -1738,49 +1759,77 @@ function getAdditionalReportRowsFromForm(form) {
   })));
 }
 
+function readReportAdditions(panel) {
+  const blocks = [];
+  for (const block of panel?.querySelectorAll('[data-additional-block]') || []) {
+    if (block.dataset.additionalBlock === 'text') {
+      const text = block.querySelector('[data-additional-report-text]').value;
+      if (text.trim()) blocks.push({text});
+    } else {
+      const rows = getAdditionalReportRowsFromForm(block);
+      if (rows.length) blocks.push({rows});
+    }
+  }
+  // Keep the original payload for an ordinary table and/or trailing note.
+  if (blocks.length > 1 && !(blocks.length === 2 && blocks[0].rows && blocks[1].text)) {
+    return {blocks};
+  }
+  return { text: blocks.find(b => b.text)?.text || '', rows: blocks[0]?.rows || [] };
+}
+
 function reportAdditionPayload(form) {
-  const end = form.querySelector('[data-addition-position="end"]');
+  const end = readReportAdditions(form.querySelector('[data-addition-position="end"]'));
   const differential = form.querySelector('[data-addition-position="differential"]');
-  const text = panel => panel?.querySelector('[data-additional-report-text]')?.value || '';
   return {
-    additionalReportText: text(end),
-    additionalReportRows: end ? getAdditionalReportRowsFromForm(end) : [],
-    ...(differential ? { differentialAddition: {
-      text: text(differential), rows: getAdditionalReportRowsFromForm(differential)
-    }} : {}),
+    ...(end.blocks ? { additionalReportBlocks: end.blocks } : { additionalReportText: end.text, additionalReportRows: end.rows }),
+    ...(differential ? { differentialAddition: readReportAdditions(differential) } : {}),
   };
 }
 
 function reportAdditionsChanged(form) {
-  return Array.from(form.querySelectorAll('[data-additional-text-holder]')).some(holder => {
-    const input = holder.querySelector('[data-additional-report-text]');
-    return !input.disabled && (input.value !== input.dataset.savedAdditionalText ||
-      JSON.stringify(getAdditionalReportRowsFromForm(holder)) !== holder.dataset.savedAdditionalRows);
-  });
+  return Array.from(form.querySelectorAll('[data-addition-position]')).some(panel =>
+    !panel.querySelector('[data-additional-text-toggle]').disabled &&
+    JSON.stringify(readReportAdditions(panel)) !== panel.dataset.savedAdditions);
 }
 
 function markAdditionalReportDataSaved(form) {
-  form.querySelectorAll('[data-addition-position]').forEach(markAdditionPanelSaved);
-}
-
-function markAdditionPanelSaved(form) {
-  const input = form.querySelector("[data-additional-report-text]");
-  const holder = form.querySelector("[data-additional-text-holder]");
-  if (input) input.dataset.savedAdditionalText = input.value;
-  if (holder) holder.dataset.savedAdditionalRows = JSON.stringify(getAdditionalReportRowsFromForm(form));
+  form.querySelectorAll('[data-addition-position]').forEach(panel => {
+    panel.dataset.savedAdditions = JSON.stringify(readReportAdditions(panel));
+  });
 }
 
 function attachResultAdditionalText(form) {
   const testId = Number(form.dataset.testId);
   const suggestions = Number.isInteger(testId) && testId > 0 && typeof API?.request === "function"
-    ? API.request(`/api/visits/test-addition-suggestions/${testId}`) : null;
+    ? API.request(`/api/visits/test-addition-suggestions/${testId}`).catch(() => null) : null;
   form.querySelectorAll('[data-addition-position]').forEach(panel => attachAdditionPanel(panel, suggestions));
+  markAdditionalReportDataSaved(form);
 }
 
-function attachAdditionPanel(form, suggestions) {
-  const button = form.querySelector("[data-additional-text-toggle]");
-  const holder = form.querySelector("[data-additional-text-holder]");
-  if (!button || !holder) return;
+function attachAdditionPanel(panel, suggestions) {
+  const button = panel.querySelector('[data-additional-text-toggle]');
+  const menu = panel.querySelector('[data-additional-text-holder]');
+  const list = panel.querySelector('[data-additional-blocks]');
+  const setExpanded = expanded => {
+    menu.hidden = !expanded;
+    button.setAttribute('aria-expanded', String(expanded));
+  };
+  button.addEventListener('click', () => setExpanded(menu.hidden));
+  list.querySelectorAll('[data-additional-block]').forEach(block => attachAdditionBlock(block, suggestions));
+  menu.addEventListener('click', event => {
+    const choice = event.target.closest('[data-additional-mode]');
+    if (!choice || choice.disabled || button.disabled) return;
+    const block = choice.dataset.additionalMode === 'text' ? {text: ''} : {rows: [{}]};
+    list.insertAdjacentHTML('beforeend', renderReportAdditionBlock(block));
+    const holder = list.lastElementChild;
+    attachAdditionBlock(holder, suggestions);
+    setExpanded(false);
+    holder.querySelector('[data-additional-rich-editor], [data-additional-investigation]').focus();
+  });
+}
+
+function attachAdditionBlock(holder, suggestions) {
+  holder.querySelector('[data-remove-additional-text]')?.addEventListener('click', () => holder.remove());
   const suggestionState = { text: [], rows: [], activeRow: null };
   const textInput = holder.querySelector("[data-additional-report-text]");
   const textEditor = holder.querySelector('[data-additional-rich-editor]');
@@ -1806,8 +1855,6 @@ function attachAdditionPanel(form, suggestions) {
     const rows = holder.querySelector("[data-additional-test-rows]");
     if (!rows) return null;
     rows.insertAdjacentHTML("beforeend", renderAdditionalResultRow());
-    const table = holder.querySelector('[data-additional-test-table]');
-    if (table) table.hidden = false;
     const row = rows.lastElementChild;
     if (focus) row?.querySelector("[data-additional-investigation]")?.focus();
     return row;
@@ -1851,31 +1898,11 @@ function attachAdditionPanel(form, suggestions) {
     target.querySelector("[data-additional-unit]").value = row.unit || "";
     target.querySelector("[data-additional-investigation]")?.focus();
   };
-  const setMode = (mode, focus = false) => {
-    holder.querySelectorAll("[data-additional-mode-panel]").forEach((panel) => {
-      panel.hidden = panel.dataset.additionalModePanel !== mode;
-    });
-    holder.querySelectorAll("[data-additional-mode]").forEach((modeButton) => {
-      const selected = modeButton.dataset.additionalMode === mode;
-      modeButton.classList.toggle("is-selected", selected);
-      modeButton.setAttribute("aria-pressed", String(selected));
-    });
-    // Start a new Test addition with one editable row. If all rows were
-    // removed, leave the table empty until the technician chooses this mode
-    // again or clicks Add row.
-    if (mode === "test" && !holder.querySelector("[data-additional-test-rows]")?.children.length) addAdditionalTestRow(focus);
-    if (focus) holder.querySelector(mode === "test" ? "[data-additional-investigation]" : "[data-additional-rich-editor]")?.focus();
-  };
-  button.addEventListener("click", () => {
-    holder.hidden = !holder.hidden;
-    button.setAttribute("aria-expanded", String(!holder.hidden));
-    if (!holder.hidden && holder.querySelector("[data-additional-mode-panel]:not([hidden])")) {
-      const selected = holder.querySelector("[data-additional-mode][aria-pressed=\"true\"]")?.dataset.additionalMode;
-      if (selected) setMode(selected, true);
+  holder.addEventListener('focusout', event => {
+    if (!holder.contains(event.relatedTarget)) {
+      hideSuggestionMenu(textSuggestionMenu);
+      hideSuggestionMenu(rowSuggestionMenu);
     }
-  });
-  holder.querySelectorAll("[data-additional-mode]").forEach((modeButton) => {
-    modeButton.addEventListener("click", () => setMode(modeButton.dataset.additionalMode, true));
   });
   holder.querySelector("[data-additional-test-row-add]")?.addEventListener("click", () => {
     addAdditionalTestRow(true);
@@ -1912,19 +1939,18 @@ function attachAdditionPanel(form, suggestions) {
     event.stopPropagation();
     const row = removeButton.closest("[data-additional-test-row]");
     row?.remove();
-    if (!holder.querySelector('[data-additional-test-row]')) {
-      const table = holder.querySelector('[data-additional-test-table]');
-      if (table) table.hidden = true;
-      suggestionState.activeRow = null;
-      hideSuggestionMenu(rowSuggestionMenu);
-    }
+    if (!holder.querySelector('[data-additional-test-row]')) holder.remove();
   });
 
   if (suggestions) {
     suggestions.then((data) => {
       suggestionState.text = Array.isArray(data?.textSuggestions) ? data.textSuggestions.filter((value) => typeof value === "string" && value.trim()) : [];
       suggestionState.rows = normalizeAdditionalResultRows(data?.rowSuggestions || []);
-      if (document.activeElement === textEditor) showTextSuggestions(textEditor.innerText);
+      if (textEditor && document.activeElement === textEditor) showTextSuggestions(textEditor.innerText);
+      const active = document.activeElement;
+      if (holder.contains(active) && active.matches('[data-additional-investigation]')) {
+        showRowSuggestions(active.value, active.closest('[data-additional-test-row]'));
+      }
     }).catch(() => {
       // Suggestions are a convenience only; report entry must remain usable if
       // an older server has not yet received this update.
@@ -2031,6 +2057,7 @@ function renderResultEntryFields(test, saved, dates, visitTest, disabled) {
       id: visitTest.id,
       additional_report_text: addition?.text,
       additional_report_rows_json: addition?.rows,
+      additional_report_blocks_json: addition?.blocks,
     }, disabled, 'differential');
     return parameters.slice(0, after).map(field).join('') + panel + parameters.slice(after).map(field).join('');
   }
@@ -2070,6 +2097,7 @@ function renderResultParameterField(parameter, savedResults = [], dateDefaults =
     normalizeCalculationParameterName(result.parameter_name) === normalizeCalculationParameterName(parameterName)
   );
   const options = parameter.entryOptions || parameter.semenField?.options;
+  const entryLabel = parameter.entryLabel || parameter.semenField?.label || parameterName;
   const choiceId = options ? 'result-options-' + ++resultChoiceId : '';
   const normalizedParameterName = parameterName.toLowerCase();
   const isDate = Object.prototype.hasOwnProperty.call(dateDefaults, parameterName);
@@ -2108,12 +2136,12 @@ function renderResultParameterField(parameter, savedResults = [], dateDefaults =
   return `
     ${parameter.cbcSection || parameter.routineSection ? `<div class="result-section-heading">${escapeResultFieldHtml(parameter.cbcSection || parameter.routineSection)}</div>` : ''}
     <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} ${parameter.hideUrineEntry ? 'hidden' : ''} style="${isHeader ? headerStyle : ""}">
-      <span>${escapeResultFieldHtml(parameter.entryLabel || parameter.semenField?.label || parameterName)}${isHeader || parameter.hideReference ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
-      ${isHeader ? "<span></span>" : (isLongText
+      <span>${escapeResultFieldHtml(entryLabel)}${isHeader || parameter.hideReference ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
+      ${isHeader ? "<span></span>" : (isLongText && !options
         ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
-        : `<input ${options ? 'autocomplete="off" list="' + choiceId + '"' : ''} aria-label="${escapeResultFieldHtml(parameterName)}" ${isDate ? 'type="date"' : 'placeholder="Enter value"'} class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
+        : `<input ${options ? 'autocomplete="off" list="' + choiceId + '"' : ''} aria-label="${escapeResultFieldHtml(entryLabel)}" ${isDate ? 'type="date"' : 'placeholder="Enter value"'} class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}
       ${options ? `<datalist id="${choiceId}">${options.map(v => '<option value="' + escapeResultFieldHtml(v) + '"></option>').join('')}</datalist>` : ''}
-      <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(parameterName)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
+      <input class="result-include-checkbox" type="checkbox" data-include-in-report data-saved-checked="${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? 'false' : 'true'}" aria-label="Include ${escapeResultFieldHtml(entryLabel)} in report" ${savedResult?.include_in_report === 0 || savedResult?.include_in_report === false ? '' : 'checked'} />
     </div>
   `;
 }

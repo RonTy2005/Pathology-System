@@ -4,6 +4,8 @@ const { WELL_WOMEN_FIELDS, isWellWomenProfileName } = require('./wellWomenProfil
 const { isBillingOnlyTest } = require('../../frontend/scripts/reportEligibility');
 const { sputumAfbDays, dailyFields } = require('../config/sputumAfb');
 const { routineProfile, stoolObt } = require('./routineExaminations');
+const urinePregnancy = require('./urinePregnancy');
+const { isAnfQualitativeTest } = require('../../frontend/scripts/catalogueSearch');
 
 function normalizeSchemaName(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -28,6 +30,7 @@ function createParameter(parameterName, { unit = "", normalRange = "", entryMode
  */
 function getFallbackReportParameters(test = {}) {
   if (isBillingOnlyTest(test)) return [];
+  if (isAnfQualitativeTest(test)) return [createParameter("ANA (Antinuclear Antibody), Qualitative", { normalRange: "Negative" })];
   const typhidot = require('./typhidot');
   if (typhidot.matches(test)) return typhidot.fields.map(field => createParameter(field.name, { normalRange: field.normalRange }));
   const routine = routineProfile(test);
@@ -3155,18 +3158,8 @@ function getFallbackReportParameters(test = {}) {
     ];
   }
 
-  if (["urinepregnancytest", "pregnancytesturine", "unnepregnancytest", "urinehcgqualitative", "hcgurinequalitative"].includes(normalizedName)) {
-    return [
-      createParameter("Urine hCG, Qualitative Result", { normalRange: "Negative / hCG not detected (assay-specific)" }),
-      createParameter("Collection Date / Time"),
-      createParameter("Method / Assay"),
-      createParameter("Kit / Platform"),
-      createParameter("Assay Cut-off / Detection Limit, if supplied", { unit: "mIU/mL", normalRange: "Manufacturer / laboratory-validated limit" }),
-      createParameter("Control / Test Validity, if applicable"),
-      createParameter("Clinical Details / Testing Timing"),
-      createParameter("Laboratory Interpretation"),
-      createParameter("Comments / Limitations"),
-    ];
+  if (urinePregnancy.isUrinePregnancyTest(test)) {
+    return [createParameter(urinePregnancy.resultName)];
   }
 
   if (["urineporphobilinogen", "porphobilinogenurine", "porphobilinogenpbgurine", "urinepbg", "pbgurine"].includes(normalizedName)) {

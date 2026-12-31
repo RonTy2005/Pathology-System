@@ -121,7 +121,7 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
     await run('CREATE TABLE associates (id INTEGER PRIMARY KEY, name TEXT, associate_code TEXT)');
     await run('CREATE TABLE visits (id INTEGER PRIMARY KEY, patient_id INTEGER, doctor_id INTEGER, associate_id INTEGER, bill_no TEXT, status TEXT, created_at TEXT)');
     await run('CREATE TABLE tests (id INTEGER PRIMARY KEY, name TEXT, category TEXT, code TEXT, sample_type TEXT, turnaround_hours INTEGER, report_body TEXT, price REAL, active INTEGER DEFAULT 1)');
-    await run("CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, assigned_to INTEGER, status TEXT, result_entered_at TEXT, finalized_at TEXT, custom_test_name TEXT, custom_test_price REAL, external_lab_name TEXT, is_outside INTEGER, cbc_differential_json TEXT, additional_report_text TEXT NOT NULL DEFAULT '', additional_report_rows_json TEXT NOT NULL DEFAULT '[]')");
+    await run("CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, assigned_to INTEGER, status TEXT, result_entered_at TEXT, finalized_at TEXT, custom_test_name TEXT, custom_test_price REAL, external_lab_name TEXT, is_outside INTEGER, cbc_differential_json TEXT, additional_report_text TEXT NOT NULL DEFAULT '', additional_report_rows_json TEXT NOT NULL DEFAULT '[]', additional_report_blocks_json TEXT)");
     await run("CREATE TABLE report_addition_templates (id INTEGER PRIMARY KEY, test_id INTEGER NOT NULL, content_type TEXT NOT NULL, content TEXT NOT NULL, usage_count INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT, UNIQUE(test_id, content_type, content))");
     await run('CREATE TABLE test_parameters (id INTEGER PRIMARY KEY, test_id INTEGER, parameter_name TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, calculation_formula TEXT, calculation_precision INTEGER, display_order INTEGER, bold_lower_limit REAL, bold_upper_limit REAL)');
     await run('CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER, parameter_name TEXT, value TEXT, unit TEXT, normal_range TEXT, reference_value_customized INTEGER NOT NULL DEFAULT 0, entry_mode TEXT, include_in_report INTEGER NOT NULL DEFAULT 1, value_bold INTEGER NOT NULL DEFAULT 0, auto_bold INTEGER NOT NULL DEFAULT 0, range_direction TEXT, entered_by INTEGER, entered_at TEXT)');
@@ -246,7 +246,42 @@ test('result API saves, reloads, finalizes and clears per-test advice without ch
       position=cbcHtml.indexOf(marker);
     }
     assert.equal(cbcHtml.split('Extra DLC row').length,2);
+    const firstNote = 'LABSHIELD-RICH-1:' + JSON.stringify([['First <note>', true]]);
+    const mixed = {
+      visitTestId: cbc.visitTestId, parameters: cbc.parameters,
+      differentialAddition: { blocks: [
+        {text:'Before DLC row'}, {rows:cbc.differentialAddition.rows}, {text:'After DLC row'},
+      ] },
+      additionalReportBlocks: [
+        {text:firstNote}, {rows:additionalRows}, {text:'Between tests'},
+        {rows:[{investigation:'Second manual test', result:'0', unit:'%', referenceValue:'2-4'}]},
+        {text:'Last note'},
+      ],
+    };
+    assert.equal((await request('post','/:id/results',mixed)).statusCode,200);
+    const savedMixed = (await request('get','/:id')).body.tests.find(t => t.id === 5);
+    assert.deepEqual(JSON.parse(savedMixed.cbc_differential_json).blocks, mixed.differentialAddition.blocks);
+    assert.deepEqual(JSON.parse(savedMixed.additional_report_blocks_json), mixed.additionalReportBlocks);
+    const mixedBundle = await getReportBundle(1);
+    const output = buildReportHtml({...mixedBundle,tests:mixedBundle.tests.filter(t=>t.test_id===5)});
+    position = -1;
+    for (const marker of ['DIFFERENTIAL COUNT', 'Before DLC row', 'Extra DLC row', 'After DLC row',
+      'RED BLOOD CELL INDICES', '<strong>First &lt;note&gt;</strong>', 'Manual smear review',
+      'Between tests', 'Second manual test', 'Last note']) {
+      assert.ok(output.indexOf(marker) > position, marker);
+      assert.equal(output.split(marker).length, 2, marker + ' printed exactly once');
+      position = output.indexOf(marker);
+    }
+    const templates = (await request('get','/test-addition-suggestions/:testId',{},user,{ testId:'5' })).body;
+    assert.ok(templates.textSuggestions.includes(firstNote) && templates.textSuggestions.includes('Between tests'));
+    for (const blocks of [[{text:4}], [{rows:[{result:'1'}],text:'two types'}],
+      [{text:'t'.repeat(15000)},{text:'x'.repeat(6000)}],
+      [{rows:Array(50).fill(additionalRows[0])},{rows:additionalRows}]]) {
+      assert.equal((await request('post','/:id/results',{...mixed,additionalReportBlocks:blocks})).statusCode,400);
+    }
+    assert.deepEqual(JSON.parse((await get('SELECT additional_report_blocks_json FROM visit_tests WHERE id=5')).additional_report_blocks_json),mixed.additionalReportBlocks);
     assert.equal((await request('post','/:id/results',{...cbc,differentialAddition:{text:'',rows:[]}})).statusCode,200);
+    assert.equal((await get('SELECT additional_report_blocks_json FROM visit_tests WHERE id=5')).additional_report_blocks_json,null);
     assert.equal((await get('SELECT additional_report_text FROM visit_tests WHERE id=5')).additional_report_text,'Final CBC note');
     const glucoseBefore = (await getReportBundle(1)).tests.find(test => test.test_id === 3);
     assert.deepEqual(glucoseBefore.parameters, [], 'a billed test can appear on the report before results are entered');

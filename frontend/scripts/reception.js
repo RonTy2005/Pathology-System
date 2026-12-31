@@ -99,6 +99,7 @@ const patientGenderInput = document.getElementById("patientGender");
 const patientSearchResults = document.getElementById("patientSearchResults");
 const patientEditForm = document.getElementById("patientEditForm");
 const editPatientName = document.getElementById("editPatientName");
+const editPatientDate = document.getElementById("editPatientDate");
 const editPatientPhone = document.getElementById("editPatientPhone");
 const editPatientAge = document.getElementById("editPatientAge");
 const editPatientGender = document.getElementById("editPatientGender");
@@ -526,13 +527,14 @@ let existingVisitTestsList = [];
 const editCollectionFeeInput = document.getElementById("editCollectionFee");
 let originalCollectionFee = 0;
 let originalVisitTotal = null;
+let originalVisitPayload = null;
 
 function renderExistingVisitTests(tests, visitId) {
   const container = document.getElementById("existingVisitTests");
   if (!container) return;
 
   if (!tests.length) {
-    container.innerHTML = `<div class="empty-state">No tests on the latest visit yet.</div>`;
+    container.innerHTML = `<div class="empty-state">No tests on this visit yet.</div>`;
     return;
   }
 
@@ -587,6 +589,14 @@ function canEditVisitPrices() {
   return hasPermission("edit_patient_entries") || (canUseLegacyPatientVisitEditor() && hasPermission("manage_billing"));
 }
 
+function markSelectedVisit() {
+  patientEditForm.querySelectorAll("[data-edit-history-visit]").forEach(button => {
+    const selected = Number(button.dataset.editHistoryVisit) === activeEditVisitId;
+    button.disabled = selected;
+    button.textContent = selected ? "Selected visit" : "Edit visit";
+  });
+}
+
 function renderPatientHistory(visits, container = document.getElementById("patientVisitHistory")) {
   if (!container) return;
 
@@ -596,6 +606,7 @@ function renderPatientHistory(visits, container = document.getElementById("patie
   }
 
   const canManageBilling = hasPermission("manage_billing");
+  const canChooseVisit = container.id === "patientVisitHistory" && visits.length > 1 && canEditPatientVisitEntries();
   container.innerHTML = visits.map(v => `
     <div class="result-card stack compact" style="background: rgba(255,255,255,0.4); border: 1px solid var(--line);">
       <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -609,6 +620,7 @@ function renderPatientHistory(visits, container = document.getElementById("patie
         <span>Ref: ${escapeHtml(v.doctor_name || "Self")}</span>
         <span>Total: ${currency(v.total)} &bull; Status: <strong style="text-transform: uppercase;">${escapeHtml(v.status)}</strong></span>
       </div>
+      ${canChooseVisit ? `<button type="button" class="secondary-btn" data-edit-history-visit="${v.id}">Edit visit</button>` : ""}
       ${canManageBilling ? `<div class="actions-row">
         <button class="secondary-btn" data-bill-preview="${v.id}" type="button">View Bill</button>
         <button class="ghost-btn" data-bill-print="${v.id}" type="button">Print Bill</button>
@@ -619,6 +631,19 @@ function renderPatientHistory(visits, container = document.getElementById("patie
     </div>
   `).join("");
 
+  if (canChooseVisit) {
+    markSelectedVisit();
+    container.querySelectorAll("[data-edit-history-visit]").forEach(button => {
+      button.addEventListener("click", () => {
+        if (!selectedPatient || patientEditForm.dataset.saving) return;
+        const unsaved = originalVisitPayload && (editPatientDate.value !== editPatientDate.dataset.originalValue
+          || JSON.stringify(visitEditPayload(editSelectedDoctor?.id || null)) !== originalVisitPayload);
+        if (unsaved && !confirm("Discard unsaved changes and open the other visit?")) return;
+        selectPatientForEdit(selectedPatient, Number(button.dataset.editHistoryVisit));
+        patientEditForm.scrollIntoView({ block: "start" });
+      });
+    });
+  }
   if (!canManageBilling) return;
   container.querySelectorAll("[data-bill-preview]").forEach((button) => {
     button.addEventListener("click", () => openHtmlBill(button.dataset.billPreview, false));
@@ -696,11 +721,13 @@ function updateEditTotals() {
   if (banner && originalVisitTotal !== null) {
     banner.hidden = !hasPermission("manage_billing") || !canEditPatientVisitEntries()
       || (Math.round(total * 100) === Math.round(originalVisitTotal * 100) && changedCollectionFee() === undefined
+          && (editPatientDate.disabled || editPatientDate.value === editPatientDate.dataset.originalValue)
           && !changedVisitPrices().length && !editSelectedTests.length);
   }
 }
 
 editCollectionFeeInput.addEventListener("input", updateEditTotals);
+editPatientDate.addEventListener("input", updateEditTotals);
 document.getElementById("editDiscount").addEventListener("input", updateEditTotals);
 document.getElementById("editAmountPaid").addEventListener("input", updateEditTotals);
 
@@ -741,6 +768,12 @@ async function searchDoctors(term) {
 
 function normaliseTestName(value) {
   return String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
+function hasCatalogueMatch(tests, name) {
+  const term = normaliseTestName(name);
+  return tests.some(test => normaliseTestName(test.name) === term)
+    || (isAnaSearch(term) && tests.some(isAnfQualitativeTest));
 }
 
 function addNewRegistrationTest({ name, price, targetTests, isOutside = false, externalLabName = "", onChange }) {
@@ -794,7 +827,7 @@ async function searchTests(term) {
   const data = await API.request(`/api/tests?query=${encodeURIComponent(term)}`);
   if (requestId !== testSearchRequestId || testSearch.value.trim() !== String(term || "").trim()) return;
   const tests = data.tests || [];
-  const hasExactMatch = tests.some((test) => normaliseTestName(test.name) === normaliseTestName(requestedName));
+  const hasExactMatch = hasCatalogueMatch(tests, requestedName);
   const addNewTestOption = !hasExactMatch
     ? `
         <button class="result-btn" data-add-new-test-name="${escapeHtml(requestedName)}" type="button">
@@ -809,7 +842,7 @@ async function searchTests(term) {
     .map(
       (test) => `
         <button class="result-btn" data-test-id="${test.id}" type="button">
-          <strong>${test.name}</strong><br />
+          <strong>${escapeHtml(catalogueDisplayName(test))}</strong><br />
           <span>${test.is_bundle ? `Profile • Includes ${test.bundle_item_count} tests` : (test.category || "General")} • ${currency(test.is_bundle ? test.bundle_price : test.price)}</span>
         </button>
       `
@@ -849,7 +882,7 @@ async function searchEditTests(term) {
   const data = await API.request(`/api/tests?query=${encodeURIComponent(term)}`);
   if (requestId !== editTestSearchRequestId || editTestSearch.value.trim() !== String(term || "").trim()) return;
   const tests = data.tests || [];
-  const hasExactMatch = tests.some((test) => normaliseTestName(test.name) === normaliseTestName(requestedName));
+  const hasExactMatch = hasCatalogueMatch(tests, requestedName);
   const addNewTestOption = !hasExactMatch && canUseLegacyPatientVisitEditor()
     ? `
         <button class="result-btn" data-add-edit-new-test-name="${escapeHtml(requestedName)}" type="button">
@@ -864,7 +897,7 @@ async function searchEditTests(term) {
     .map(
       (test) => `
         <button class="result-btn" data-edit-test-id="${test.id}" type="button">
-          <strong>${test.name}</strong><br />
+          <strong>${escapeHtml(catalogueDisplayName(test))}</strong><br />
           <span>${test.is_bundle ? `Profile • Includes ${test.bundle_item_count} tests` : (test.category || "General")} • ${currency(test.is_bundle ? test.bundle_price : test.price)}</span>
         </button>
       `
@@ -2004,13 +2037,17 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
   editSelectedDoctor = null;
   editSelectedAssociateObj = null;
   originalVisitTotal = null;
+  originalVisitPayload = null;
   activeEditVisitId = null;
 
   editPatientName.value = patient.name;
   editPatientPhone.value = patient.phone || "";
   editPatientAge.value = patient.age;
   editPatientGender.value = patient.gender;
-  document.getElementById("editPatientDate").value = formatDate(patient.created_at);
+  editPatientDate.disabled = true;
+  editPatientDate.value = reportDateInputValue(patient.created_at);
+  const dateLabel = document.getElementById("editPatientDateLabel");
+  dateLabel.textContent = "Patient registered on";
   
   editTestSearch.value = "";
   editTestResults.innerHTML = "";
@@ -2023,7 +2060,7 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
   if (banner) banner.hidden = true;
 
   const evtContainer = document.getElementById("existingVisitTests");
-  if (evtContainer) evtContainer.innerHTML = `<div class="empty-state">Loading latest visit...</div>`;
+  if (evtContainer) evtContainer.innerHTML = `<div class="empty-state">Loading visit...</div>`;
 
   const historyContainer = document.getElementById("patientVisitHistory");
   if (historyContainer) historyContainer.innerHTML = `<div class="empty-state">Loading history...</div>`;
@@ -2043,8 +2080,10 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
   for (const field of [editPatientName, editPatientPhone, editPatientAge, editPatientGender]) {
     field.disabled = !canEditPatientDetails;
   }
-  document.getElementById("savePatientEditBtn").textContent = canManagePatientVisits
-    ? (canEditPatientDetails ? "Update patient & tests" : "Update tests")
+  const updateButton = document.getElementById("savePatientEditBtn");
+  updateButton.disabled = canManagePatientVisits;
+  updateButton.textContent = canManagePatientVisits
+    ? (canEditPatientDetails ? "Update patient & visit" : "Update visit")
     : "Save patient details";
   if (deleteSelectedPatientBtn) {
     deleteSelectedPatientBtn.hidden = !canManagePatientVisits || !hasPermission("delete_patients");
@@ -2073,8 +2112,16 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
   API.request(`/api/visits/latest-for-patient/${patient.id}${preferredVisitQuery}`)
     .then(data => {
       if (request !== patientEditRequest || selectedPatient?.id !== patient.id) return;
+      if (preferredVisitId && data.visit?.id !== preferredVisitId) throw new Error("Selected visit unavailable");
       if (data.visit) {
         activeEditVisitId = data.visit.id;
+        dateLabel.textContent = "Registration date and time";
+        editPatientDate.value = reportDateInputValue(data.visit.created_at);
+        editPatientDate.dataset.originalValue = editPatientDate.value;
+        editPatientDate.disabled = !hasPermission("edit_patient_entries") && getUser()?.role?.endsWith("_technician");
+        showSelectedResultPatient(document.getElementById("managementSelectedPatient"), {
+          ...patient, patient_name: patient.name, bill_no: data.visit.bill_no,
+        });
         existingVisitTestsList = data.tests || [];
         originalCollectionFee = Number(data.visit.collection_fee || 0);
         editCollectionFeeInput.value = originalCollectionFee || "";
@@ -2117,12 +2164,15 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
       
       renderEditSelectedDoctor();
       renderExistingVisitTests(existingVisitTestsList, activeEditVisitId);
+      if (data.visit) originalVisitPayload = JSON.stringify(visitEditPayload(editSelectedDoctor?.id || null));
+      markSelectedVisit();
       updateEditTotals();
+      updateButton.disabled = false;
     })
     .catch(err => {
       if (request !== patientEditRequest || selectedPatient?.id !== patient.id) return;
       console.error("Latest visit load failed", err);
-      if (evtContainer) evtContainer.innerHTML = `<div class="empty-state">Could not load latest visit details.</div>`;
+      if (evtContainer) evtContainer.innerHTML = `<div class="empty-state">Could not load visit details.</div>`;
     });
 
   // Load all visits for history
@@ -2163,9 +2213,30 @@ if (document.getElementById("patientSearchDateTo")) {
   document.getElementById("patientSearchDateTo").addEventListener("change", reloadPatientSearch);
 }
 
+function visitEditPayload(doctorId) {
+  const associate = getEditSelectedAssociate();
+  return {
+    name: editPatientName.value.trim(),
+    phone: editPatientPhone.value.trim(),
+    age: Number(editPatientAge.value),
+    gender: editPatientGender.value,
+    visitId: activeEditVisitId,
+    priceChanges: changedVisitPrices(),
+    collectionFee: changedCollectionFee(),
+    tests: editSelectedTests.map(registrationTestPayload),
+    discount: Number(document.getElementById("editDiscount").value || 0),
+    amountPaid: Number(document.getElementById("editAmountPaid").value || 0),
+    paymentMode: document.getElementById("editPaymentMode").value,
+    doctorId,
+    sampleSource: editSampleSourceInput.value,
+    associateId: associate?.id || null,
+    associateName: associate ? `${associate.name} (${associate.associate_code})` : "Direct at lab",
+  };
+}
+
 async function savePatientEdits(event) {
   event.preventDefault();
-  if (!selectedPatient || patientEditForm.dataset.saving || !patientEditForm.reportValidity()) return;
+  if (!selectedPatient || document.getElementById("savePatientEditBtn").disabled || patientEditForm.dataset.saving || !patientEditForm.reportValidity()) return;
   const action = event.currentTarget.id;
   const previewBill = action === "generateEditedBillBtn";
   const printBill = action === "printEditedBillBtn";
@@ -2197,6 +2268,9 @@ async function savePatientEdits(event) {
     return;
   }
 
+  // Leave the original seconds intact when only other visit details changed.
+  const registrationTime = !editPatientDate.disabled && editPatientDate.value !== editPatientDate.dataset.originalValue
+    ? new Date(editPatientDate.value).toISOString() : undefined;
   if (!canUseLegacyPatientVisitEditor()) {
     const visitId = activeEditVisitId;
     const priceChanges = changedVisitPrices();
@@ -2205,8 +2279,8 @@ async function savePatientEdits(event) {
       return { id: Number(id), visitPrice };
     });
     const collectionFee = changedCollectionFee();
-    const hasChanges = tests.length || priceChanges.length || collectionFee !== undefined;
-    if (hasChanges && !visitId) return showMessage("patientEditMessage", "Select a visit before editing tests.", true);
+    const hasChanges = tests.length || priceChanges.length || collectionFee !== undefined || registrationTime !== undefined;
+    if (hasChanges && !visitId) return showMessage("patientEditMessage", "Select a visit before updating it.", true);
     const popup = previewBill ? window.open("", "_blank", "width=900,height=700") : null;
     if (previewBill && !popup) return showMessage("patientEditMessage", "Allow popups to preview this bill, or use Update to save it.", true);
     let detailsSaved = false;
@@ -2230,7 +2304,7 @@ async function savePatientEdits(event) {
       if (hasChanges) {
         await API.request(`/api/visits/${visitId}/tests`, {
           method: "POST",
-          body: JSON.stringify({ tests: tests.length ? tests : undefined, priceChanges, collectionFee }),
+          body: JSON.stringify({ tests: tests.length ? tests : undefined, priceChanges, collectionFee, registrationTime }),
         });
       }
       if (previewBill || printBill) openHtmlBill(visitId, printBill, popup);
@@ -2274,23 +2348,11 @@ async function savePatientEdits(event) {
     }
   }
 
-  const payload = {
-    name: editPatientName.value.trim(),
-    phone: editPatientPhone.value.trim(),
-    age: Number(editPatientAge.value),
-    gender: editPatientGender.value,
-    visitId: activeEditVisitId,
-    priceChanges: changedVisitPrices(),
-    collectionFee: changedCollectionFee(),
-    tests: editSelectedTests.map(registrationTestPayload),
-    discount: Number(document.getElementById("editDiscount").value || 0),
-    amountPaid: Number(document.getElementById("editAmountPaid").value || 0),
-    paymentMode: document.getElementById("editPaymentMode").value,
-    doctorId: editDoctorId,
-    sampleSource: editSampleSourceInput.value,
-    associateId: getEditSelectedAssociate()?.id || null,
-    associateName: getEditSelectedAssociate() ? `${getEditSelectedAssociate().name} (${getEditSelectedAssociate().associate_code})` : "Direct at lab",
-  };
+  const changes = visitEditPayload(editDoctorId);
+  // A date correction alone must not rewrite payments or referral details.
+  const payload = registrationTime && JSON.stringify(changes) === originalVisitPayload
+    ? { visitId: activeEditVisitId, registrationTime }
+    : { ...changes, registrationTime };
 
   if (request !== patientEditRequest || selectedPatient?.id !== patientId || patientEditForm.dataset.saving) return;
   const popup = previewBill ? window.open("", "_blank", "width=900,height=700") : null;
@@ -3483,7 +3545,7 @@ function renderPriceInquiryList() {
   list.innerHTML = filtered.map(t => `
     <div class="list-item">
       <div>
-        <strong>${escapeHtml(t.name)}</strong> (${escapeHtml(t.code || "-")})<br/>
+        <strong>${escapeHtml(catalogueDisplayName(t))}</strong> (${escapeHtml(t.code || "-")})<br/>
         <span>${escapeHtml(t.category)} • <strong>${currency(t.price)}</strong></span>
       </div>
       <button class="secondary-btn" data-add-to-quote="${t.id}">Add to Quote</button>

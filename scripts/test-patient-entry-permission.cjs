@@ -12,7 +12,7 @@ test('user managers can select the separate patient-entry permission for an admi
   const context = { permissionGrid: { innerHTML: '' }, isAdminRole: () => true, hasPermission: () => true, document: { getElementById: () => null } };
   vm.runInNewContext(`${labels}\n${render}\nrenderPermissionGrid('admin', ['edit_patient_entries']);`, context);
   assert.match(context.permissionGrid.innerHTML, /data-permission="edit_patient_entries" checked/);
-  assert.match(context.permissionGrid.innerHTML, /Edit patient entries \(add or remove tests, edit prices and collection charges\)/);
+  assert.match(context.permissionGrid.innerHTML, /Edit patient entries \(change registration date and time, add or remove tests, edit prices and collection charges\)/);
   assert.match(context.permissionGrid.innerHTML, /Patient registration \(New Patient workspace\)/);
   const { normalizePermissions } = require('../src/services/authService');
   assert.deepEqual(normalizePermissions('blood_sample_technician', ['manage_patients']), ['manage_patients']);

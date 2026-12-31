@@ -1,6 +1,6 @@
 (() => {
   const {
-    RICH_PREFIX, MAX_LENGTH, sanitizeMarkup, preparePastedMarkup, encodeMarkup, letterheadLayout,
+    RICH_PREFIX, MAX_IMAGE_DATA, reportFits, safeImageSource, wordPictures, sanitizeMarkup, preparePastedMarkup, encodeMarkup, letterheadLayout,
     buildImagingPatientHeader, formatPatientHeaderDate,
   } = ImagingReportContent;
   const state = {
@@ -8,6 +8,7 @@
     pending: [], pendingRequest: 0, allowedModalities: null, resizeObserver: null,
   };
   const savingBodies = new WeakSet();
+  const pastingBodies = new WeakSet();
   let browserPdfTools = null;
 
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>\"']/g, (character) => ({
@@ -392,7 +393,7 @@
           continue;
         }
         const bounds = node.getBoundingClientRect();
-        if (node.matches('.imaging-signature-block') && bounds.bottom > bottom && bounds.height <= usable) return { node };
+        if (node.matches('.imaging-signature-block, img, table[data-imaging-borderless]') && bounds.bottom > bottom && bounds.height <= usable) return { node };
         if (node.matches("tr") && bounds.bottom > bottom && bounds.height <= usable) return { node, row: true };
         if (node.matches("br, hr") && bounds.bottom > bottom) return { node };
         const nested = findBoundary(node, bottom, usable, manualBreaks);
@@ -516,7 +517,19 @@
 
     body.addEventListener("compositionstart", () => { composing = true; });
     body.addEventListener("compositionend", () => { composing = false; request(); });
+    body.addEventListener("load", request, true);
     return { request, prepareForEdit };
+  }
+
+  function readClipboardImage(file) {
+    return new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const src = safeImageSource(reader.result);
+        resolve(src ? { src } : null);
+      };
+      reader.readAsDataURL(file);
+    });
   }
 
   function wireEditor(editor, layout) {
@@ -645,7 +658,8 @@
     function updateCount() {
       requestPagination();
       updateRuler();
-      const words = reportBodyMarkup(body).replace(/<[^>]*>/g, ' ').trim().match(/\S+/g)?.length || 0;
+      // Count text without copying embedded picture data on every keystroke.
+      const words = body.innerText.trim().match(/\S+/g)?.length || 0;
       count.textContent = `${words} ${words === 1 ? "word" : "words"}`;
       findOffset = 0;
       searchResult.textContent = "";
@@ -840,15 +854,54 @@
       if (event.key === "Enter") { event.preventDefault(); findNext(); }
     });
     body.addEventListener("input", updateCount);
-    body.addEventListener("paste", (event) => {
+    const pasteWarning = "A picture could not be pasted. Copy the missing picture separately as a PNG or JPEG and paste it into the report.";
+    body.addEventListener("error", event => {
+      if (event.target.matches?.('img') && !event.target.closest('[data-imaging-signature-block]')) feedback.textContent = pasteWarning;
+    }, true);
+    body.addEventListener("paste", async (event) => {
       const clipboard = event.clipboardData;
       if (!clipboard) return;
       event.preventDefault();
+      if (pastingBodies.has(body)) return;
       rememberSelection();
+      const bookmark = savedRange?.cloneRange();
+      // Clipboard access expires when the event returns. Capture all formats
+      // now, before waiting for the desktop bridge or reading image files.
       const markup = clipboard.getData("text/html");
-      const safe = markup && preparePastedMarkup(markup);
-      if (safe) command("insertHTML", safe);
-      else command("insertText", clipboard.getData("text/plain"));
+      const plain = clipboard.getData("text/plain");
+      const rtf = clipboard.getData("text/rtf") || clipboard.getData("application/rtf");
+      const files = clipboard.files?.length
+        ? Array.from(clipboard.files).filter(file => /^image\//i.test(file.type))
+        : Array.from(clipboard.items || []).filter(item => /^image\//i.test(item.type)).map(item => item.getAsFile()).filter(Boolean);
+      const nativePaste = !rtf && /<(?:table|img|v:imagedata)\b/i.test(markup) && window.labLmsDesktop?.takeWordPaste?.();
+      pastingBodies.add(body);
+      try {
+        let pictures = wordPictures(nativePaste ? await nativePaste : rtf);
+        const status = {};
+        if (files.length && (!pictures.length || pictures.includes(null))) {
+          if (files.length > 32 || files.reduce((sum, file) => sum + file.size, 0) > MAX_IMAGE_DATA) {
+            status.missing = true;
+          } else {
+            const fileImages = await Promise.all(files.map(readClipboardImage));
+            if (!pictures.length) pictures = fileImages;
+            else if (fileImages.length === pictures.length) pictures = pictures.map((pic, i) => pic || fileImages[i]);
+          }
+        }
+        if (!body.isConnected) return;
+        savedRange = bookmark;
+        // A standalone picture copied from Word or a screenshot may have no HTML.
+        const pictureOnly = !plain.replace(/[\s\ufffc]/g, '') || (files.length === 1 && plain === files[0].name);
+        const source = markup || (pictureOnly && pictures.length ? '<img>'.repeat(pictures.length) : '');
+        const safe = source && preparePastedMarkup(source, pictures, status);
+        if (safe) command("insertHTML", safe);
+        else if (plain) command("insertText", plain);
+        if (status.missing || (!source && pictures.length)) feedback.textContent = pasteWarning;
+        else if (feedback.textContent === pasteWarning) feedback.textContent = "";
+      } catch {
+        feedback.textContent = "Could not paste this content. Try copying the text and pictures separately.";
+      } finally {
+        pastingBodies.delete(body);
+      }
     });
     body.addEventListener("drop", (event) => event.preventDefault());
     body.addEventListener("keydown", (event) => {
@@ -972,12 +1025,16 @@
     if (!study || !body || savingBodies.has(body)) return;
 
     const message = editor.querySelector("#imagingTextReportMessage");
+    if (pastingBodies.has(body)) {
+      message.textContent = "Wait for the paste to finish before saving.";
+      return;
+    }
     const originalMarkup = reportBodyMarkup(body);
     const reportText = encodeMarkup(originalMarkup);
     const reportDoctorSelections = Array.from(editor.querySelectorAll('[data-imaging-doctor]:checked'), input => input.value);
     const dates = imagingReportDates(editor, true);
-    if (reportText.length > MAX_LENGTH) {
-      message.textContent = "This report is too long to save. Shorten the text or remove some formatting.";
+    if (!reportFits(reportText)) {
+      message.textContent = "This report is too large to save. Reduce the picture size or shorten the text.";
       return;
     }
     if (status === "finalized" && !reportText) {
@@ -1209,7 +1266,7 @@
       const sheets = doc.createDocumentFragment();
       for (let index = 0; index < pageCount; index += 1) {
         const fragment = imagingPageFragment(body, index, markerSelector);
-        if (index > 0 && !fragment.textContent.trim()) continue;
+        if (index > 0 && !fragment.textContent.trim() && !fragment.querySelector("img")) continue;
         const sheet = doc.createElement("section");
       sheet.className = "report-generated-page imaging-letterhead-sheet";
         sheet.style.cssText = page.style.cssText;

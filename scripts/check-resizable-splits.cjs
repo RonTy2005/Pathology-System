@@ -78,9 +78,10 @@ async function main() {
       form.querySelector('[data-remove-additional-test-row]').click();
       const visibleWithOne=!table.hidden;
       form.querySelector('[data-remove-additional-test-row]').click();
-      const hiddenAfterLast=table.hidden;
-      form.querySelector('[data-additional-test-row-add]').click();
-      return {visibleWithRow,visibleWithOne,hiddenAfterLast,visibleAgain:!table.hidden,rows:form.querySelectorAll('[data-additional-test-row]').length};
+      const hiddenAfterLast=!form.contains(table);
+      form.querySelector('[data-additional-text-toggle]').click();
+      form.querySelector('[data-additional-mode="test"]').click();
+      return {visibleWithRow,visibleWithOne,hiddenAfterLast,visibleAgain:!!form.querySelector('[data-additional-test-table]'),rows:form.querySelectorAll('[data-additional-test-row]').length};
     })()`);
     assert.deepEqual(addition, {visibleWithRow:true,visibleWithOne:true,hiddenAfterLast:true,visibleAgain:true,rows:1});
     const boldText = await win.webContents.executeJavaScript(`(() => {
@@ -107,6 +108,7 @@ async function main() {
       panel.querySelector('button').click();
       panel.querySelector('[data-additional-mode="test"]').click();
       panel.querySelector('[data-additional-investigation]').value='Extra test';
+      panel.querySelector('[data-additional-text-toggle]').click();
       panel.querySelector('[data-additional-mode="text"]').click();
       const editor=panel.querySelector('[data-additional-rich-editor]');
       editor.innerText='DLC text';editor.dispatchEvent(new Event('input'));
@@ -119,6 +121,84 @@ async function main() {
     assert.equal(additions.payload.differentialAddition.text,'DLC text');
     assert.equal(additions.payload.additionalReportRows.length,0);
     assert.equal(additions.payload.additionalReportText,'');
+    const mixed = await win.webContents.executeJavaScript(`(() => {
+      const form = document.createElement('form');
+      document.body.append(form);
+      function load(data, locked=false) {
+        form.innerHTML=renderResultAdditionalText({id:125,...data},locked);
+        attachResultAdditionalText(form);
+      }
+      load({});
+      const add=(mode,value)=>{
+        const toggle=form.querySelector('[data-additional-text-toggle]');
+        toggle.click();
+        const choice=form.querySelector('[data-additional-mode="'+mode+'"]');
+        if(!choice.offsetWidth) throw new Error('Missing visible '+mode+' choice');
+        choice.click();
+        const block=form.querySelector('[data-additional-blocks]').lastElementChild;
+        if(toggle.getBoundingClientRect().top < block.getBoundingClientRect().bottom) throw new Error('Plus must follow the new entry');
+        if(mode==='text'){
+          const editor=block.querySelector('[data-additional-rich-editor]');
+          editor.textContent=value;
+          editor.dispatchEvent(new Event('input'));
+        } else block.querySelector('[data-additional-investigation]').value=value;
+        return block;
+      };
+      add('text','Opening text');
+      const first=add('test','First test');
+      first.querySelector('[data-additional-test-row-add]').click();
+      first.querySelectorAll('[data-additional-investigation]')[1].value='Second test';
+      add('text','Between tests');
+      add('test','Third test');
+      add('text','Last note');
+      const original=reportAdditionPayload(form);
+      const edited=reportAdditionsChanged(form);
+      markAdditionalReportDataSaved(form);
+      const saved=!reportAdditionsChanged(form);
+      const data={additional_report_blocks_json:JSON.stringify(original.additionalReportBlocks)};
+      load(data);
+      const restored=JSON.stringify(reportAdditionPayload(form))===JSON.stringify(original) && !reportAdditionsChanged(form);
+      const visible=[...form.querySelectorAll('[data-additional-block]')].every(el=>el.offsetHeight>0);
+      form.querySelectorAll('[data-remove-additional-text]')[1].click();
+      form.querySelectorAll('[data-remove-additional-test-row]')[2].click();
+      const removed=reportAdditionsChanged(form);
+      const after=reportAdditionPayload(form);
+      load(data,true);
+      const locked=!form.querySelector('button:enabled,input:enabled,[contenteditable="true"]');
+      form.remove();
+      return {original,edited,saved,restored,visible,removed,after,locked};
+    })()`);
+    const summarize = blocks => blocks.map(b=>b.text || b.rows.map(r=>r.investigation));
+    assert.deepEqual(summarize(mixed.original.additionalReportBlocks), ['Opening text',['First test','Second test'],'Between tests',['Third test'],'Last note']);
+    assert.deepEqual(summarize(mixed.after.additionalReportBlocks), ['Opening text',['First test','Second test'],'Last note']);
+    for (const flag of ['edited','saved','restored','visible','removed','locked']) assert.ok(mixed[flag],flag);
+    const reused = await win.webContents.executeJavaScript(`(async () => {
+      const form = document.createElement('form');
+      document.body.append(form);
+      form.innerHTML = renderResultAdditionalText({
+        id:126, additional_report_text:'Old note', additional_report_rows_json:JSON.stringify([{investigation:'Old test'}])
+      });
+      const panel = form.querySelector('[data-addition-position]');
+      attachAdditionPanel(panel, Promise.resolve({
+        textSuggestions:['Saved phrase'],
+        rowSuggestions:[{investigation:'Saved test',result:'42',referenceValue:'10-50',unit:'U'}]
+      }));
+      for (const mode of ['text','test']) {
+        panel.querySelector('[data-additional-text-toggle]').click();
+        panel.querySelector('[data-additional-mode="'+mode+'"]').click();
+        await Promise.resolve();
+        const block = panel.querySelector('[data-additional-blocks]').lastElementChild;
+        const suggestion = block.querySelector('[data-additional-template]');
+        if (!suggestion) throw new Error('Missing '+mode+' suggestion. Active '+document.activeElement.outerHTML.slice(0,120));
+        suggestion.focus();
+        suggestion.click();
+      }
+      const blocks = reportAdditionPayload(form).additionalReportBlocks;
+      form.remove();
+      return blocks;
+    })()`);
+    assert.deepEqual(summarize(reused), [['Old test'],'Old note','Saved phrase',['Saved test']]);
+    assert.deepEqual(reused[3].rows[0], {investigation:'Saved test',result:'42',referenceValue:'10-50',unit:'U'});
     const registrationFlow = await win.webContents.executeJavaScript(`(() => {
       const form=document.createElement('form');form.innerHTML='<input id="patientName"><input id="patientPhone"><input id="patientAge" type="number"><select id="patientGender"><option>Male</option><option>Female</option></select><input id="registrationTime"><select id="sampleSource"><option>lab</option></select><select id="associateSelectNew" disabled></select><input id="doctorSearch"><input id="testSearch"><div hidden><input id="outsideTestName"><input id="outsideTestPrice"><input id="outsideLabName"><button type="button" id="addOutsideTestBtn">Add</button></div><input type="number" id="discount"><input type="number" id="amountPaid"><select id="paymentMode"><option>Cash</option></select><button type="submit">Generate bill</button>';document.body.append(form);bindNewVisitEnterNavigation(form);
       const enter=id=>{const field=form.querySelector(id);field.focus();const event=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});field.dispatchEvent(event);return document.activeElement.id || document.activeElement.textContent};

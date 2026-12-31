@@ -469,6 +469,7 @@ async function createTables() {
   await ensureColumn("visit_tests", "cbc_differential_json", "TEXT NOT NULL DEFAULT '{}'");
   await ensureColumn("visit_tests", "additional_report_text", "TEXT NOT NULL DEFAULT ''");
   await ensureColumn("visit_tests", "additional_report_rows_json", "TEXT NOT NULL DEFAULT '[]'");
+  await ensureColumn("visit_tests", "additional_report_blocks_json", "TEXT");
 
   // Reusable, test-specific phrases and optional investigation rows entered
   // during result entry.  They are intentionally separate from a patient's
@@ -674,7 +675,7 @@ async function createTables() {
 
 async function seedReportAdditionTemplatesFromExistingResults() {
   const historicalEntries = await all(`
-    SELECT test_id, additional_report_text, additional_report_rows_json
+    SELECT test_id, additional_report_text, additional_report_rows_json, additional_report_blocks_json
     FROM visit_tests
     WHERE test_id IS NOT NULL
       AND (TRIM(COALESCE(additional_report_text, '')) <> ''
@@ -683,8 +684,13 @@ async function seedReportAdditionTemplatesFromExistingResults() {
 
   for (const entry of historicalEntries) {
     const templates = new Map();
-    const text = String(entry.additional_report_text || "").trim();
-    if (text) templates.set(`text:${text}`, ["text", text]);
+    let blocks;
+    try { blocks = JSON.parse(entry.additional_report_blocks_json); } catch { blocks = null; }
+    const notes = Array.isArray(blocks) ? blocks.map(block => block?.text) : [entry.additional_report_text];
+    for (const note of notes) {
+      const text = String(note || "").trim();
+      if (text) templates.set(`text:${text}`, ["text", text]);
+    }
 
     let rows = [];
     try { rows = JSON.parse(entry.additional_report_rows_json || "[]"); } catch { rows = []; }
@@ -1653,7 +1659,7 @@ async function ensureAnfQualitativeTestConfiguration() {
       "Antinuclear Factor (ANF), Qualitative",
       "ANA / ANF (Anti Nuclear Antibody) - Qualitative",
     ],
-    createName: "ANF (Anti Nuclear Factor) Qualitative",
+    createName: "ANA / ANF (Anti Nuclear Antibody) - Qualitative",
     createCode: "ANFQUAL001",
     category: "Immunology",
     sampleType: "Serum",
@@ -14282,6 +14288,14 @@ async function initializeDatabase() {
     require('../services/mantoux').upgrade({ all, run, transaction }));
   await applyOneTimeMigration('typhidot-optional-details-v2', () =>
     require('../services/typhidot').upgrade({ all, run, transaction }));
+  await applyOneTimeMigration('urine-pregnancy-entry-v1', async () => {
+    const { isUrinePregnancyTest } = require('../services/urinePregnancy');
+    const tests = await all('SELECT name, code, sample_type FROM tests');
+    if (tests.some(test => isUrinePregnancyTest(test) || /^upt$/i.test(test.code) || /^urine pregnancy test$/i.test(test.name))) return;
+    await run(`INSERT INTO tests (name, code, category, sample_type, price, active, created_at)
+      VALUES ('Urine Pregnancy Test', 'UPT', 'Serology', 'Urine', 0, 1, ?)`, [buildNow()]);
+    await ensureUrinePregnancyTestConfiguration();
+  });
   await applyOneTimeMigration('stool-pus-routine-v1', async () => {
     const { profiles, routineProfile } = require('../services/routineExaminations');
     const tests = await all('SELECT name, code FROM tests');

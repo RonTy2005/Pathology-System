@@ -25,7 +25,7 @@ async function main() {
   const win = new BrowserWindow({show:false,width:1300,height:900});
   try {
     await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
-    await win.webContents.executeJavaScript(`window.openImagingTextReport({visit_test_id:1})`);
+    await win.webContents.executeJavaScript(`window.syncSidebarNavigationGroups = () => {}; window.openImagingTextReport({visit_test_id:1})`);
     const result = await win.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
       let n=0; function ready(){const checkbox=document.querySelector('[data-imaging-doctor]'); if(!checkbox){if(++n>100)return reject(Error(document.querySelector('#imagingReportEditor').textContent));return setTimeout(ready,20)}
         checkbox.click(); const page=document.querySelector('#imagingWordDocument'), body=document.querySelector('#imagingTextReportBody'), block=body.querySelector('[data-imaging-signature-block]');
@@ -76,7 +76,91 @@ async function main() {
     })()`);
     assert.match(pasteResult.text,/Pasted finding/);
     assert.match(pasteResult.html,/font-family:\s*&quot;times new roman&quot;,\s*serif/i);
-    console.log('Signature renders inside A4, moves and saves its placement.');
+    const wordResult = await win.webContents.executeJavaScript(`(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 200; canvas.height = 50;
+      canvas.getContext('2d').fillText('Test image', 10, 30);
+      const src = canvas.toDataURL();
+      const bytes = Uint8Array.from(atob(src.split(',')[1]), c => c.charCodeAt(0));
+      const hex = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+      const rtf = String.raw\`{\\rtf1{\\*\\shppict{\\pict\\pngblip\\picwgoal2700\\pichgoal675{\\*\\blipuid 123abc} \${hex}}}{\\nonshppict{\\pict\\wmetafile8 001122}}}\`;
+      const shape = '<!--[if gte vml 1]><v:shape style="width:135pt"><v:imagedata src="file:///tmp/test.png"/></v:shape><![endif]-->';
+      const html = '<p>Observations</p><table class="MsoNormalTable" border=0><tr><td width="260">'
+        + shape + '<![if !vml]><img width="180" height="45" src="file:///tmp/test.png"><![endif]>'
+        + '<p><b>Example signer</b></p><p>Credentials</p></td><td></td></tr><tr><td colspan="2">Example disclaimer</td></tr></table>';
+      function paste(data) {
+        const body = document.querySelector('#imagingTextReportBody');
+        body.focus();
+        const range = document.createRange(); range.selectNodeContents(body); range.collapse(false);
+        window.getSelection().removeAllRanges(); window.getSelection().addRange(range);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData:data, bubbles:true, cancelable:true }));
+      }
+      const data = new DataTransfer(); data.setData('text/html', html);
+      window.labLmsDesktop = {takeWordPaste: async () => rtf};
+      paste(data);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const body = document.querySelector('#imagingTextReportBody');
+      const cell = body.querySelector('table td');
+      if (!cell?.querySelector('img')) throw Error('No pasted image ' + body.innerHTML.slice(-1000));
+      const image = cell.querySelector('img'); await image.decode();
+      const result = {
+        count:body.querySelectorAll('table img').length,
+        image:image.src === src && image.width === 180 && image.naturalWidth === 200,
+        border:getComputedStyle(cell).borderTopWidth
+      };
+      window.savedBody = null;
+      document.querySelector('#saveImagingTextDraft').click();
+      const saved = ImagingReportContent.sanitizeStoredReport(window.savedBody.reportText);
+      result.saved = saved.includes(src) && saved.includes('Example signer') && saved.includes('Credentials')
+        && saved.includes('colspan="2">Example disclaimer') && !saved.includes('file:') && !saved.includes('Dr Example');
+      const oldRequest = API.request;
+      API.request = async (...args) => {
+        const response = await oldRequest(...args);
+        if (response.report) response.report.reportText = saved;
+        return response;
+      };
+      await window.openImagingTextReport({visit_test_id:1});
+      const reopened = document.querySelector('#imagingTextReportBody');
+      result.reopened = reopened.querySelector('table img')?.src === src;
+      result.vml = ImagingReportContent.preparePastedMarkup('<p>' + shape + '</p>', ImagingReportContent.wordPictures(rtf)).includes(src);
+      window.labLmsDesktop = undefined;
+      const stripped = new DataTransfer();
+      stripped.setData('text/html', '<table class="MsoNormalTable"><tr><td>&nbsp;</td><td></td></tr></table>');
+      stripped.setData('text/rtf', rtf);
+      paste(stripped);
+      result.emptyTable = reopened.querySelectorAll('table')[1]?.querySelector('td img')?.src === src;
+      const fileData = new DataTransfer();
+      fileData.items.add(new File([bytes], 'picture.png', {type:'image/png'}));
+      paste(fileData);
+      await new Promise(resolve => setTimeout(resolve, 80));
+      result.file = reopened.querySelectorAll('img').length === 3;
+      const absent = new DataTransfer();
+      absent.setData('text/html', '<p>Example text<img src="file:///tmp/missing.png"></p>');
+      paste(absent);
+      result.warning = document.querySelector('#imagingTextReportMessage').textContent.includes('picture') &&
+        reopened.textContent.includes('Example text') && !reopened.innerHTML.includes('file:');
+      return result;
+    })()`);
+    assert.deepEqual(wordResult, { count:1, image:true, border:'0px', saved:true, reopened:true, vml:true, emptyTable:true, file:true, warning:true });
+    const { buildImagingTextReportHtml } = require('../src/utils/imagingTextReportFormatter');
+    const reportText = await win.webContents.executeJavaScript('window.savedBody.reportText');
+    const html = buildImagingTextReportHtml({study:{test_name:'CT'}, report:{report_text:reportText}, output:true});
+    const printWindow = new BrowserWindow({show:false, webPreferences:{preload:path.resolve(__dirname, '../desktop/preload.js')}});
+    try {
+      printWindow.webContents.on('preload-error', (_event, _path, error) => console.error(error.message));
+      await printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+      const preview = await printWindow.webContents.executeJavaScript(`(async () => {
+        const cell = document.querySelector('.content table td');
+        const image = cell.querySelector('img');
+        await image.decode();
+        return [image.naturalWidth, getComputedStyle(cell).borderTopWidth, typeof window.labLmsDesktop?.takeWordPaste,
+          window.labLmsDesktop?.takeWordPaste() === null];
+      })()`);
+      assert.deepEqual(preview, [200, '0px', 'function', true]);
+      const pdf = await printWindow.webContents.printToPDF({pageSize:'A4', preferCSSPageSize:true});
+      assert.ok(pdf.includes(Buffer.from('/Subtype /Image')), 'PDF contains the pasted picture');
+    } finally { printWindow.destroy(); }
+    console.log('A4 signatures and pasted Word pictures keep their placement, formatting and image data on save and reopen.');
   } finally { win.destroy(); server.close(); app.quit(); }
 }
 main().catch(error => { console.error(error); app.exit(1); });

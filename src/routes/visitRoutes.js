@@ -5,7 +5,9 @@ const { allowAnyPermission, allowPermissions, allowRoles, hasPermission } = requ
 const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES, VISIT_STATUS } = require("../config/constants");
 const { logAction } = require("../services/logService");
 const { buildReportHtml } = require("../utils/reportFormatter");
+const { joinAdditionNotes } = require("../utils/reportAdditionalText");
 const { stoolObt, routineProfile, routineRows } = require('../services/routineExaminations');
+const urinePregnancy = require('../services/urinePregnancy');
 const urineCulture = require("../../frontend/scripts/urineCulture");
 const { sputumAfbDays, sputumDates } = require("../config/sputumAfb");
 const { getCombinedRoutineParameters } = require("../services/combinedUrineService");
@@ -13,12 +15,13 @@ const { buildBillHtml } = require("../utils/billFormatter");
 const { buildBarcodeDataUrl, buildImagingTextReportHtml } = require("../utils/imagingTextReportFormatter");
 const { getBusinessSettings } = require("../services/businessSettingsService");
 const { createPatientPortalToken, getPatientPortalReportUrl, getPatientPortalBillUrl, getPatientPortalImagingTextReportUrl } = require("../utils/patientPortal");
-const { sanitizeStoredReport, MAX_LENGTH: MAX_IMAGING_REPORT_LENGTH } = require("../../frontend/scripts/imaging-report-content");
+const { sanitizeStoredReport, reportFits } = require("../../frontend/scripts/imaging-report-content");
 const { listImagingReportDoctors, parseImagingReportDoctors, resolveImagingReportDoctors } = require('../services/imagingReportDoctor');
 const { buildQrCodeDataUrl } = require("../utils/qrCode");
 const { applyCalculatedParameters, normalizeParameterName, isOutsideBoldLimits } = require("../utils/resultCalculations");
 const { expandBundleReportTests } = require("../services/testBundleService");
-const { resolveRegistrationTests, insertRegistrationTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee } = require("../services/registrationTestService");
+const { resolveRegistrationTests, insertRegistrationTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee, updateVisitRegistrationTime } = require("../services/registrationTestService");
+const { parseDisplayDate } = require("../utils/displayDate");
 const { getAllowedModalities, getImagingDepartmentForStudy } = require("../services/testAssignmentService");
 const { MODALITIES } = require("../../frontend/scripts/diagnostic-modalities");
 const { isPathologyTest, isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
@@ -27,13 +30,7 @@ const visitRouter = express.Router();
 
 function reportDisplayDate(value, label) {
   if (value == null || value === '') return null;
-  const match = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
-  if (!match) throw httpError(`Enter a valid ${label} date and time`, 400);
-  const calendar = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`);
-  if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== `${match[1]}-${match[2]}-${match[3]}`) throw httpError(`Enter a valid ${label} date and time`, 400);
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) throw httpError(`Enter a valid ${label} date and time`, 400);
-  return date.toISOString();
+  return parseDisplayDate(value, label);
 }
 
 function reportPaymentComplete(visit) {
@@ -98,12 +95,41 @@ function normalizeAdditionRows(additionalReportRows) {
   return normalizedAdditionalReportRows;
 }
 
-async function rememberReportAdditionTemplates(testId, additionalReportText, additionalReportRows) {
+// Apply the existing size limits across the whole section, not per click on +.
+function normalizeAdditionBlocks(input) {
+  if (!Array.isArray(input)) return { error: "Report additions must be a list" };
+  const blocks = [], rows = [], notes = [];
+  let length = 0;
+  for (const item of input) {
+    if (typeof item?.text === 'string' && item.rows === undefined) {
+      length += item.text.length;
+      if (length > 20000) return { error: "Additional report text exceeds 20,000 characters" };
+      if (!item.text.trim()) continue;
+      blocks.push({ text: item.text });
+      notes.push(item.text);
+    } else if (Array.isArray(item?.rows) && item.text === undefined) {
+      const table = normalizeAdditionRows(item.rows);
+      if (table.error) return table;
+      if (!table.length) continue;
+      if (rows.length + table.length > 50) return { error: "Additional tests cannot exceed 50 rows in total" };
+      blocks.push({ rows: table });
+      rows.push(...table);
+    } else {
+      return { error: "Each report addition must contain text or test rows" };
+    }
+  }
+  // Keep a flat copy for older clients and previous report readers.
+  return { blocks, text: joinAdditionNotes(notes), rows };
+}
+
+async function rememberReportAdditionTemplates(testId, additionalReportText, additionalReportRows, blocks) {
   if (!Number.isInteger(Number(testId)) || Number(testId) <= 0) return;
 
   const templates = new Map();
-  const text = String(additionalReportText || "").trim();
-  if (text) templates.set(`text:${text}`, { contentType: "text", content: text });
+  for (const note of blocks ? blocks.map(block => block.text) : [additionalReportText]) {
+    const text = String(note || "").trim();
+    if (text) templates.set(`text:${text}`, { contentType: "text", content: text });
+  }
 
   for (const row of Array.isArray(additionalReportRows) ? additionalReportRows : []) {
     const normalized = normalizeReusableAdditionRow(row);
@@ -555,7 +581,7 @@ visitRouter.put(
 
       const title = String(req.body?.title || study.test_name || "").trim().slice(0, 180);
       const rawReportText = String(req.body?.reportText || "");
-      if (rawReportText.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
+      if (!reportFits(rawReportText)) throw httpError("The report is too long or its images are too large", 400);
       const reportText = sanitizeStoredReport(rawReportText);
       const status = req.body?.status === "finalized" ? "finalized" : "draft";
       const hasReceivedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'receivedAt');
@@ -563,7 +589,7 @@ visitRouter.put(
       const receivedAt = hasReceivedAt ? reportDisplayDate(req.body.receivedAt, 'received') : study.text_report_received_at;
       const reportedAt = hasReportedAt ? reportDisplayDate(req.body.reportedAt, 'reported') : study.text_report_reported_at;
       if (!title) throw httpError("Enter a report title", 400);
-      if (reportText.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
+      if (!reportFits(reportText)) throw httpError("The report is too long or its images are too large", 400);
       if (status === "finalized" && !reportText) throw httpError("Enter the report before finalizing it", 400);
 
       const doctorSelection = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportDoctorSelections') ? req.body.reportDoctorSelections : req.body?.reportDoctorSelection;
@@ -653,8 +679,9 @@ visitRouter.post(
       if (action === "whatsapp") requireReportPayment(study);
 
       const raw = String((action === "whatsapp" ? study.text_report_text : editorText ?? study.text_report_text) || "");
-      if (raw.length > MAX_IMAGING_REPORT_LENGTH) throw httpError("The report is too long", 400);
+      if (!reportFits(raw)) throw httpError("The report is too long or its images are too large", 400);
       const reportText = sanitizeStoredReport(raw);
+      if (!reportFits(reportText)) throw httpError("The report is too long or its images are too large", 400);
       if (!reportText) throw httpError("Enter report findings before exporting", 400);
       const selection = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportDoctorSelections') ? reportDoctorSelections : reportDoctorSelection;
       const needsDoctors = Array.isArray(selection) ? selection.some(key => !String(key).startsWith('saved:')) : Boolean(selection && selection !== 'saved');
@@ -982,6 +1009,7 @@ async function getReportBundle(visitId, reader = null) {
       vt.cbc_differential_json,
       vt.additional_report_text,
       vt.additional_report_rows_json,
+      vt.additional_report_blocks_json,
       COALESCE(vt.custom_test_price, t.price) AS price,
       vt.is_outside,
       vt.external_lab_name
@@ -1261,19 +1289,20 @@ visitRouter.post(
   allowPermissions(PERMISSIONS.EDIT_PATIENT_ENTRIES),
   async (req, res, next) => {
     try {
-      const { tests, testIds = [], priceChanges = [], collectionFee: requestedFee } = req.body || {};
+      const { tests, testIds = [], priceChanges = [], collectionFee: requestedFee, registrationTime } = req.body || {};
       const additions = tests ?? (Array.isArray(testIds) && testIds.map(id => ({ id })));
       if (!Array.isArray(additions) || !Array.isArray(priceChanges) || additions.length > 100
-          || (!additions.length && !priceChanges.length && requestedFee === undefined)
+          || (!additions.length && !priceChanges.length && requestedFee === undefined && registrationTime === undefined)
           || additions.some(t => !Number.isSafeInteger(Number(t?.id)) || Number(t.id) <= 0)) {
         return res.status(400).json({ message: 'Select valid tests to add or update.' });
       }
-      // Entry editors may select catalogue tests, visit prices and the collection charge.
+      // Entry editors may correct registration time, tests, visit prices and the collection charge.
       // Never pass through catalogue creation, payment or referral fields.
       const configs = additions.map(t => ({ id: Number(t.id), visitPrice: t.visitPrice }));
       const updated = await transaction(async () => {
         const visit = await get('SELECT * FROM visits WHERE id = ?', [req.params.id]);
         if (!visit) throw httpError('Visit not found', 404);
+        const dateChanged = await updateVisitRegistrationTime(visit, registrationTime, req.user.id);
         const { collectionFee, feeChanged } = await resolveVisitCollectionFee(visit, requestedFee, req.user.id);
         const repriced = await updateVisitPrices(visit.id, priceChanges, req.user.id);
         // A price or collection charge edit only needs the saved bill, even if a
@@ -1285,7 +1314,10 @@ visitRouter.post(
           if (toAdd.length) await insertRegistrationTests(visit.id, toAdd, req.user.id, existing.length);
         }
         const added = toAdd.length;
-        if (!added && !repriced && !feeChanged) return { visit, added, repriced };
+        if (!added && !repriced && !feeChanged) {
+          const current = dateChanged ? await get('SELECT * FROM visits WHERE id = ?', [visit.id]) : visit;
+          return { visit: current, added, repriced, dateChanged };
+        }
         const sum = await get('SELECT COALESCE(SUM(COALESCE(vt.custom_test_price, t.price)), 0) AS subtotal FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id WHERE vt.visit_id = ?', [visit.id]);
         const subtotal = billAmount(Number(sum.subtotal || 0));
         const total = Math.max(0, billAmount(subtotal + collectionFee - Number(visit.discount || 0)));
@@ -1294,9 +1326,9 @@ visitRouter.post(
         const paymentStatus = due <= 0.005 ? 'paid' : paid > 0 ? 'partial' : 'due';
         await run('UPDATE visits SET subtotal = ?, collection_fee = ?, total = ?, amount_due = ?, payment_status = ?, status = CASE WHEN ? > 0 THEN ? ELSE status END WHERE id = ?', [subtotal, collectionFee, total, due, paymentStatus, added, VISIT_STATUS.IN_PROGRESS, visit.id]);
         if (added) await logAction({ userId: req.user.id, action: 'patient_tests_updated', entityType: 'visit', entityId: visit.id, meta: { addedTestCount: added, addedTestIds: toAdd.map(t => t.id) } });
-        return { visit: await get('SELECT * FROM visits WHERE id = ?', [visit.id]), added, repriced, feeChanged };
+        return { visit: await get('SELECT * FROM visits WHERE id = ?', [visit.id]), added, repriced, feeChanged, dateChanged };
       });
-      if (updated.added || updated.repriced || updated.feeChanged) require('../services/cloudSyncNotifier').notifyCloudSync();
+      if (updated.added || updated.repriced || updated.feeChanged || updated.dateChanged) require('../services/cloudSyncNotifier').notifyCloudSync();
       res.json(updated);
     } catch (error) { next(error); }
   },
@@ -1892,17 +1924,24 @@ visitRouter.post(
   allowPermissions(PERMISSIONS.ENTER_BLOOD_RESULTS),
   async (req, res, next) => {
   try {
-    const { visitTestId, parameters = [], additionalReportText, additionalReportRows } = req.body;
-    const hasAdditionalReportText = Object.prototype.hasOwnProperty.call(req.body, "additionalReportText");
-    const hasAdditionalReportRows = Object.prototype.hasOwnProperty.call(req.body, "additionalReportRows");
+    const { visitTestId, parameters = [], additionalReportRows } = req.body;
+    const ordered = req.body.additionalReportBlocks === undefined ? null : normalizeAdditionBlocks(req.body.additionalReportBlocks);
+    if (ordered?.error) return res.status(400).json({ message: ordered.error });
+    const additionalReportText = ordered?.text ?? req.body.additionalReportText;
+    const hasAdditionalReportText = !!ordered || Object.prototype.hasOwnProperty.call(req.body, "additionalReportText");
+    const hasAdditionalReportRows = !!ordered || Object.prototype.hasOwnProperty.call(req.body, "additionalReportRows");
     if (hasAdditionalReportText && (typeof additionalReportText !== "string" || additionalReportText.length > 20000)) {
       return res.status(400).json({ message: "Additional report text must be text of at most 20,000 characters" });
     }
-    const normalizedAdditionalReportRows = hasAdditionalReportRows ? normalizeAdditionRows(additionalReportRows) : [];
+    const normalizedAdditionalReportRows = ordered?.rows ?? (hasAdditionalReportRows ? normalizeAdditionRows(additionalReportRows) : []);
     if (normalizedAdditionalReportRows.error) return res.status(400).json({ message: normalizedAdditionalReportRows.error });
     const differential = req.body.differentialAddition;
     let differentialJson = null;
-    if (differential !== undefined) {
+    if (differential?.blocks !== undefined) {
+      const normalized = normalizeAdditionBlocks(differential.blocks);
+      if (normalized.error) return res.status(400).json({ message: normalized.error });
+      differentialJson = JSON.stringify(normalized);
+    } else if (differential !== undefined) {
       if (typeof differential?.text !== 'string' || differential.text.length > 20000) {
         return res.status(400).json({ message: 'Invalid Differential Count text' });
       }
@@ -1911,7 +1950,7 @@ visitRouter.post(
       differentialJson = JSON.stringify({ text: differential.text, rows });
     }
     const visitTest = await get(
-      `SELECT vt.*, COALESCE(vt.custom_test_name, t.name) AS name, t.category, t.code, t.report_body, COALESCE(vt.custom_test_price, t.price) AS price, vt.external_lab_name
+      `SELECT vt.*, COALESCE(vt.custom_test_name, t.name) AS name, t.category, t.code, t.sample_type, t.report_body, COALESCE(vt.custom_test_price, t.price) AS price, vt.external_lab_name
       FROM visit_tests vt
       LEFT JOIN tests t ON t.id = vt.test_id
       WHERE vt.id = ? AND vt.visit_id = ?
@@ -1942,8 +1981,11 @@ visitRouter.post(
     // A client that has not updated yet does not send the inclusion field.
     // Keep the saved choice when that client edits a result.
     const combined = urineCulture.matchesCombined(visitTest) && !visitTest.is_outside;
-    const simpleObt = stoolObt.matches(visitTest) && !visitTest.is_outside && !String(visitTest.report_body || '').trim();
-    const priorResults = await all(`SELECT parameter_name, include_in_report, value_bold${simpleObt ? ', value' : ''}${combined ? ', unit, normal_range, reference_value_customized' : ''} FROM results WHERE visit_test_id = ?`, [visitTestId]);
+    const standardBody = !visitTest.is_outside && !String(visitTest.report_body || '').trim();
+    const simpleObt = standardBody && stoolObt.matches(visitTest);
+    const simplePregnancy = standardBody && urinePregnancy.isUrinePregnancyTest(visitTest);
+    const singleResult = simpleObt || simplePregnancy;
+    const priorResults = await all(`SELECT parameter_name, include_in_report, value_bold${singleResult ? ', value' : ''}${combined ? ', unit, normal_range, reference_value_customized' : ''} FROM results WHERE visit_test_id = ?`, [visitTestId]);
     const priorInclusion = new Map(priorResults.map(row => [normalizeParameterName(row.parameter_name), row]));
     let submittedParameters = parameters.map(parameter => {
       const saved = priorInclusion.get(normalizeParameterName(parameter.parameter_name));
@@ -1966,17 +2008,23 @@ visitRouter.post(
       return res.status(400).json({ message: "Choose Growth or No growth for the combined Urine RE/CS report." });
     }
     const schema = simpleObt ? routineRows(stoolObt, catalogParameters)
-      : cultureFormat ? culture.schema(cultureFormat, submittedParameters) : catalogParameters;
+      : simplePregnancy ? urinePregnancy.entryRows(visitTest, catalogParameters)
+      : cultureFormat ? culture.schema(cultureFormat, submittedParameters)
+      : catalogParameters;
     if (combined && cultureFormat) {
       schema.unshift(...await getCombinedRoutineParameters(priorResults));
     }
-    if (simpleObt) {
-      const result = stoolObt.result(submittedParameters);
-      if (!result) return res.status(400).json({ message: 'Reopen Stool OBT to enter its result.' });
+    let previousResult;
+    if (singleResult) {
+      const label = simpleObt ? 'Stool OBT' : 'Urine Pregnancy Test';
+      const findResult = rows => simpleObt ? stoolObt.result(rows) : urinePregnancy.findResult(rows);
+      previousResult = findResult(priorResults);
+      const result = findResult(submittedParameters);
+      if (!result) return res.status(400).json({ message: `Reopen ${label} to enter its result.` });
       const value = String(result.value ?? '').trim();
-      const choice = stoolObt.options.find(option => option.toLowerCase() === value.toLowerCase());
-      if (value && !choice && value !== stoolObt.result(priorResults)?.value) {
-        return res.status(400).json({ message: 'Choose Negative or Positive for Stool OBT.' });
+      const choice = schema[0].entryOptions.find(option => option.toLowerCase() === value.toLowerCase());
+      if (value && !choice && value !== previousResult?.value) {
+        return res.status(400).json({ message: `Choose Negative or Positive for ${label}.` });
       }
       submittedParameters = [{ ...result, parameter_name: schema[0].parameter_name, value: choice || value }];
     }
@@ -2004,11 +2052,10 @@ visitRouter.post(
     const saved = await transaction(async () => {
     report = await get("SELECT id, finalized FROM reports WHERE visit_id = ?", [req.params.id]);
     if (report?.finalized && !hasAccessControl(req.user, ACCESS_CONTROLS.MULTIPLE_REPORT_EDIT)) return false;
-    if (simpleObt) {
+    if (singleResult) {
       // Replacing the single result must not erase notes saved by an older app.
-      const prior = stoolObt.result(priorResults);
       await run('DELETE FROM results WHERE visit_test_id = ? AND parameter_name IN (?, ?)',
-        [visitTestId, schema[0].parameter_name, prior?.parameter_name ?? null]);
+        [visitTestId, schema[0].parameter_name, previousResult?.parameter_name ?? null]);
     } else {
       await run("DELETE FROM results WHERE visit_test_id = ?", [visitTestId]);
     }
@@ -2046,7 +2093,8 @@ visitRouter.post(
            assigned_to = COALESCE(assigned_to, ?),
            cbc_differential_json = COALESCE(?, cbc_differential_json),
            additional_report_text = CASE WHEN ? THEN ? ELSE additional_report_text END,
-           additional_report_rows_json = CASE WHEN ? THEN ? ELSE additional_report_rows_json END
+           additional_report_rows_json = CASE WHEN ? THEN ? ELSE additional_report_rows_json END,
+           additional_report_blocks_json = CASE WHEN ? THEN ? ELSE additional_report_blocks_json END
        WHERE id = ?`,
       [
         assignmentClaimUserId,
@@ -2055,17 +2103,20 @@ visitRouter.post(
         hasAdditionalReportText ? additionalReportText : "",
         hasAdditionalReportRows ? 1 : 0,
         hasAdditionalReportRows ? JSON.stringify(normalizedAdditionalReportRows) : "[]",
+        hasAdditionalReportText || hasAdditionalReportRows ? 1 : 0,
+        ordered?.blocks.length ? JSON.stringify(ordered.blocks) : null,
         visitTestId,
       ]
     );
     if (differentialJson) {
       const addition = JSON.parse(differentialJson);
-      await rememberReportAdditionTemplates(visitTest.test_id, addition.text, addition.rows);
+      await rememberReportAdditionTemplates(visitTest.test_id, addition.text, addition.rows, addition.blocks);
     }
     await rememberReportAdditionTemplates(
       visitTest.test_id,
       hasAdditionalReportText ? additionalReportText : "",
       hasAdditionalReportRows ? normalizedAdditionalReportRows : [],
+      ordered?.blocks,
     );
     return true;
     });

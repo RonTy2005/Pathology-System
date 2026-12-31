@@ -142,6 +142,14 @@ test('tracking is admin-only and patient timelines contain only linked events', 
     const userEvents = [...firstUserPage.body.events,...secondUserPage.body.events];
     assert.ok(userEvents.every(event=>event.user_id===1));
     assert.equal(new Set(userEvents.map(event=>event.id)).size,userEvents.length);
+    const dates = { previousRegistrationTime:'2026-12-18T08:10:00Z', enteredRegistrationTime:'2026-12-16T08:10:00Z' };
+    await run("INSERT INTO logs VALUES (157,2,'visit_registration_updated','visit','10',?,'2026-12-19 09:00:00')", [JSON.stringify(dates)]);
+    const edits = await filtered('backdated', {from:'2026-12-19',to:'2026-12-19'});
+    assert.deepEqual(edits.map(e=>e.details), [dates]);
+    assert.equal((await filtered('changes'))[0].id, 157);
+    assert.deepEqual(await filtered('repeat_visits', {from:'2026-12-19',to:'2026-12-19'}), []);
+    const dateReview = await request(router,'/tracking/daily-patients',admin,{query:{date:'2026-12-19',filter:'backdated_registration'}});
+    assert.deepEqual(dateReview.body.visits.map(row=>row.bill_no), ['BILL-A']);
     await assert.rejects(request(router,'/tracking/daily-patients',admin,{query:{date:'2026-02-30'}}),/valid review date/);
     await assert.rejects(request(router,'/tracking/activity',admin,{query:{filter:'bad'}}),/Invalid activity filter/);
     await assert.rejects(request(router,'/tracking/activity',admin,{query:{userId:'0'}}),/Invalid user/);

@@ -17,7 +17,8 @@ const typhidot = require('../services/typhidot');
 const { stoolObt } = require('../services/routineExaminations');
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
-const { searchCatalogue, isSemenSearch } = require('../../frontend/scripts/catalogueSearch');
+const { searchCatalogue, isSemenSearch, isUrinePregnancySearch, isAnaSearch, isAnfQualitativeTest } = require('../../frontend/scripts/catalogueSearch');
+const urinePregnancy = require('../services/urinePregnancy');
 const { sanitizeRichReportBody } = require("../utils/richReportBody");
 
 function withSampleCloudStatus(html, testId, jobId) {
@@ -128,6 +129,10 @@ function decodeReportDescriptionText(value) {
 }
 
 function sampleResultValue(test, parameter) {
+  if (isAnfQualitativeTest(test) && !String(test.report_body || test.reportBody || '').trim()) return 'Negative';
+  if (urinePregnancy.isUrinePregnancyTest(test) && !String(test.report_body || test.reportBody || '').trim()) {
+    return urinePregnancy.isResult(parameter) ? 'Negative' : '';
+  }
   if (stoolObt.matches(test) && stoolObt.isResult(parameter)) return 'Negative';
   return typhidot.sampleValue(test, parameter) ?? getCellReportPreviewValue(test, parameter);
 }
@@ -314,6 +319,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
       `SELECT parameter_name, unit, normal_range, reference_value_customized FROM test_parameters WHERE test_id = ? ORDER BY display_order ASC, id ASC`,
       [test.id]
     );
+    test.parameters = parameters;
     const bundleComponents = await getBundleComponentTests(test.id);
 
     // Construct mock report data
@@ -346,7 +352,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
           category: test.category,
           sample_type: test.sample_type,
           turnaround_hours: test.turnaround_hours,
-          parameters: filterUrineRoutineSampleParameters(test, parameters).map(p => {
+          parameters: filterUrineRoutineSampleParameters(test, urinePregnancy.entryRows(test, parameters)).map(p => {
             // Try to provide a "normal" value
             const parameterName = p.parameter_name.toLowerCase();
             const testName = String(test.name || "").toLowerCase();
@@ -887,12 +893,16 @@ testRouter.get("/", async (req, res, next) => {
         AND (t.name LIKE ? OR COALESCE(t.code, '') LIKE ? OR COALESCE(t.category, '') LIKE ?
              OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin'))
              OR (? AND (t.name LIKE '%semen analysis%' OR t.name LIKE '%seminogram%' OR t.code LIKE 'SEMEN001'))
+             OR (? AND (t.name LIKE '%preg%' OR t.name LIKE '%hcg%' OR t.name LIKE 'UPT'))
+             OR (? AND (t.name LIKE '%anf%' OR t.name LIKE 'ANA%' OR t.name LIKE '%nuclear%' OR t.code LIKE 'ANFQUAL001'))
              OR (? IN ('po4', 'inorganic phosphate', 'po4 (inorganic phosphate)')
                  AND LOWER(TRIM(t.name)) IN ('phosphorus (serum)', 'inorganic phosphorus (serum)')))
       ORDER BY t.name ASC
       `,
-      [Number(req.query.resultEntry === '1' && require('../services/mantoux').matches({ name: searchText })),
-        searchText, query, query, query, searchText.toLowerCase(), Number(isSemenSearch(searchText)), searchText.toLowerCase()]
+      [Number(req.query.resultEntry === '1' && (require('../services/mantoux').matches({ name: searchText })
+        || urinePregnancy.isUrinePregnancyTest({ name: searchText }))),
+        searchText, query, query, query, searchText.toLowerCase(), Number(isSemenSearch(searchText)),
+        Number(isUrinePregnancySearch(searchText)), Number(isAnaSearch(searchText)), searchText.toLowerCase()]
     );
     const tests = searchText ? searchCatalogue(candidates, searchText) : candidates;
 

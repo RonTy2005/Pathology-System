@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const { ACCESS_CONTROLS, PERMISSIONS, ROLES } = require("../src/config/constants");
+const testPicture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 function routeRequest(router, method, routePath, req) {
   const route = router.stack.find((layer) => layer.route?.path === routePath && layer.route.methods[method])?.route;
@@ -75,6 +76,26 @@ test('signature placement survives sanitization and appears between the intended
   assert.doesNotMatch(noDoctor, /data-imaging-signature-align="left"/);
   const oldReport = buildImagingTextReportHtml({study:{test_name:'USG'},report:{report_text:'Findings',report_doctor_json:doctor}});
   assert.ok(oldReport.indexOf('Findings') < oldReport.indexOf('Dr Placement'));
+});
+
+test('pasted report images must be embedded raster data with bounded dimensions and a separate size limit', () => {
+  const { encodeMarkup, sanitizeStoredReport, reportFits, MAX_LENGTH, MAX_IMAGE_DATA, wordPictures } = require('../frontend/scripts/imaging-report-content');
+  const image = '<img src="' + testPicture + '" style="width:120pt" onerror="bad()" srcset="https://example.invalid">';
+  const stored = encodeMarkup(image);
+  assert.equal(stored, '[[LABSHIELD_RICH]]<img src="' + testPicture + '" width="160" alt="">');
+  assert.equal(sanitizeStoredReport(stored), stored);
+  assert.equal(encodeMarkup('<img src="file:///temp/sign.png"><img src="https://example.invalid/sign.jpg"><img src="data:image/svg+xml;base64,AAAA"><img src="data:image/jpeg;base64,AAAA">'), '');
+  const big = 'data:image/png;base64,iVBORw0KGgoA' + 'AAAA'.repeat(10000);
+  assert.equal(reportFits(encodeMarkup('<p>Text</p><img src="' + big + '">')), true);
+  assert.equal(reportFits(encodeMarkup('<p>' + 'x'.repeat(MAX_LENGTH) + '</p>' + image)), false);
+  assert.equal(reportFits('[[LABSHIELD_RICH]]' + ('<img src="' + big + '">').repeat(Math.ceil(MAX_IMAGE_DATA / big.length))), false);
+  const hex = Buffer.from(testPicture.split(',')[1], 'base64').toString('hex');
+  const rtf = '{\\rtf1{\\pict\\pngblip\\picwgoal2400\\pichgoal600 ' + hex + '}{\\pict\\wmetafile8 0000}{\\pict\\jpegblip ffd8ffe00010}}';
+  const pics = wordPictures(rtf);
+  assert.equal(pics.length, 3);
+  assert.deepEqual(pics[0], {src:testPicture, width:160, height:40});
+  assert.equal(pics[1], null);
+  assert.match(pics[2].src, /^data:image\/jpeg;base64,/);
 });
 
 test('pasted typography and spacing survive save without unsafe CSS or scripts', () => {
@@ -182,7 +203,8 @@ test("imaging technicians can draft and finalize only their own department's typ
 
     const formattedText = '[[LABSHIELD_RICH]]<h2 style="text-align:center" onclick="x()">Findings</h2>'
       + '<p style="line-height:2"><font face="Times New Roman" size="4">Review</font> <span style="background-color:#fff0a8;background-image:url(https://example.invalid)">the images.</span></p>'
-      + '<hr data-page-break="true"><p style="margin-left:20mm;margin-right:10mm;text-indent:-5mm">End of report.</p>';
+      + '<hr data-page-break="true"><p style="margin-left:20mm;margin-right:10mm;text-indent:-5mm">End of report.</p>'
+      + '<table border="0"><tr><td><img src="' + testPicture + '" width="180"><b>Example signer</b></td></tr></table>';
     const finalized = await request("put", "/tests/:visitTestId/imaging-text-report", {
       title: "CT Brain",
       reportText: formattedText,
@@ -205,6 +227,7 @@ test("imaging technicians can draft and finalize only their own department's typ
     assert.match(savedReport.reportText, /style="background-color:#fff0a8">/);
     assert.match(savedReport.reportText, /style="margin-left:20mm;margin-right:10mm;text-indent:-5mm"/);
     assert.doesNotMatch(savedReport.reportText, /onclick|background-image|example\.invalid/);
+    assert.ok(savedReport.reportText.includes('<table data-imaging-borderless="true"><tr><td><img src="' + testPicture + '" width="180" alt=""><strong>Example signer</strong>'));
     const { buildImagingTextReportHtml } = require("../src/utils/imagingTextReportFormatter");
     const printHtml = buildImagingTextReportHtml({
       study: read.body.study,
@@ -212,6 +235,7 @@ test("imaging technicians can draft and finalize only their own department's typ
       digitalReportUrl: "https://example.invalid/test-report",
     });
     assert.match(printHtml, /<hr data-page-break="true"/);
+    assert.ok(printHtml.includes('<img src="' + testPicture + '" width="180" alt=""><strong>Example signer</strong>'));
     assert.match(printHtml, /break-after:page/);
     assert.match(printHtml, /<h2 style="text-align:center">Findings/);
     assert.match(printHtml, /class="imaging-blood-patient-header"/);
@@ -244,6 +268,10 @@ test("imaging technicians can draft and finalize only their own department's typ
     assert.doesNotMatch(plainPrint.body.html, /class="imaging-letterhead-artwork" src=/);
     assert.match(plainPrint.body.html, /--imaging-letterhead-header:40mm;--imaging-letterhead-footer:19mm/);
     const savedPdf = await exportReport("download", downloader);
+    for (const output of [printed, plainPrint, savedPdf]) {
+      assert.ok(output.body.html.includes(testPicture));
+      assert.match(output.body.html, /Example signer/);
+    }
     assert.match(savedPdf.body.html, /Dr Radiology/);
     assert.match(savedPdf.body.html, /Dr Second/);
     assert.doesNotMatch(savedPdf.body.html, /Dr Pathology/);
@@ -366,6 +394,10 @@ test("admins can add modalities to a technician's existing login and its active 
       profile_image TEXT, id_card_updated_at TEXT, password_changed_at TEXT, active INTEGER, created_at TEXT
     )`);
     await run("CREATE TABLE user_sessions (token TEXT PRIMARY KEY, user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+    await run("CREATE TABLE associates (id INTEGER PRIMARY KEY, name TEXT)");
+    await run("CREATE TABLE staff_collector_links (staff_user_id INTEGER PRIMARY KEY, associate_id INTEGER, collector_username TEXT)");
+    await run("CREATE TABLE collector_online_requests (staff_user_id INTEGER PRIMARY KEY, status TEXT)");
+    await run("CREATE TABLE user_password_vault (user_id INTEGER PRIMARY KEY, password_hash TEXT, encrypted_password TEXT)");
     await run("CREATE TABLE logs (user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)");
     await run("INSERT INTO users (id, username, password, role, active) VALUES (7, 'legacy-usg', 'fixture-password', ?, 1)", [ROLES.USG_TECHNICIAN]);
     const request = (method, routePath, body = {}, id = 7) => routeRequest(userRouter, method, routePath, {

@@ -7,6 +7,54 @@
   const phosphateAliases = new Set(["po4", "inorganic phosphate", "po4 (inorganic phosphate)"]);
   const serumPhosphorusNames = new Set(["phosphorus (serum)", "inorganic phosphorus (serum)"]);
 
+  const compact = value => normalize(value).replace(/[^a-z0-9]/g, '');
+  // Older catalogues list the qualitative ANA screen under ANF, often without a code.
+  const anaName = 'ANA / ANF (Anti Nuclear Antibody) - Qualitative';
+  const anfNames = new Set(['anfantinuclearfactorqualitative', 'anfantinudearfactorqualitative',
+    'antinuclearfactoranfqualitative', 'anfqualitative']);
+  const anaNames = new Set([compact(anaName), 'ana', 'anaanf', 'anaqualitative', 'anascreen',
+    'anaantinuclearantibody', 'anaantinuclearantibodyqualitative', 'antinuclearantibody',
+    'antinuclearantibodyana', 'antinuclearantibodyqualitative', 'antinuclearantibodyanaqualitative']);
+  function isAnfQualitativeTest(test) {
+    const name = compact(test?.name);
+    if (!test || test.is_bundle) return false;
+    if (anfNames.has(name) || compact(test.code) === 'anfqual001') return true;
+    if (!anaNames.has(name)) return false;
+    // A lab may use the short name ANA for a panel or a numerical result.
+    const fields = test.parameters || [];
+    const first = fields[0];
+    return fields.length <= 1 && !String(first?.unit || '').trim()
+      && !/titre|titer|pattern/i.test(first?.parameter_name || first?.parameterName || '');
+  }
+  function isAnaSearch(query) {
+    const term = compact(query);
+    return anaNames.has(term) || anfNames.has(term) || ['anf', 'anatest', 'antinuclearantibodies',
+      'antinuclearfactor', 'antinuclearfactoranf'].includes(term)
+      || (term.length >= 6 && ['antinuclearantibody', 'antinuclearfactor'].some(alias => alias.startsWith(term)));
+  }
+  function catalogueDisplayName(test) {
+    return !test.is_bundle && anfNames.has(compact(test.name)) ? anaName : test.name;
+  }
+
+  function isUrinePregnancyTest(test) {
+    const name = compact(test?.name);
+    if (/\b(serum|blood|plasma)\b/i.test(test?.sample_type || test?.sampleType || '')) return false;
+    return ['upt', 'upturinepregnancytest', 'urinepregnancytestupt', 'pregnancytesturine',
+      'unnepregnancytest', 'urinehcgqualitative', 'hcgurinequalitative'].includes(name)
+      || /^urine(?:for)?preg(?:nancy)?(?:test)?$/.test(name)
+      || /^(?:urine(?:for)?)?preg(?:nancy)?(?:test)?colou?r(?:test)?$/.test(name);
+  }
+  // These are search shortcuts only. A broad query must not change which
+  // report template a lab's existing test uses.
+  const pregnancySearchAliases = ['pregnancyreport', 'pregnancytest', 'pregreport', 'pregtest',
+    'pregcolourreport', 'pregcolorreport', 'pregnancycolourreport', 'pregnancycolorreport',
+    'urinepregnancyreport', 'urinepregcolourreport', 'urinepregcolorreport', 'uptreport'];
+  function isUrinePregnancySearch(term) {
+    const key = compact(term);
+    return isUrinePregnancyTest({ name: term }) || /^(?:urine(?:for)?)?preg(?:nancy)?colo?u?$/.test(key)
+      || (key.length >= 4 && pregnancySearchAliases.some(alias => alias.startsWith(key)));
+  }
+
   const semenNames = new Set(["semen analysis", "semen analysis - seminogram", "seminogram"]);
   function isSemenSearch(query) {
     const term = normalize(query).replace(/\s+/g, " ");
@@ -19,6 +67,8 @@
     if (!term) return tests.slice().sort(byName);
     const groups = [[], [], [], []];
     const semenSearch = isSemenSearch(term);
+    const pregnancySearch = isUrinePregnancySearch(term);
+    const anaSearch = isAnaSearch(term);
     for (const test of tests) {
       const name = normalize(test.name);
       const code = normalize(test.code);
@@ -27,14 +77,19 @@
       const serumPhosphate = phosphateAliases.has(term) && serumPhosphorusNames.has(name)
         && normalize(test.sample_type) === "serum";
       const semenAnalysis = semenSearch && !test.is_bundle && (code === "semen001" || semenNames.has(name));
-      if (standaloneHb || (semenAnalysis && code === "semen001")) groups[0].push(test);
-      else if (name === term || code === term) groups[1].push(test);
-      else if (semenAnalysis || serumPhosphate || name.startsWith(term) || code.startsWith(term)) groups[2].push(test);
+      const urinePregnancy = pregnancySearch && !test.is_bundle && isUrinePregnancyTest(test);
+      const exactMatch = name === term || code === term;
+      if (standaloneHb || (semenAnalysis && code === "semen001") || (anaSearch && isAnfQualitativeTest(test))
+        || (urinePregnancy && exactMatch)) groups[0].push(test);
+      else if (exactMatch || urinePregnancy) groups[1].push(test);
+      else if (semenAnalysis || serumPhosphate
+        || name.startsWith(term) || code.startsWith(term)) groups[2].push(test);
       else if (name.includes(term) || code.includes(term) || normalize(test.category).includes(term)) groups[3].push(test);
     }
     return groups.flatMap(group => group.sort(byName));
   }
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { searchCatalogue, isSemenSearch };
-  else root.searchCatalogue = searchCatalogue;
+  const catalogue = { searchCatalogue, catalogueDisplayName, isAnfQualitativeTest, isAnaSearch, isUrinePregnancyTest };
+  if (typeof module !== "undefined" && module.exports) module.exports = { ...catalogue, isSemenSearch, isUrinePregnancySearch };
+  else Object.assign(root, catalogue);
 })(globalThis);
