@@ -8745,9 +8745,9 @@ function orderResultEntryParameters(test) {
   }
   if (isMantouxTest(test) && !String(test.report_body || '').trim()) {
     return mantoux.fields.map(field => {
-      const parameter = findReportParameter(test, [field.name, ...(field.aliases || [])]);
+      const parameter = mantoux.findParameter(test.parameters || [], field);
       if (!parameter) return null;
-      return field.label ? { ...parameter, entryLabel: field.label, entryOptions: mantoux.doses } : parameter;
+      return field.options ? { ...parameter, entryLabel: field.label || field.name, entryOptions: field.options } : parameter;
     }).filter(Boolean);
   }
   if (semen.matches(test) && !String(test.report_body || '').trim()) return semen.ordered(test.parameters);
@@ -17328,7 +17328,7 @@ function buildHypertensionProfileReportBody(test) {
 
 function buildMantouxReportBody(test) {
   const rows = mantoux.fields.map(field => {
-    const p = getInfectiousResult(test, [field.name, ...(field.aliases || [])]);
+    const p = mantoux.findParameter(test.parameters || [], field) || {};
     if (p.include_in_report === false || p.include_in_report === 0) return '';
     return `<tr><th>${field.label || field.name}</th><td>${escapeHtml(String(p.value ?? '').trim() || '-')}</td></tr>`;
   });

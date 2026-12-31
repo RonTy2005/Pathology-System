@@ -26,6 +26,7 @@ test("each assigned N/A workspace permission has a reachable landing tab", () =>
     [PERMISSIONS.DOWNLOAD_REPORTS, "reception.html#reports"],
     [PERMISSIONS.SHARE_WHATSAPP_PDF, "reception.html#reports"],
     [PERMISSIONS.MANAGE_TESTS, "reception.html#test-catalog"],
+    [PERMISSIONS.MANAGE_ASSOCIATES, "admin.html#window-associate-setup"],
   ];
   for (const [permission, destination] of destinations) {
     assert.equal(roleHome(ROLES.NA, { permissions: [permission] }), destination, permission);

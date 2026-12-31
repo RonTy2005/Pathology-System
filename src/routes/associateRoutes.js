@@ -176,10 +176,14 @@ associateRouter.post("/", async (req, res, next) => {
 
 associateRouter.patch(
   "/:id",
-  allowRoles(ROLES.ADMIN, ROLES.MANAGER),
   allowPermissions(PERMISSIONS.MANAGE_ASSOCIATES),
   async (req, res, next) => {
     try {
+      // A delegated editor must not be able to bypass the restricted deactivation route.
+      if (Object.prototype.hasOwnProperty.call(req.body, 'active')
+          && !isAdministrativeRole(req.user.role) && req.user.role !== ROLES.MANAGER) {
+        return res.status(403).json({ message: "Only admins and managers can change an associate's active status." });
+      }
       const current=await get('SELECT name,associate_type,commission_percent FROM associates WHERE id=?',[req.params.id]);
       if (!current) return res.status(404).json({message:'Associate not found'});
       const nextType=req.body.associateType || current.associate_type;

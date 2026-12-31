@@ -782,9 +782,12 @@ button:disabled {
 
 /* Profile stays in the current workspace so the user's navigation remains available. */
 .profile-workspace-active > :not(.profile-workspace) { display: none !important; }
+.app-shell .main-content.profile-workspace-active { padding-top: 0; padding-bottom: 0; }
 .profile-workspace { min-width: 0; }
 .profile-workspace[hidden] { display: none; }
 .profile-workspace-frame { display: block; width: 100%; height: calc(100vh - 32px); min-height: 480px; border: 0; border-radius: 18px; background: #f3f7f6; }
+.app-shell.collection-embedded { display: block; padding: 0; }
+.app-shell.collection-embedded .main-content { padding: 0; }
 
 .admin-section {
   scroll-margin-top: 24px;
@@ -1692,8 +1695,11 @@ body:has(.app-shell) {
   line-height: 1.25;
 }
 
-.app-shell .brand::before {
+.app-shell .brand:not(.has-logo)::before {
   content: "+";
+}
+
+.app-shell .brand::before {
   display: grid;
   width: 30px;
   height: 30px;

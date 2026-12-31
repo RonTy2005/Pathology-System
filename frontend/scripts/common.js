@@ -185,6 +185,7 @@ function armNextReportEntry(container) {
 bindEntryFieldKeyboardNavigation();
 
 const DEFAULT_BUSINESS_NAME = "Your Diagnostic Centre";
+const BRANDING_UPDATED_KEY = "labshield.branding.updated";
 let currentBusinessName = DEFAULT_BUSINESS_NAME;
 
 if (window.labLmsDesktop) {
@@ -240,6 +241,11 @@ function applyBusinessBrandToElement(element) {
   if (validLogo) {
     const logo = document.createElement("img");
     logo.className = "sidebar-business-logo";
+    logo.addEventListener("error", () => {
+      if (logo.parentElement !== element) return;
+      logo.remove();
+      element.classList.remove("has-logo");
+    }, { once: true });
     logo.src = currentBusinessLogoDataUrl;
     logo.alt = `${currentBusinessName} logo`;
     element.append(logo);
@@ -257,9 +263,9 @@ function setBusinessName(value) {
   return currentBusinessName;
 }
 
-function setBusinessLogo(dataUrl) {
+function setBusinessLogo(dataUrl, businessName = currentBusinessName) {
   currentBusinessLogoDataUrl = typeof dataUrl === "string" && dataUrl.trim() ? dataUrl.trim() : null;
-  document.querySelectorAll(".sidebar .brand").forEach(applyBusinessBrandToElement);
+  setBusinessName(businessName);
 }
 
 async function loadBusinessBranding() {
@@ -267,16 +273,20 @@ async function loadBusinessBranding() {
     const response = await fetch("/api/settings/branding");
     if (!response.ok) return;
     const settings = await response.json();
-    currentBusinessLogoDataUrl = typeof settings.businessLogoDataUrl === "string" && settings.businessLogoDataUrl.trim()
-      ? settings.businessLogoDataUrl.trim()
-      : null;
-    setBusinessName(settings.businessName);
+    setBusinessLogo(settings.businessLogoDataUrl, settings.businessName);
   } catch (_error) {
     // Keep the installed default visible if branding cannot be loaded.
   }
 }
 
 loadBusinessBranding();
+
+// Other windows on this device reload the saved branding without storing the image locally.
+window.addEventListener("storage", event => {
+  if (event.key === BRANDING_UPDATED_KEY && document.querySelector(".sidebar .brand")) {
+    loadBusinessBranding();
+  }
+});
 
 // Every signed-in workspace shares the same app shell.  Keep its navigation
 // available but collapsible, including on technician-only pages, without
@@ -779,60 +789,97 @@ function protectPage(allowedRoles) {
   ensureDiagnosticWorkspaceNavigation(user);
   showPermissionNavigation();
 
-  const profileNav = document.querySelector(".sidebar-nav");
-  if (profileNav && !profileNav.querySelector('[data-profile-link]')) {
-    const link = document.createElement("a");
-    link.href = "profile.html";
-    link.dataset.profileLink = "true";
-    link.dataset.sidebarLabel = "My profile";
-    link.title = "My profile";
-    link.textContent = "My profile";
-    profileNav.appendChild(link);
+  const pageName = window.location.pathname.split("/").pop();
+  const sidebarNav = document.querySelector(".sidebar-nav");
+  if (sidebarNav && !sidebarNav.querySelector('[data-profile-link]')) {
+    const profileLink = document.createElement("a");
+    profileLink.href = "profile.html";
+    profileLink.dataset.profileLink = "true";
+    profileLink.dataset.sidebarLabel = "My profile";
+    profileLink.title = "My profile";
+    profileLink.textContent = "My profile";
+    sidebarNav.appendChild(profileLink);
+
+    let collectionLink;
+    if (hasPermission("assign_collection_cases") && !sidebarNav.querySelector("[data-collection-request-launcher]")) {
+      collectionLink = document.createElement("a");
+      collectionLink.href = "collection-requests.html";
+      collectionLink.dataset.collectionRequestLauncher = "true";
+      collectionLink.dataset.requiresPermissions = "assign_collection_cases";
+      collectionLink.textContent = "Assign collection cases";
+      sidebarNav.appendChild(collectionLink);
+    }
+    let associateLink;
+    if (pageName !== "admin.html") {
+      associateLink = document.createElement("a");
+      associateLink.href = "admin.html#window-associate-setup";
+      associateLink.dataset.requiresPermissions = "manage_associates";
+      associateLink.textContent = "Manage Associates";
+      associateLink.hidden = !hasPermission("manage_associates");
+      const setup = sidebarNav.querySelector("#navTestCatalog")?.parentElement || sidebarNav;
+      setup.appendChild(associateLink);
+      syncSidebarNavigationGroups();
+    }
     const main = document.querySelector(".app-shell > main");
     if (main) {
       const workspace = document.createElement("div");
       workspace.className = "profile-workspace";
       workspace.hidden = true;
       const frame = document.createElement("iframe");
-      frame.title = "Profile settings";
       frame.className = "profile-workspace-frame";
       workspace.appendChild(frame);
       main.appendChild(workspace);
-      const closeProfile = () => {
+      const closeWorkspace = () => {
         workspace.hidden = true;
         main.classList.remove("profile-workspace-active");
-        link.classList.remove("active");
+        profileLink.classList.remove("active");
+        collectionLink?.classList.remove("active");
+        associateLink?.classList.remove("active");
+      };
+      const openWorkspace = (activeLink, title, url) => {
+        frame.title = title;
+        frame.src = url;
+        workspace.hidden = false;
+        main.classList.add("profile-workspace-active");
+        sidebarNav.querySelectorAll("a").forEach((item) => item.classList.toggle("active", item === activeLink));
+        window.scrollTo(0, 0);
       };
       window.openLabShieldProfile = (userId = null) => {
         const query = new URLSearchParams({ embedded: "1" });
         if (userId !== null && /^\d+$/.test(String(userId))) query.set("user", String(userId));
-        frame.src = `profile.html?${query.toString()}`;
-        workspace.hidden = false;
-        main.classList.add("profile-workspace-active");
-        profileNav.querySelectorAll("a").forEach((item) => item.classList.toggle("active", item === link));
-        window.scrollTo(0, 0);
+        openWorkspace(profileLink, "Profile settings", `profile.html?${query.toString()}`);
       };
-      link.addEventListener("click", (event) => {
+      profileLink.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
         window.openLabShieldProfile();
       });
-      profileNav.addEventListener("click", (event) => {
+      const bindWorkspace = (link, url) => {
+        if (!link) return;
+        link.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!hasPermission(link.dataset.requiresPermissions) || link.classList.contains("active")) return;
+          openWorkspace(link, link.textContent, url);
+        });
+        document.addEventListener("labshield:session-updated", () => {
+          if (link.classList.contains("active") && !hasPermission(link.dataset.requiresPermissions)) {
+            closeWorkspace();
+            frame.removeAttribute("src");
+          }
+        });
+      };
+      bindWorkspace(collectionLink, "collection-requests.html?embedded=1");
+      bindWorkspace(associateLink, "admin.html?associatesOnly=1#window-associate-setup");
+      sidebarNav.addEventListener("click", (event) => {
         const target = event.target.closest("a");
-        if (target && target !== link) closeProfile();
+        if (target && target !== profileLink && target !== collectionLink && target !== associateLink) closeWorkspace();
       });
     }
   }
 
   // Reception and Admin already expose the catalogue in their own navigation.
   // Give other permitted roles an in-workspace launcher for the same catalogue.
-  const pageName = window.location.pathname.split("/").pop();
-  if (hasPermission('assign_collection_cases')) {
-    const nav=document.querySelector('.sidebar-nav');
-    if(nav && !nav.querySelector('[data-collection-request-launcher]')) {
-      const link=document.createElement('a');link.href='collection-requests.html';link.dataset.collectionRequestLauncher='true';link.textContent='Assign collection cases';nav.appendChild(link);
-    }
-  }
   if (hasPermission('manage_users') && pageName !== 'admin.html') {
     const sidebarNav = document.querySelector('.sidebar-nav');
     if (sidebarNav && !sidebarNav.querySelector('[data-user-management-launcher]')) {
@@ -926,6 +973,7 @@ function getRoleHome(role, user) {
       if (hasPermission("manage_users")) return "admin.html#window-employee-management";
       if (hasPermission("assign_collection_cases")) return "collection-requests.html";
       if (user?.accessControls?.edit_patient_details) return "reception.html#patient-management";
+      if (hasPermission("manage_associates")) return "admin.html#window-associate-setup";
       return "profile.html";
     case "blood_sample_technician":
       if (hasPermission("enter_blood_results")) return "reception.html#results-entry";
@@ -934,6 +982,7 @@ function getRoleHome(role, user) {
       if (hasPermission("edit_patient_entries")) return "reception.html#patient-management";
       if (hasPermission("manage_users")) return "admin.html#window-employee-management";
       if (hasPermission("assign_collection_cases")) return "collection-requests.html";
+      if (hasPermission("manage_associates")) return "admin.html#window-associate-setup";
       return "profile.html";
     case "ct_technician": return "ct_technician.html";
     case "mri_technician": return "mri_technician.html";

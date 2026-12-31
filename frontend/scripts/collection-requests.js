@@ -1,8 +1,18 @@
 (() => {
+  const embedded = window.self !== window.top && new URLSearchParams(location.search).get('embedded') === '1';
+  if (embedded) {
+    // The parent workspace owns the sidebar, profile and logout controls.
+    document.querySelector('.sidebar').remove();
+    document.querySelector('.app-shell').classList.add('collection-embedded');
+  }
   const user=protectPage();if(!user)return;
   if(!hasPermission('assign_collection_cases')) { location.href=getRoleHome(user.role,user);return; }
-  const home=getRoleHome(user.role,user);document.getElementById('collectionBack').href=home;
-  if(home==='collection-requests.html')document.getElementById('collectionBack').hidden=true;
+  if (!embedded) {
+    const home = getRoleHome(user.role, user);
+    const back = document.getElementById('collectionBack');
+    back.href = home;
+    back.hidden = home === 'collection-requests.html';
+  }
   const form=document.getElementById('collectionForm'), message=document.getElementById('collectionMessage'), list=document.getElementById('collectionList');
   const storageKey=`labshield.pendingLocalCollection.${user.id}`;
   let pending=null;

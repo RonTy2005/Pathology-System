@@ -4,7 +4,9 @@ test('collectors use zero commission while existing commission records remain in
   await connection.switchDatabasePath(':memory:');let server;
   try {
     await initializeDatabase();const app=express();app.use(express.json());
-    app.use((req,_res,next)=>{req.user={id:1,role:'admin',permissions:['manage_associates'],accessControls:{add_associate:true}};next();});
+    const admin={id:1,role:'admin',permissions:['manage_associates'],accessControls:{add_associate:true}};
+    let actor=admin;
+    app.use((req,_res,next)=>{req.user={...actor,permissions:[...actor.permissions]};next();});
     app.use('/associates',require('../src/routes/associateRoutes').associateRouter);
     app.use('/requests', (req,res,next)=>{req.user.permissions.push('assign_collection_cases');next();}, require('../src/routes/collectionRequestRoutes').collectionRequestRouter);
     app.use((error,_req,res,_next)=>res.status(error.statusCode||500).json({message:error.message}));
@@ -15,6 +17,20 @@ test('collectors use zero commission while existing commission records remain in
     const collector=(await response.json()).associate;
     const partnerResponse=await request('POST','/associates',{name:'Partner',associateType:'partner',commissionPercent:25});assert.equal(partnerResponse.status,201);
     const partner=(await partnerResponse.json()).associate;
+    const url = '/associates/' + partner.id;
+    actor = { id: 1, role: 'receptionist', permissions: [], accessControls: {} };
+    assert.equal((await request('PATCH', url, {name:'Not allowed'})).status, 403);
+    actor.permissions = ['manage_associates'];
+    assert.equal((await request('PATCH', url, {name:'Updated partner'})).status, 200);
+    assert.equal((await request('POST', '/associates', {name:'New partner', associateType:'partner'})).status, 403);
+    assert.equal((await request('PATCH', url, {active:0})).status, 403);
+    assert.equal((await request('DELETE', url)).status, 403);
+    assert.equal((await request('GET', url + '/ledger')).status, 403);
+    assert.equal((await request('POST', url + '/payments', {amount:10})).status, 403);
+    assert.deepEqual(await get('SELECT name, active FROM associates WHERE id=?', [partner.id]), {name:'Updated partner', active:1});
+    actor.accessControls.add_associate = true;
+    assert.equal((await request('POST', '/associates', {name:'New partner', associateType:'partner'})).status, 201);
+    actor = admin;
     assert.equal((await request('PATCH',`/associates/${partner.id}`,{associateType:'collector'})).status,400);
     assert.equal((await get('SELECT commission_percent FROM associates WHERE id=?',[partner.id])).commission_percent,25);
     await run('UPDATE associates SET commission_percent=12 WHERE id=?',[collector.id]);

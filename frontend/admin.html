@@ -40,7 +40,7 @@
           <a href="#window-business-settings" data-superadmin-only hidden>Business Settings</a>
           <a href="#window-report-doctor-signature">Report Doctor Signature</a>
           <a href="#window-vendor-management">Vendor Management</a>
-          <a href="#window-associate-setup">Associate Setup</a>
+          <a href="#window-associate-setup" hidden>Manage Associates</a>
           <a href="#window-doctor-setup">Doctor Setup</a>
           <a href="#window-test-catalog" id="adminTestCatalogLink" hidden>Test Catalogue</a>
         </div></details>
@@ -709,26 +709,24 @@
           <section class="panel task-window" id="window-associate-setup" hidden>
             <div class="window-header">
               <div>
-                <div class="eyebrow">Associate Setup</div>
+                <div class="eyebrow">Manage Associates</div>
                 <h2>Associates and collectors</h2>
               </div>
               <button class="ghost-btn window-close" data-close-window="#window-associate-setup" type="button">Close</button>
             </div>
-            <form id="associateForm" class="stack compact">
+            <label class="field">Account type and list
+              <select id="associateType">
+                <option value="partner">Associates / partner centers</option>
+                <option value="collector">Collectors</option>
+              </select>
+            </label>
+            <form id="associateForm" class="stack compact" hidden>
               <input id="editingAssociateId" type="hidden" />
               <div class="inline-grid">
                 <input id="associateCode" placeholder="Auto-generated ID" disabled />
                 <input id="associateName" placeholder="Collector / associate name" required />
               </div>
-              <div class="inline-grid">
-                <label>Account type and list
-                  <select id="associateType">
-                    <option value="partner">Associates / partner centers</option>
-                    <option value="collector">Collectors</option>
-                  </select>
-                </label>
-                <input id="associatePhone" placeholder="Phone" />
-              </div>
+              <input id="associatePhone" placeholder="Phone" />
               <input id="associateCommission" type="number" min="0" step="0.01" placeholder="Associate commission %" />
               <p id="associateCommissionHelp" class="helper">Collectors use a collection fee. Commission is for associates and partner centers.</p>
               <div id="associateOnlineOption" hidden>

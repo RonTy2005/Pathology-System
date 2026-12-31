@@ -17,3 +17,12 @@ test("all signed-in workspaces receive the shared collapsible navigation", () =>
     assert.match(markup, /class="sidebar"/);
   }
 });
+
+test("the shared sidebar draws its plus only when the business logo is absent", () => {
+  const styles = fs.readFileSync(path.join(__dirname, "../frontend/styles/app.css"), "utf8");
+  const common = fs.readFileSync(path.join(__dirname, "../frontend/scripts/common.js"), "utf8");
+  assert.match(styles, /\.app-shell \.brand:not\(\.has-logo\)::before\s*\{[^}]*content:\s*"\+"/);
+  assert.doesNotMatch(styles, /\.brand::before\s*\{[^}]*content:\s*"\+"/);
+  assert.match(common, /classList\.toggle\("has-logo", validLogo\)/);
+  assert.match(common, /logo\.addEventListener\("error",[^}]*classList\.remove\("has-logo"\)/);
+});

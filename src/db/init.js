@@ -14278,7 +14278,7 @@ async function initializeDatabase() {
   await applyOneTimeMigration('sputum-culture-tests-v1', addSputumCultureTests);
   await applyOneTimeMigration('semen-timed-motility-v1', () =>
     require('../services/semenAnalysis').upgrade({ all, run, transaction }));
-  await applyOneTimeMigration('mantoux-single-format-v1', () =>
+  await applyOneTimeMigration('mantoux-single-format-v2', () =>
     require('../services/mantoux').upgrade({ all, run, transaction }));
   await applyOneTimeMigration('typhidot-optional-details-v2', () =>
     require('../services/typhidot').upgrade({ all, run, transaction }));

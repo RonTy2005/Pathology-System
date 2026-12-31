@@ -1,12 +1,14 @@
 const currentAdminUser = protectPage();
 if (!currentAdminUser) {
-  throw new Error("User must be authenticated to access the test catalogue workspace.");
+  throw new Error("Sign in to access this workspace.");
 }
 const isEmbeddedCatalogueMode = new URLSearchParams(window.location.search).get("catalogOnly") === "1";
-if (isEmbeddedCatalogueMode) document.body.classList.add("catalogue-embedded");
-if (!["superadmin", "admin", "manager"].includes(currentAdminUser.role) && !hasPermission("manage_tests") && !hasPermission("manage_users")) {
+const isEmbeddedAssociateMode = window.self !== window.top && new URLSearchParams(window.location.search).get("associatesOnly") === "1";
+if (isEmbeddedCatalogueMode || isEmbeddedAssociateMode) document.body.classList.add("catalogue-embedded");
+if (!["superadmin", "admin", "manager"].includes(currentAdminUser.role)
+    && !["manage_tests", "manage_users", "manage_associates"].some(hasPermission)) {
   window.location.replace(getRoleHome(currentAdminUser.role, currentAdminUser));
-  throw new Error("Test Catalogue permission is required to access this workspace.");
+  throw new Error("You don't have permission to access this workspace.");
 }
 
 const overviewCards = document.getElementById("overviewCards");
@@ -337,6 +339,8 @@ function getFacilityTypes() {
 }
 
 function canOpenWindow(hash) {
+  if (isEmbeddedAssociateMode && hash !== "#window-associate-setup") return false;
+  if (hash === "#window-associate-setup") return hasPermission("manage_associates");
   if (hash === "#window-test-catalog") return canManageTests();
   if (hash === "#window-employee-management") return hasPermission('manage_users');
   if (isCatalogueWorkspaceUser()) return false;
@@ -355,10 +359,10 @@ function configureSectionAccess() {
   if (isCatalogueWorkspaceUser()) {
     document.querySelectorAll(".sidebar-nav a").forEach((link) => {
       const hash = link.getAttribute("href");
-      link.hidden = !((hash === '#window-test-catalog' && canManageTests()) || (hash === '#window-employee-management' && hasPermission('manage_users')) || link.dataset.returnToWorkspace === 'true');
+      link.hidden = !(canOpenWindow(hash) || link.dataset.returnToWorkspace === 'true'
+        || link.hasAttribute('data-profile-link')
+        || (link.hasAttribute('data-collection-request-launcher') && hasPermission('assign_collection_cases')));
     });
-    const testCatalogLink = document.getElementById("adminTestCatalogLink");
-    if (testCatalogLink) testCatalogLink.hidden = !canManageTests();
     syncAdminNavigationGroups();
     return;
   }
@@ -375,6 +379,8 @@ function configureSectionAccess() {
   if (testCatalogLink) testCatalogLink.hidden = !canManageTests();
   const userLink = document.querySelector('.sidebar-nav a[href="#window-employee-management"]');
   if (userLink) userLink.hidden = !hasPermission('manage_users');
+  const associateLink = document.querySelector('.sidebar-nav a[href="#window-associate-setup"]');
+  if (associateLink) associateLink.hidden = !canOpenWindow("#window-associate-setup");
   syncAdminNavigationGroups();
 }
 
@@ -498,7 +504,12 @@ async function saveBusinessSettings(event) {
       method: "PATCH",
       body: JSON.stringify(payload),
     });
-    setBusinessName(settings.businessName);
+    if (payload.businessLogoDataUrl !== undefined) {
+      setBusinessLogo(payload.businessLogoDataUrl, settings.businessName);
+      try { localStorage.setItem(BRANDING_UPDATED_KEY, String(Date.now())); } catch (_error) { /* Storage may be disabled. */ }
+    } else {
+      setBusinessName(settings.businessName);
+    }
     ID_CARD_ADDRESS = settings.address || "";
     ID_CARD_PHONE = settings.phone || "";
     if (selectedUserForCard) drawIdCard(selectedUserForCard);
@@ -1589,10 +1600,9 @@ function updateWorkspaceEmptyState() {
 }
 
 function openTaskWindow(hash) {
-  const fallbackHash = isCatalogueWorkspaceUser() ? (canManageTests() ? "#window-test-catalog" : "#window-employee-management") : "#window-overview";
   if (!canOpenWindow(hash)) {
-    if (hash !== fallbackHash) openTaskWindow(fallbackHash);
-    return;
+    hash = ["#window-overview", "#window-test-catalog", "#window-employee-management", "#window-associate-setup"].find(canOpenWindow);
+    if (!hash) return;
   }
 
   const target = document.querySelector(hash);
@@ -1621,7 +1631,7 @@ function openTaskWindow(hash) {
   if (hash === '#window-financial-reports') loadFinancialReport().catch(console.error);
   if (hash === '#window-full-financial-report') setDefaultFinancialReportDates();
   if (hash === '#window-vendor-management') loadVendors().catch(console.error);
-  if (hash === '#window-associate-setup') loadAssociates().catch(console.error);
+  if (hash === '#window-associate-setup') loadAssociates().catch(error => showMessage('associateMessage', error.message, true));
   if (hash === '#window-doctor-setup') loadDoctors().catch(console.error);
   if (hash === '#window-test-catalog') loadTests().catch(console.error);
   if (hash === '#window-registration-payments') loadRegistrationFees();
@@ -1769,6 +1779,16 @@ function initializeSectionNavigation() {
   configureSectionAccess();
   document.addEventListener("labshield:session-updated", () => {
     configureSectionAccess();
+    const associates = document.getElementById("window-associate-setup");
+    if (associates && !associates.hidden && !canOpenWindow("#window-associate-setup")) {
+      associates.hidden = true;
+      document.getElementById("clearAssociateFormBtn").click();
+      activeAssociates = [];
+      associateList.replaceChildren();
+      openTaskWindow("#window-overview");
+    } else if (associates && !associates.hidden) {
+      updateAssociateCommissionField();
+    }
     const registration = document.getElementById("window-new-visit");
     if (registration && !canOpenWindow("#window-new-visit")) {
       document.getElementById("adminNewPatientFrame").removeAttribute("src");
@@ -1776,10 +1796,7 @@ function initializeSectionNavigation() {
     }
   });
 
-  const defaultHash = isCatalogueWorkspaceUser() ? (canManageTests() ? "#window-test-catalog" : "#window-employee-management") : "#window-overview";
-  const requestedHash = window.location.hash || defaultHash;
-  const initialHash = canOpenWindow(requestedHash) ? requestedHash : defaultHash;
-  openTaskWindow(initialHash);
+  openTaskWindow(window.location.hash || "#window-overview");
 }
 
 function formatActivityTimestamp(value) {
@@ -2620,12 +2637,14 @@ function resetDoctorForm() {
 let activeAssociates = [];
 async function loadAssociates() {
   const data = await API.request("/api/associates?setup=1");
+  if (!hasPermission("manage_associates")) return;
   activeAssociates = data.associates.filter(a => a.active);
   renderAssociateList();
 }
 
 function renderAssociateList() {
   const type = document.getElementById("associateType").value;
+  const isAdminOrManager = isAdminRole() || currentAdminUser.role === "manager";
   const records = activeAssociates.filter(a => a.associate_type === type);
   if (!records.length) {
     associateList.textContent = type === 'collector' ? 'No active collectors.' : 'No active associates.';
@@ -2639,10 +2658,10 @@ function renderAssociateList() {
         <span>${associate.associate_type === 'collector' ? (Number(associate.commission_percent || 0) ? `Legacy commission ${Number(associate.commission_percent).toFixed(2)}% — review` : 'Collection fee') : `Commission ${Number(associate.commission_percent || 0).toFixed(2)}%`}</span>
         <div class="actions-row">
           <button class="secondary-btn" data-edit-associate="${associate.id}" type="button">Edit</button>
-          ${associate.associate_type !== 'collector' || Number(associate.commission_percent || 0) ? `<button class="secondary-btn" data-ledger-associate="${associate.id}" type="button">Ledger</button>` : ''}
+          ${isAdminOrManager && (associate.associate_type !== 'collector' || Number(associate.commission_percent || 0)) ? `<button class="secondary-btn" data-ledger-associate="${associate.id}" type="button">Ledger</button>` : ''}
           ${associate.online_username ? `<span>Online ID · ${escapeHtml(associate.online_username)} · ${associate.online_status === 'conflict' ? 'ID unavailable, edit to retry' : escapeHtml(associate.online_status)}</span>` : ''}
           ${associate.associate_type === 'partner' && !associate.online_username ? `<button class="secondary-btn" data-link-online-associate="${associate.id}" type="button">Link online login</button>` : ''}
-          <button class="danger-btn" data-delete-associate="${associate.id}" type="button">Deactivate</button>
+          ${isAdminOrManager ? `<button class="danger-btn" data-delete-associate="${associate.id}" type="button">Deactivate</button>` : ''}
         </div>
       </div>
     `
@@ -3080,6 +3099,7 @@ onlineEnabled.addEventListener('change',updateAssociateOnline);
 function updateAssociateCommissionField() {
   const collector=document.getElementById('associateType').value === 'collector';
   const editing = document.getElementById('editingAssociateId').value;
+  document.getElementById('associateForm').hidden = !editing && !hasAccessControl('add_associate');
   document.getElementById('saveAssociateBtn').textContent = (editing ? 'Update ' : 'Add ') + (collector ? 'collector' : 'associate');
   onlineOption.hidden = collector || !hasPermission('manage_associates');
   if (onlineOption.hidden) onlineEnabled.checked = false;
@@ -4370,6 +4390,8 @@ feeForm?.addEventListener('submit',async event=>{
       });
     }
 
+    // Delegated workspaces load only the selected window in openTaskWindow.
+    if (isCatalogueWorkspaceUser() || isEmbeddedAssociateMode) return;
     const startupLoads = [
       ["dashboard", loadDashboard],
       ["financial report", loadFinancialReport],
@@ -4378,7 +4400,6 @@ feeForm?.addEventListener('submit',async event=>{
         testCategories = catData.categories || [];
         await loadDoctors();
       }],
-      ["associates", loadAssociates],
       ["tests", loadTests],
     ];
 
