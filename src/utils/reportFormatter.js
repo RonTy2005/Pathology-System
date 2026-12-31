@@ -1,7 +1,7 @@
 const { getCbcHeading, getCbcParameters, getCbcVariant } = require("../config/cbc");
 const { supplementReportHtml } = require("../services/reportContentService");
 const urineCulture = require("../../frontend/scripts/urineCulture");
-const { routineProfile, routineRows } = require('../services/routineExaminations');
+const { routineProfile, routineRows, stoolObt } = require('../services/routineExaminations');
 const semen = require('../services/semenAnalysis');
 const { sputumAfbDays, dailyFields, sputumDates } = require("../config/sputumAfb");
 const { differentialContent, appendAdditionalReportText, joinAdditionalReportTexts } = require("./reportAdditionalText");
@@ -97,6 +97,46 @@ function findCbcResult(test, definition) {
   return (test.parameters || []).find(parameter =>
     acceptedNames.includes(normalizeParameterName(parameter.parameter_name))
   );
+}
+
+function countInLakhs(text) {
+  // Accept whole counts with either Indian or international digit grouping.
+  if (!/^(?:\d+|\d{1,3}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+)(?:\.0+)?$/.test(text)) return null;
+  const count = Number(text.replace(/,/g, ""));
+  return Number.isSafeInteger(count) ? String(count / 100000) : null;
+}
+
+function cbcPlateletDisplay(parameter, definition) {
+  const unit = String(parameter.unit || definition.unit).replace(/\s/g, "");
+  const alreadyInLakhs = /^(?:lakh|lac)s?(?:(?:\/|per)?cumm)?$/i.test(unit);
+  if (!alreadyInLakhs && !/^(?:cells?)?(?:\/|per)?(?:cumm|mm[³3]|[µμu]l|mcl)$/i.test(unit)) return parameter;
+
+  const raw = String(parameter.value ?? "").trim();
+  const value = alreadyInLakhs || !raw || raw === "-" ? raw : countInLakhs(raw);
+  if (value === null) return parameter;
+
+  let range = reportReference(parameter, definition.normalRange);
+  if (alreadyInLakhs && parameter.normal_range) return parameter;
+  if (/\d/.test(range)) {
+    // Keep the original row if a custom interval cannot be converted as a whole.
+    const bounds = range.split(/\s*(?:[-–—]|to)\s*/i).map(countInLakhs);
+    if (bounds.length !== 2 || bounds.includes(null)) return parameter;
+    range = bounds.join(" - ");
+  }
+  return { ...parameter, value, unit: "lakh per cumm", normal_range: range };
+}
+
+// Use the same display copy for the CBC table, selected rows and saved emphasis.
+// The catalogue, stored results and entry limits stay in their original units.
+function withCbcPlateletDisplay(test) {
+  const variant = getCbcVariant(test.name);
+  if (!variant) return test;
+  const definition = getCbcParameters(variant).find(p => p.parameterName === "Platelet Count");
+  const platelet = definition && findCbcResult(test, definition);
+  if (!platelet) return test;
+  const display = cbcPlateletDisplay(platelet, definition);
+  if (display === platelet) return test;
+  return { ...test, parameters: test.parameters.map(p => p === platelet ? display : p) };
 }
 
 function getCbcStatus(value, normalRange, parameter) {
@@ -1539,8 +1579,6 @@ function isAldehydeTest(test) {
 }
 
 function isTyphidotTest(test) {
-  const name = normalizeParameterName(test?.name);
-  const code = normalizeParameterName(test?.code);
   // This shared qualitative-result route also handles dedicated reports whose
   // own detectors run before the Typhidot fallback.
   return isAldehydeTest(test)
@@ -1581,7 +1619,7 @@ function isTyphidotTest(test) {
     || isHevTotalAntibodyTest(test)
     || isHlaB27Test(test)
     || isHangingDropPreparationTest(test)
-    || code === "typ1509" || code === "typhidot" || name.includes("typhidot");
+    || typhidot.matches(test);
 }
 
 function isKalaAzarRapidTest(test) {
@@ -1684,6 +1722,7 @@ function isHbdhTest(test) {
 
 function usesScreeningTable(test) {
   return isHivIAndIiTest(test)
+    || (typhidot.matches(test) && !String(test?.report_body || '').trim())
     || (isHcvRapidScreeningTest(test) && !isHcvTotalAntibodyTest(test) && !isHepatitisCRnaPcrQuantitativeTest(test))
     || (isHbsAgTest(test) && !isHbsAgQuantitativeTest(test) && !isHepatitisBViralDnaQualitativeTest(test));
 }
@@ -1793,6 +1832,7 @@ function isHypertensionProfileTest(test) {
 }
 
 const mantoux = require('../services/mantoux');
+const typhidot = require('../services/typhidot');
 const isMantouxTest = mantoux.matches;
 
 function isHiv12ScreeningTest(test) {
@@ -2752,11 +2792,7 @@ function isPorphyrinsTest(test) {
 }
 
 function isOccultBloodStoolTest(test) {
-  const name = normalizeParameterName(test?.name);
-  const code = normalizeParameterName(test?.code);
-  return code === "occult001" || code === "occultblood" || code === "stooloccultblood"
-    || name === "occultbloodstoolexamination" || name === "stooloccultblood" || name === "stooloccultbloodexamination"
-    || name === "stoolobt" || name === "stooloccultbloodtest" || name === "faecaloccultbloodtest" || name === "fecaloccultbloodtest";
+  return stoolObt.matches(test);
 }
 
 function isCsfAnalysisTest(test) {
@@ -8701,6 +8737,12 @@ function lftReportFields(lftWithGgt) {
 
 // Keep the original parameter objects, including calculation settings and lab ranges.
 function orderResultEntryParameters(test) {
+  if (typhidot.matches(test) && !String(test.report_body || '').trim()) {
+    return test.parameters.map(parameter => {
+      const field = typhidot.fieldFor(parameter);
+      return field ? { ...parameter, entryLabel: field.label, entryOptions: field.options } : parameter;
+    });
+  }
   if (isMantouxTest(test) && !String(test.report_body || '').trim()) {
     return mantoux.fields.map(field => {
       const parameter = findReportParameter(test, [field.name, ...(field.aliases || [])]);
@@ -11063,14 +11105,15 @@ function buildCultureReportBody(test, { cultureName, aliases }) {
 function buildMalariaParasiteIdentificationReportBody(test) {
   const result = findReportParameter(test, ["Malaria Parasite Identification", "MP (Malaria Parasites)", "Malaria Parasite", "MP", "Result"]) || {};
   const status = getMalariaParasiteStatus(result.value);
-  const sampleType = test.sample_type || "Blood (2 ml)";
+  // The legacy "Conce Method" entry shares this template but is a separate study.
+  const method = /conc(?:e|entration)?\s*method/i.test(test.name)
+    ? "Microscopy" : "Methodology (Thick and Thin Smear)";
 
   return `
     <table class="results-table malaria-parasite-table">
       <thead><tr><th style="width: 36%">Investigation</th><th style="width: 24%">Result</th><th style="width: 26%">Reference Value</th><th style="width: 14%">Unit</th></tr></thead>
       <tbody>
-        <tr class="single-analyte-sample-row"><td><strong>Sample Type</strong></td><td>${escapeHtml(sampleType)}</td><td colspan="2"><strong>TAT :</strong> 1 Hr (Normal: 1 - 3 hrs)</td></tr>
-        <tr><td><strong>MALARIA PARASITE IDENTIFICATION</strong><div class="single-analyte-method">Microscopy</div></td><td><span class="${status?.className || ""}">${escapeHtml(status?.label || result.value || "-")}</span></td><td></td><td></td></tr>
+        <tr><td><strong>MALARIA PARASITE IDENTIFICATION</strong><div class="single-analyte-method">${method}</div></td><td><span class="${status?.className || ""}">${escapeHtml(status?.label || result.value || "-")}</span></td><td></td><td></td></tr>
       </tbody>
     </table>
     <div class="single-analyte-notes malaria-parasite-notes"><div class="report-note-heading">Note:</div><ul><li>A single negative smear does not rule out malaria.</li><li>Test conducted on whole blood.</li></ul></div>
@@ -11435,22 +11478,23 @@ function getNumericValue(value) {
 function buildInfectiousResultTable({
   test,
   investigation,
+  investigationWidth = 40,
   aliases,
   method,
   unit = "",
   resultMarkup,
   referenceMarkup = "",
 }) {
-  const result = getInfectiousResult(test, aliases);
+  const result = aliases ? getInfectiousResult(test, aliases) : {};
   const value = String(result.value || "").trim() || "-";
 
   return `
     <table class="results-table infectious-result-table">
       <thead>
         <tr>
-          <th style="width: 40%">Investigation</th>
+          <th style="width: ${investigationWidth}%">Investigation</th>
           <th style="width: 25%">Result</th>
-          <th style="width: 25%">Reference Value</th>
+          <th style="width: ${65 - investigationWidth}%">Reference Value</th>
           <th style="width: 10%">Unit</th>
         </tr>
       </thead>
@@ -13260,26 +13304,17 @@ function buildPorphyrinsReportBody(test) {
 }
 
 function buildOccultBloodStoolReportBody(test) {
-  const field = aliases => findReportParameter(test, aliases) || {};
-  const value = parameter => String(parameter?.value ?? "").trim() || "-";
-  const result = field(["Fecal Occult Blood Result", "Stool Examination, Occult Blood", "Occult Blood, Stool", "Occult Blood", "Result"]);
-  const method = field(["Test Method / Kit, if recorded", "Test Method", "Method", "Kit"]);
-  const specimen = field(["Specimen / Collection Details", "Specimen", "Collection Details"]);
-  const qualityControl = field(["Internal Quality Control, if recorded", "Internal Quality Control", "Quality Control"]);
-  const comments = field(["Laboratory Interpretation / Comments", "Laboratory Interpretation", "Comments", "Remarks"]);
-  const followUp = field(["Clinical Follow-up Recommendation, if indicated", "Clinical Follow-up Recommendation", "Follow-up Recommendation"]);
-  return `
-    <table class="results-table occult-blood-table" data-report-content="stool-occult-blood"><thead><tr><th style="width: 38%">Report element</th><th style="width: 40%">Result</th><th style="width: 22%">Reference / note</th></tr></thead><tbody>
-      <tr class="thyroid-antibodies-section"><td colspan="3"><strong>STOOL OCCULT BLOOD TEST (OBT)</strong></td></tr>
-      <tr class="single-analyte-sample-row"><td><strong>Specimen</strong></td><td>${escapeHtml(value(specimen) === "-" ? String(test?.sample_type || "").trim() || "Stool" : value(specimen))}</td><td>Collected and tested according to the validated method</td></tr>
-      <tr><td><strong>Fecal occult blood result</strong></td><td>${escapeHtml(value(result))}</td><td>${escapeHtml(reportReference(result, "Not detected / Negative"))}</td></tr>
-      <tr><td><strong>Test method / kit, if recorded</strong></td><td>${escapeHtml(value(method))}</td><td>State the validated method used; do not infer the method</td></tr>
-      <tr><td><strong>Internal quality control, if recorded</strong></td><td>${escapeHtml(value(qualityControl))}</td><td>Report only documented quality-control status</td></tr>
-      <tr><td><strong>Laboratory interpretation / comments</strong></td><td colspan="2">${escapeHtml(value(comments)).replace(/\r?\n/g, "<br />")}</td></tr>
-      <tr><td><strong>Clinical follow-up recommendation, if indicated</strong></td><td colspan="2">${escapeHtml(value(followUp)).replace(/\r?\n/g, "<br />")}</td></tr>
-    </tbody></table>
-    <div class="report-template-notes occult-blood-notes"><div class="report-note-heading">Interpretation note :</div><ul><li>This test detects occult blood in the submitted stool specimen. A positive result is not specific for colorectal cancer and does not identify the source of bleeding.</li><li>A negative result does not exclude intermittent gastrointestinal bleeding, polyps, cancer, or other disease. Interpret with symptoms, risk factors, and the clinical assessment.</li><li>A positive or abnormal screening stool-blood result requires appropriate clinical follow-up, commonly colonoscopy, to determine the cause. Follow the preparation and collection instructions for the specific validated method.</li></ul></div>
-  `;
+  const result = stoolObt.result(test.parameters);
+  const included = result?.include_in_report !== 0 && result?.include_in_report !== false;
+  const value = escapeHtml(String(result?.value ?? '').trim() || '-');
+  return `<div class="urine-routine-report" data-report-content="stool-occult-blood">
+    ${included ? `<table class="results-table urine-routine-table occult-blood-table">
+      <tbody><tr><td><strong>Result</strong></td><td>${value}</td></tr></tbody>
+    </table>` : ''}
+    <div class="report-template-notes occult-blood-notes">
+      <div class="report-note-heading">Interpretation</div>${escapeHtml(stoolObt.note)}
+    </div>
+  </div>`;
 }
 
 function getCsfQualitativeClass(value, expectedValue) {
@@ -16602,29 +16637,58 @@ function buildTyphidotReportBody(test) {
   if (isImmunoglobulinIgmTest(test)) return buildImmunoglobulinIgmReportBody(test);
   if (isImmunoglobulinIgaTest(test)) return buildImmunoglobulinIgaReportBody(test);
 
-  const aliases = ["Typhidot / Salmonella typhi, IgG", "Typhidot", "Typhi Dot", "Typhi Dot IgG & IgM", "Salmonella typhi", "Result"];
+  const parameters = test.parameters || [];
+  const visible = parameters.filter(p => ![false, 0].includes(p.include_in_report));
+  const fieldRow = field => visible.find(p => typhidot.fieldFor(p) === field);
+  const detail = field => escapeHtml(String(fieldRow(field)?.value ?? '').trim());
+  const cells = typhidot.antibodies.map(field => {
+    const row = fieldRow(field);
+    const value = String(row?.value ?? '').trim();
+    const status = /^(positive|negative|reactive|non-?reactive)$/i.test(value) ? getQualitativeResultStatus(value) : null;
+    const text = escapeHtml(value || '-');
+    return `<td class="${status?.className || ''}">${row?.value_bold ? '<strong>' + text + '</strong>' : text}</td>`;
+  });
+  const legacy = visible.find(p => !typhidot.fieldFor(p)
+    && ['result', 'typhidot', 'typhidotiggigm', 'salmonellatyphi'].includes(normalizeParameterName(p.parameter_name))
+    && String(p.value ?? '').trim());
+
   return `
     ${buildInfectiousResultTable({
       test,
-      investigation: "TYPHIDOT / SALMONELLA TYPHI, IgG",
-      aliases,
-      method: "ICT",
-      resultMarkup: (value) => `<span class="${getQualitativeResultStatus(value)?.className || ""}">${escapeHtml(value)}</span>`,
+      investigation: "TYPHIDOT / SALMONELLA TYPHI, IgG, IgM",
+      investigationWidth: 46,
+      method: detail(typhidot.details.method),
+      resultMarkup: () => detail(typhidot.details.result),
+      referenceMarkup: detail(typhidot.details.reference),
     })}
-    <div class="single-analyte-heading">Interpretation:</div>
-    <table class="infectious-interpretation-table"><thead><tr><th>Result</th><th>Remarks</th></tr></thead><tbody><tr><td>Reactive</td><td>Indicates presence of IgG antibodies against Salmonella typhi and/or paratyphi.</td></tr><tr><td>Non-Reactive</td><td>Indicates absence of IgG antibodies against Salmonella typhi and/or paratyphi.</td></tr></tbody></table>
+    <table class="infectious-interpretation-table typhidot-results" data-result-detail>
+      <thead><tr><th></th><th scope="col">IgG</th><th scope="col">IgM</th></tr></thead>
+      <tbody><tr><th scope="row">Result</th>${cells.join('')}</tr></tbody>
+    </table>
+    ${legacy ? '<p>Previously recorded result: ' + escapeHtml(legacy.value) + '</p>' : ''}
+    <div class="single-analyte-heading">Interpretation</div>
+    <table class="infectious-interpretation-table">
+      <thead><tr><th scope="col">Result</th><th scope="col">Remarks</th></tr></thead>
+      <tbody>
+        <tr><td>Positive (Reactive)</td><td>The indicated antibody (IgG or IgM) against Salmonella Typhi was detected.</td></tr>
+        <tr><td>Negative (Non-Reactive)</td><td>The indicated antibody (IgG or IgM) against Salmonella Typhi was not detected.</td></tr>
+      </tbody>
+    </table>
     <div class="single-analyte-notes infectious-notes">
-      <div class="report-note-heading">Note:</div>
+      <div class="report-note-heading">Note</div>
       <ol>
-        <li>Positive results are seen in past/chronic Enteric fever caused by Salmonella typhi and/or paratyphi or immunized individuals.</li>
-        <li>Negative results are seen in absence of Salmonella typhi and/or paratyphi infection. However, it does not rule out the disease.</li>
-        <li>False positive results may be due to cross reactivity with other Salmonella spp., Dengue virus infection &amp; in patients with high levels of heterophile antibodies or Rheumatoid factor.</li>
-        <li>False negative reaction may be due to processing of sample collected early in the course of disease, suboptimal level of antibodies and immunosuppression.</li>
-        <li>The results obtained with this test should only be interpreted in conjunction with other diagnostic procedures and clinical findings.</li>
+        <li>IgG and IgM are reported separately. A positive result for either or both does not establish active typhoid fever.</li>
+        <li>Antibodies may also be present after a previous infection or vaccination.</li>
+        <li>Cross-reactivity with other Salmonella species may cause false positive results.</li>
+        <li>A negative result does not exclude typhoid fever, particularly early in the illness when antibody levels may be low.</li>
+        <li>Interpret results in conjunction with clinical findings and other diagnostic tests.</li>
         <li>Test conducted on serum.</li>
       </ol>
-      <div class="report-note-heading">Uses:</div>
-      <ul><li>To diagnose chronic or past infection due to Salmonella typhi and/or paratyphi (Enteric fever).</li><li>To assess response to typhoid vaccination.</li></ul>
+      <div class="report-note-heading">Uses</div>
+      <ul>
+        <li>To detect IgG and IgM antibodies against Salmonella Typhi in serum.</li>
+        <li>To support the assessment of suspected typhoid fever. Blood culture is preferred for diagnosing acute infection.</li>
+      </ul>
     </div>
   `;
 }
@@ -19280,6 +19344,7 @@ function build24HourUrineProteinReportBody(test) {
 // https://medlineplus.gov/ency/article/003583.htm
 function buildRoutineReportBody(test) {
   const profile = routineProfile(test);
+  if (profile === stoolObt) return buildOccultBloodStoolReportBody(test);
   const smear = profile?.key === 'afb-zn-stain' || profile?.key === 'sputum-afb-stain';
   const parameters = test?.parameters || [];
   const used = new Set();
@@ -22434,7 +22499,7 @@ function combinedUrinePages(test) {
 }
 
 function buildReportHtml(reportData) {
-  const suppliedTests = Array.isArray(reportData.tests) ? reportData.tests : [];
+  const suppliedTests = Array.isArray(reportData.tests) ? reportData.tests.map(withCbcPlateletDisplay) : [];
   activeCustomizedReferenceResultKeys = new Set(
     suppliedTests.flatMap((test) => Array.isArray(test?.parameters) ? test.parameters : [])
       .filter(isCustomizedReferenceValue)
@@ -22643,7 +22708,8 @@ function buildReportHtml(reportData) {
   const sputumDays = singleTest && !String(singleTest.report_body || "").trim() && sputumAfbDays(singleTest);
   const stoolCultureTest = singleTest && isStoolCultureTest(singleTest) ? singleTest : null;
   const urineReCultureSensitivityTest = singleTest && isUrineReCultureSensitivityTest(singleTest) && !String(singleTest.report_body || "").trim() ? singleTest : null;
-  const compactRoutine = singleTest && !String(singleTest.report_body || '').trim() && routineProfile(singleTest)?.groups;
+  const routine = singleTest && !String(singleTest.report_body || '').trim() && routineProfile(singleTest);
+  const compactRoutine = routine?.groups || routine === stoolObt;
   const timedSemen = usesTimedSemenLayout(singleTest);
   const cultureProfile = urineCulture.forTest(singleTest);
   const cultureFormat = cultureProfile?.formatOf(singleTest.parameters);
@@ -23686,13 +23752,15 @@ function buildReportHtml(reportData) {
         .semen-investigation-indent { padding-left: 14px !important; }
         .urine-cotinine-table td, .urine-cotinine-table th, .urine-glucose-table td, .urine-glucose-table th { font-size: 11px; line-height: 1.12; padding: 4px; }
         .cotinine-notes { font-size: 10.5px; line-height: 1.16; }
-        .porphyrins-table td, .porphyrins-table th, .occult-blood-table td, .occult-blood-table th { font-size: 10.5px; line-height: 1.1; padding: 4px; }
+        .porphyrins-table td, .porphyrins-table th { font-size: 10.5px; line-height: 1.1; padding: 4px; }
         .porphyrins-section td { padding-top: 6px !important; padding-bottom: 4px !important; }
         .porphyrin-notes { font-size: 9px; line-height: 1.1; margin-top: 3px; }
         .porphyrin-notes ol { padding-left: 16px; margin: 2px 0; }
         .porphyrin-notes ul { padding-left: 16px; margin: 1px 0 2px; }
         .porphyrin-notes li { margin-bottom: 1px; }
-        .occult-blood-notes { font-size: 11px; line-height: 1.2; margin-top: 6px; }
+        table.occult-blood-table { margin: 16px auto; }
+        table.occult-blood-table td { font-size: 14px; padding: 6px; }
+        .occult-blood-notes { font-size: 12px; line-height: 1.4; margin-top: 12px; }
         .csf-analysis-table { margin-bottom: 4px; }
         .csf-analysis-table th { font-size: 10.5px !important; line-height: 1.05; padding: 3px 4px !important; }
         .csf-analysis-table td { font-size: 10px !important; line-height: 1.05; padding: 2px 4px !important; }
@@ -24168,6 +24236,8 @@ function buildReportHtml(reportData) {
         .hepatitis-b-profile-interpretation-table th, .hepatitis-b-profile-interpretation-table td { text-transform: none; text-align: center; }
         .hepatitis-b-profile-interpretation-table th:first-child, .hepatitis-b-profile-interpretation-table td:first-child { width: 33%; text-align: left; }
         .hbv-profile-marker { font-weight: bold; }
+        .typhidot-results { table-layout: fixed; }
+        .typhidot-results th, .typhidot-results td { text-align: center; text-transform: none; overflow-wrap: anywhere; }
         .mantoux-result-table { width: 74%; margin-top: 18px; margin-bottom: 28px; }
         .mantoux-result-table th { width: 35%; text-transform: none; }
         .mantoux-result-table th, .mantoux-result-table td { font-size: 11px; padding: 8px 4px; }
@@ -24326,6 +24396,7 @@ function buildReportHtml(reportData) {
 
         /* Keep the actual reported values legible.  This deliberately applies
            only to result tables, not to the clinical notes and descriptions. */
+        table.typhidot-results :is(th, td),
         table.results-table > thead > tr > th,
         table.results-table > tbody > tr > td {
           font-size: 14px !important;

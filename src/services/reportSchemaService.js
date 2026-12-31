@@ -3,7 +3,7 @@ const { getCellReportParameters } = require('./cellReportService');
 const { WELL_WOMEN_FIELDS, isWellWomenProfileName } = require('./wellWomenProfileService');
 const { isBillingOnlyTest } = require('../../frontend/scripts/reportEligibility');
 const { sputumAfbDays, dailyFields } = require('../config/sputumAfb');
-const { routineProfile } = require('./routineExaminations');
+const { routineProfile, stoolObt } = require('./routineExaminations');
 
 function normalizeSchemaName(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -28,7 +28,10 @@ function createParameter(parameterName, { unit = "", normalRange = "", entryMode
  */
 function getFallbackReportParameters(test = {}) {
   if (isBillingOnlyTest(test)) return [];
+  const typhidot = require('./typhidot');
+  if (typhidot.matches(test)) return typhidot.fields.map(field => createParameter(field.name, { normalRange: field.normalRange }));
   const routine = routineProfile(test);
+  if (routine === stoolObt) return [createParameter(stoolObt.parameterName)];
   if (routine?.sections) return Object.values(routine.sections).flat().map(name => createParameter(name));
   const days = sputumAfbDays(test);
   if (days) return dailyFields(days).flatMap(({ date, result }) => [createParameter(date), createParameter(result)]);
@@ -1622,17 +1625,6 @@ function getFallbackReportParameters(test = {}) {
       createParameter("Other Component(s) / Layering, if identified"),
       createParameter("Stone Analysis Interpretation / Comments"),
       createParameter("Clinical / Metabolic or Biliary Correlation, if indicated"),
-    ];
-  }
-
-  if (["stoolobt", "stooloccultbloodtest", "faecaloccultbloodtest", "fecaloccultbloodtest"].includes(normalizedName)) {
-    return [
-      createParameter("Fecal Occult Blood Result", { normalRange: "Not detected / Negative" }),
-      createParameter("Test Method / Kit, if recorded"),
-      createParameter("Specimen / Collection Details"),
-      createParameter("Internal Quality Control, if recorded"),
-      createParameter("Laboratory Interpretation / Comments"),
-      createParameter("Clinical Follow-up Recommendation, if indicated"),
     ];
   }
 
@@ -4474,7 +4466,7 @@ function getCanonicalSchemaTargetForLegacyTest(testName) {
   if (normalizedName.includes("vitaminb12")) return "Vitamin B12";
   if (normalizedName.includes("sputumafb")) return "Sputum Examination, AFB";
   if (normalizedName.includes("torch")) return "TORCH Profile";
-  if (normalizedName.includes("typhidot") || normalizedName.includes("typhidot")) return "Typhidot";
+  if (normalizedName.includes("typhidot")) return "Typhidot";
 
   return null;
 }

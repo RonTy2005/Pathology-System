@@ -65,7 +65,7 @@ async function main() {
       ['Hb(Haemoglobin)', '10.6'], ['Erythrocytes', '3.53'], ['Leukocytes', '6600'], ['Neutrophils', '61'],
       ['Lymphocytes', '33'], ['Monocytes', '2'], ['Eosinophils', '4'], ['Basophils', '0'],
       ['PCV (Packed Cell Volume)', '31.8'], ['MCV (Mean Corpuscular Volume)', '90'], ['MCH (Mean Corpuscular Haemoglobin)', '30'],
-      ['MCHC (Mean Corpuscular Hb. Concentration)', '33.3'], ['RDW', '12'], ['Platelet Count', '1.89'],
+      ['MCHC (Mean Corpuscular Hb. Concentration)', '33.3'], ['RDW', '12'], ['Platelet Count', '189000'],
       ['ESR, 1st hour (Westergren method)', '29'],
     ].map(([parameter_name, value]) => ({ parameter_name, value })) }]
     : urinePreview

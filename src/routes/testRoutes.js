@@ -13,6 +13,8 @@ const { getFallbackReportParameters } = require("../services/reportSchemaService
 const { filterUrineRoutineSampleParameters } = require('../utils/urineRoutinePreview');
 const { prepareCulturePreviewTests } = require('../services/combinedUrineService');
 const { getCellReportPreviewValue } = require("../services/cellReportService");
+const typhidot = require('../services/typhidot');
+const { stoolObt } = require('../services/routineExaminations');
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 const { searchCatalogue, isSemenSearch } = require('../../frontend/scripts/catalogueSearch');
@@ -125,6 +127,11 @@ function decodeReportDescriptionText(value) {
     .trim();
 }
 
+function sampleResultValue(test, parameter) {
+  if (stoolObt.matches(test) && stoolObt.isResult(parameter)) return 'Negative';
+  return typhidot.sampleValue(test, parameter) ?? getCellReportPreviewValue(test, parameter);
+}
+
 function getFormatterReportDescription(test) {
   if (String(test?.report_body || "").trim()) return null;
   try {
@@ -136,7 +143,7 @@ function getFormatterReportDescription(test) {
         ...test,
         parameters: filterUrineRoutineSampleParameters(test, test.parameters || []).map((parameter) => ({
           ...parameter,
-          value: getCellReportPreviewValue(test, parameter) ?? getBundlePreviewValue(parameter),
+          value: sampleResultValue(test, parameter) ?? getBundlePreviewValue(parameter),
         })),
       }],
       isPreview: true,
@@ -144,7 +151,9 @@ function getFormatterReportDescription(test) {
     });
     const resultTable = /<table\b[^>]*class="[^"]*\bresults-table\b[^"]*"[^>]*>[\s\S]*?<\/table>/i.exec(html);
     if (!resultTable) return null;
-    const afterResults = html.slice(resultTable.index + resultTable[0].length);
+    // A second result grid (e.g. Typhidot IgG/IgM) is not explanatory text.
+    const afterResults = html.slice(resultTable.index + resultTable[0].length)
+      .replace(/^\s*<table\b[^>]*\bdata-result-detail\b[^>]*>[\s\S]*?<\/table>/i, '');
     const footerIndex = afterResults.search(/<div\b[^>]*class="[^"]*\breport-footer\b/i);
     const explanation = footerIndex >= 0 ? afterResults.slice(0, footerIndex) : afterResults;
     if (!/class="[^"]*(?:\b[\w-]*notes?\b|\b[\w-]*interpretation[\w-]*\b)/i.test(explanation)) return null;
@@ -199,7 +208,7 @@ function buildUnsavedTestPreview(testInput = {}) {
       unit: parameter.unit,
       normal_range: parameter.normalRange,
       reference_value_customized: parameter.referenceValueCustomized ? 1 : 0,
-      value: getCellReportPreviewValue(testInput, parameter) ?? getBundlePreviewValue({ normal_range: parameter.normalRange }),
+      value: sampleResultValue(testInput, parameter) ?? getBundlePreviewValue({ normal_range: parameter.normalRange }),
     }));
 
   return {
@@ -772,7 +781,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
             }
             return {
               ...p,
-              value: getCellReportPreviewValue(test, p) ?? value
+              value: sampleResultValue(test, p) ?? value
             };
           })
         }
@@ -793,7 +802,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
           test_id: component.id,
           parameters: filterUrineRoutineSampleParameters(component, componentParameters).map((parameter) => ({
             ...parameter,
-            value: getCellReportPreviewValue(component, parameter) ?? getBundlePreviewValue(parameter),
+            value: sampleResultValue(component, parameter) ?? getBundlePreviewValue(parameter),
           })),
         };
       }));

@@ -17,15 +17,29 @@ const profiles = [
 ];
 
 const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const stoolProfiles = [
-  {
-    names: ['stoolobt', 'stooloccultbloodtest', 'faecaloccultbloodtest', 'fecaloccultbloodtest',
-      'occultbloodstoolexamination', 'stooloccultblood', 'stooloccultbloodexamination'],
-    key: 'stool-occult-blood',
-    groups: [['Specimen and method', /^(specimen|testmethod|method|kit|collection)/],
-      ['Occult blood', /occultblood|^result|qualitycontrol/]],
-    note: 'A positive result does not identify the source of bleeding. An abnormal screening result requires appropriate clinical follow-up, commonly colonoscopy. A negative result does not exclude intermittent bleeding.',
+const stoolObt = {
+  names: ['stoolobt', 'stooloccultbloodtest', 'faecaloccultbloodtest', 'fecaloccultbloodtest',
+    'occultbloodstoolexamination', 'stooloccultblood', 'stooloccultbloodexamination', 'stoolexaminationoccultblood', 'occultbloodstool'],
+  key: 'stool-occult-blood',
+  parameterName: 'Fecal Occult Blood Result',
+  options: ['Negative', 'Positive'],
+  note: 'A positive result does not identify the source of bleeding. An abnormal screening result requires appropriate clinical follow-up, commonly colonoscopy. A negative result does not exclude intermittent bleeding.',
+  matches(test) {
+    return this.names.includes(normalize(test?.name))
+      || ['occult001', 'occultblood', 'stooloccultblood'].includes(normalize(test?.code));
   },
+  isResult(parameter) {
+    const name = normalize(parameter.parameter_name ?? parameter.parameterName);
+    return this.names.includes(name) || ['fecaloccultbloodresult', 'faecaloccultbloodresult', 'occultbloodresult',
+      'fecaloccultblood', 'faecaloccultblood', 'occultblood', 'obt', 'result'].includes(name);
+  },
+  result(parameters = []) {
+    // Keep the saved field name for both the older six-field OBT and OCCULT001.
+    return parameters.find(p => this.isResult(p));
+  },
+};
+
+const stoolProfiles = [
   {
     names: ['stoolobtre3days', 'stooloccultbloodroutineexamination3days'],
     key: 'stool-obt-re-three-days',
@@ -79,6 +93,7 @@ const smearProfiles = [
 ];
 
 function routineProfile(test) {
+  if (stoolObt.matches(test)) return stoolObt;
   const name = normalize(test?.name);
   return profiles.find(({ specimen }) => {
     const key = specimen.toLowerCase();
@@ -88,6 +103,10 @@ function routineProfile(test) {
 }
 
 function routineRows(profile, parameters) {
+  if (profile === stoolObt) {
+    const result = stoolObt.result(parameters) || { parameter_name: stoolObt.parameterName };
+    return [{ ...result, entryLabel: 'Result', entryOptions: stoolObt.options, entry_mode: 'manual', hideReference: true }];
+  }
   const remaining = new Set(parameters);
   const rows = [];
   if (profile.groups) {
@@ -116,4 +135,4 @@ function routineRows(profile, parameters) {
   return rows;
 }
 
-module.exports = { profiles, routineProfile, routineRows };
+module.exports = { profiles, routineProfile, routineRows, stoolObt };

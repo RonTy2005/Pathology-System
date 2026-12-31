@@ -126,6 +126,22 @@ test('ACTH uses the endocrine report format for both current and corrected catal
   }
 });
 
+test('MP identification prints the smear methodology without a sample or turnaround row', () => {
+  const render = name => buildReportHtml(sampleReport({
+    name, sample_type: 'Blood (2 ml)',
+    parameters: [{ parameter_name: 'Malaria Parasite Identification', value: 'Negative' }],
+  }));
+  for (const name of ['Malaria Parasite Identification', 'MP (Malaria Parasites) Thick & Thin']) {
+    const html = render(name);
+    const table = html.match(/<table class="results-table malaria-parasite-table">([\s\S]*?)<\/table>/)?.[1];
+    assert.match(table, />Methodology \(Thick and Thin Smear\)</);
+    assert.doesNotMatch(table, /Sample Type|Blood \(2 ml\)|TAT|Microscopy/);
+    assert.match(table, />No MP seen in smears examined</);
+    assert.match(html, /class="single-analyte-notes malaria-parasite-notes"/);
+  }
+  assert.doesNotMatch(render('MP (Malaria Parasites) Conce Method'), /Thick and Thin Smear/);
+});
+
 test('Serum Osmolality uses an osmolality-specific method and cautious interpretation', () => {
   const html = buildReportHtml(sampleReport({
     name: 'Serum Osmolality',
@@ -197,8 +213,8 @@ test('AFB reports print the manually entered sample type instead of the catalogu
   assert.doesNotMatch(html, /<td colspan="3">Sputum \/ Pus<\/td>/);
 });
 
-test('seven stool layouts keep entry order, custom fields and notes when a parameter is hidden', () => {
-  for (const name of ['Stool OBT', 'Occult Blood Stool Examination', 'Stool OBT + RE (3 Days)',
+test('multi-field stool layouts keep entry order, custom fields and notes when a parameter is hidden', () => {
+  for (const name of ['Stool OBT + RE (3 Days)',
     'Stool OPC', 'Stool RE + Red Sub + pH', 'Ova and Parasite Examination', 'Hanging Drop Preparation']) {
     const parameters = getFallbackReportParameters({ name }).map((p, i) => ({
       parameter_name: p.parameterName, value: 'Finding-' + i + '-value',
@@ -223,16 +239,41 @@ test('seven stool layouts keep entry order, custom fields and notes when a param
   }
 });
 
-test('Stool OBT presents method-aware occult-blood screening and follow-up context', () => {
-  const html = buildReportHtml(sampleReport({
-    name: 'Stool OBT',
-    sample_type: 'Stool',
-    parameters: [{ parameter_name: 'Fecal Occult Blood Result', value: 'Positive' }],
-  }));
-  assert.match(html, /data-report-content="stool-occult-blood"/);
-  assert.match(html, /STOOL OCCULT BLOOD TEST \(OBT\)/);
-  assert.match(html, /does not identify the source of bleeding/);
-  assert.match(html, /commonly colonoscopy/);
+test('standalone Stool OBT has one result choice and an interpretation, including on older catalogues', () => {
+  for (const [name, parameter_name, value] of [
+    ['Stool OBT', 'Fecal Occult Blood Result', 'Positive'],
+    ['Occult Blood Stool Examination', 'Stool Examination, Occult Blood', 'Negative'],
+    ['Faecal Occult Blood Test', 'Result', 'Positive'],
+  ]) {
+    assert.equal(getFallbackReportParameters({ name }).length, 1);
+    const result = { parameter_name, value, normal_range: 'Not detected / Negative' };
+    const test = { name, sample_type: 'Stool', parameters: [
+      { parameter_name: 'Specimen / Collection Details', value: 'Old specimen' }, result,
+      { parameter_name: 'Test Method / Kit, if recorded', value: 'Old method' },
+      { parameter_name: 'Laboratory Interpretation / Comments', value: 'Old comments' },
+      { parameter_name: 'Internal Quality Control, if recorded', include_in_report: 0 },
+    ] };
+    const entry = orderResultEntryParameters(test);
+    assert.equal(entry.length, 1);
+    assert.equal(entry[0].parameter_name, parameter_name);
+    assert.equal(entry[0].entryLabel, 'Result');
+    assert.deepEqual(entry[0].entryOptions, ['Negative', 'Positive']);
+    const body = () => extractMainContentMarkup(buildReportHtml(sampleReport(test))).split('<div class="test-title">')[1];
+    const html = body();
+    assert.match(html, /data-report-content="stool-occult-blood"/);
+    assert.match(html, /STOOL OCCULT BLOOD TEST \(OBT\)/);
+    assert.equal(html.match(/<tr>/g).length, 1);
+    assert.ok(html.includes('<td><strong>Result</strong></td><td>' + value + '</td>'));
+    assert.doesNotMatch(html, /Old specimen|Old method|Old comments|Quality Control|Not detected|Reference Value/);
+    assert.match(html, />Interpretation</);
+    assert.match(html, /does not identify the source of bleeding/);
+    result.value = '';
+    assert.match(body(), /<td>-<\/td>/);
+    result.value = value;
+    result.include_in_report = 0;
+    assert.doesNotMatch(body(), /<td>(Negative|Positive)<\/td>/);
+    assert.match(body(), />Interpretation</);
+  }
 });
 
 test('Immature Platelet Fraction (IPF) uses analyzer-aware platelet-production context', () => {
@@ -1593,7 +1634,7 @@ test('standard CBC uses the requested sections and preserves selected and histor
     { parameter_name: 'Monocytes', value: '2' },
     { parameter_name: 'Eosinophils', value: '4' },
     { parameter_name: 'PCV (Packed Cell Volume)', value: '31.8' },
-    { parameter_name: 'Platelet Count', value: '1.89' },
+    { parameter_name: 'Platelet Count', value: '189000' },
     { parameter_name: 'ESR, 1st hour (Westergren method)', value: '29', unit: 'mm/hr', normal_range: 'Lab ESR range' },
   ];
   const html = buildReportHtml(sampleReport({ name: 'CBC (Complete Blood Count)', parameters: params }));
@@ -1603,6 +1644,7 @@ test('standard CBC uses the requested sections and preserves selected and histor
   assert.ok(positions.every((position, index) => position >= 0 && (!index || position > positions[index - 1])), `CBC sections are not in the expected order: ${positions}`);
   assert.match(body, /Lab Hb range/);
   assert.match(body, /Lab ESR range/);
+  assert.match(body, />1\.89<\/span>/);
   assert.match(body, />29<\/span>/);
   const withoutEsr = buildReportHtml(sampleReport({ name: 'CBC (Complete Blood Count)', parameters: params.slice(0, -1) }));
   assert.doesNotMatch(withoutEsr, /<div class="cbc-investigation">1st hour \(Westergren method\)<\/div>/);
@@ -1672,8 +1714,9 @@ test('CBC with Absolute Count uses the compact one-page A4 layout without droppi
   assert.match(html, /\.cbc-absolute-count-report table\.cbc-absolute-count-table td/);
 });
 
-test('every CBC variant retains the concise MCH, MCHC and RDW investigation labels', () => {
+test('CBC variants print full names for MCV, MCH and MCHC with the saved values', () => {
   const indexParameters = [
+    { parameter_name: 'MCV (Mean Corpuscular Volume)', value: '90', unit: 'fL' },
     { parameter_name: 'MCH (Mean Corpuscular Haemoglobin)', value: '28', unit: 'pg' },
     { parameter_name: 'MCHC (Mean Corpuscular Hb. Concentration)', value: '33', unit: 'g/dL' },
     { parameter_name: 'RDW', value: '12.5', unit: '%' },
@@ -1684,10 +1727,42 @@ test('every CBC variant retains the concise MCH, MCHC and RDW investigation labe
     'Complete Blood Count (CBC) with ESR',
   ]) {
     const html = buildReportHtml(sampleReport({ name, sample_type: 'Whole Blood', parameters: indexParameters }));
-    assert.match(html, /<div class="cbc-investigation">MCH<\/div>/);
-    assert.match(html, /<div class="cbc-investigation">MCHC<\/div>/);
+    const rows = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g);
+    for (const [label, value] of [
+      ['Mean Corpuscular Volume (MCV)', '90'],
+      ['Mean Corpuscular Haemoglobin (MCH)', '28'],
+      ['Mean Corpuscular Haemoglobin Concentration (MCHC)', '33'],
+    ]) {
+      assert.ok(rows.some(row => row.includes(`<div class="cbc-investigation">${label}</div>`) && row.includes(`>${value}<`)), label);
+    }
     assert.match(html, /<div class="cbc-investigation">RDW<\/div>/);
   }
+});
+
+test('CBC variants display platelet counts and intervals in lakhs without changing stored results', () => {
+  const platelet = Object.freeze({ parameter_name: 'Platelet Count', value: '150000', unit: 'cumm', normal_range: '150000 - 410000', value_bold: 1 });
+  for (const name of ['CBC', 'CBC with ESR', 'CBC with Absolute Count']) {
+    const data = sampleReport({ name, parameters: [platelet, { parameter_name: 'Leukocytes', value: '7500', unit: 'cumm' }] });
+    const body = extractMainContentMarkup(buildReportHtml(data));
+    assert.match(body, /Platelet Count<\/div><\/td>\s*<td><span class="normal-val"><strong>1\.5<\/strong><\/span><\/td>\s*<td>1\.5 - 4\.1<\/td>\s*<td>lakh per cumm<\/td>/);
+    assert.match(body, />7500<\/span>/);
+    assert.equal(data.tests[0].parameters[0], platelet);
+  }
+});
+
+test('CBC platelet display preserves precision, custom references, flags and existing units', () => {
+  function row(fields, other = []) {
+    const parameters = [{ parameter_name: 'Platelets', unit: 'cumm', ...fields }, ...other];
+    return extractMainContentMarkup(buildReportHtml(sampleReport({ name: 'CBC with ESR', parameters })))
+      .match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g).find(r => /Platelet Count|Platelets/.test(r));
+  }
+  const low = row({ value: '1,49,999', normal_range: '150,000 – 450,000', reference_value_customized: 1, range_direction: 'low', auto_bold: 1 });
+  assert.match(low, /color:#1976d2;font-weight:700">1\.49999</);
+  assert.match(low, />1\.5 - 4\.5</);
+  assert.match(row({ value: '189000', normal_range: '', reference_value_customized: 1 }), />1\.89<.*<\/td>\s*<td><\/td>/);
+  assert.match(row({ value: '250000' }, [{ parameter_name: 'Monocytes', include_in_report: 0 }]), />2\.5<[\s\S]*>1\.5 - 4\.1<[\s\S]*>lakh per cumm</);
+  assert.match(row({ value: '1.89', unit: 'lakh/cumm', normal_range: '1.5 - 4.5' }), />1\.89<[\s\S]*>1\.5 - 4\.5<[\s\S]*>lakh\/cumm</);
+  assert.match(row({ value: '189', unit: '10^3/uL', normal_range: '150 - 450' }), />189<[\s\S]*>150 - 450<[\s\S]*>10\^3\/uL</);
 });
 
 test('HDL : LDL keeps both cholesterol values visible with an optional calculated ratio', () => {

@@ -2059,7 +2059,7 @@ function renderResultParameterField(parameter, savedResults = [], dateDefaults =
   return `
     ${parameter.cbcSection || parameter.routineSection ? `<div class="result-section-heading">${escapeResultFieldHtml(parameter.cbcSection || parameter.routineSection)}</div>` : ''}
     <div class="result-parameter ${isHeader ? "header-param" : ""}" ${attributes} ${parameter.hideUrineEntry ? 'hidden' : ''} style="${isHeader ? headerStyle : ""}">
-      <span>${escapeResultFieldHtml(parameter.entryLabel || parameter.semenField?.label || parameterName)}${isHeader ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
+      <span>${escapeResultFieldHtml(parameter.entryLabel || parameter.semenField?.label || parameterName)}${isHeader || parameter.hideReference ? "" : `<br /><small>${escapeResultFieldHtml(parameter.normal_range || "-")} ${escapeResultFieldHtml(parameter.unit || "")}</small>`}</span>
       ${isHeader ? "<span></span>" : (isLongText
         ? `<textarea placeholder="Enter result" class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" style="width: 100%; min-height: 60px;">${escapeResultFieldHtml(value)}</textarea>`
         : `<input ${options ? 'autocomplete="off" list="' + choiceId + '"' : ''} aria-label="${escapeResultFieldHtml(parameterName)}" ${isDate ? 'type="date"' : 'placeholder="Enter value"'} class="${shownBold ? 'result-value-bold' : ''}" data-saved-result-value="${escapeResultFieldHtml(value)}" data-value-bold="${valueBold}" data-saved-value-bold="${valueBold}" value="${escapeResultFieldHtml(value)}" />`)}

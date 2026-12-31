@@ -5,6 +5,7 @@ const { allowAnyPermission, allowPermissions, allowRoles, hasPermission } = requ
 const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES, VISIT_STATUS } = require("../config/constants");
 const { logAction } = require("../services/logService");
 const { buildReportHtml } = require("../utils/reportFormatter");
+const { stoolObt, routineProfile, routineRows } = require('../services/routineExaminations');
 const urineCulture = require("../../frontend/scripts/urineCulture");
 const { sputumAfbDays, sputumDates } = require("../config/sputumAfb");
 const { getCombinedRoutineParameters } = require("../services/combinedUrineService");
@@ -1820,7 +1821,8 @@ visitRouter.get(
       const testId = Number(req.params.testId);
       if (!Number.isInteger(testId) || testId <= 0) return res.status(400).json({ message: "A valid catalogue test is required" });
       const test = await get('SELECT name FROM tests WHERE id = ?', [testId]);
-      const routine = require('../services/routineExaminations').routineProfile(test);
+      const routine = routineProfile(test);
+      if (routine === stoolObt) return res.json({ suggestions: {} });
       if (!test || (!routine && !urineCulture.matchesCombined(test) && !['urinereroutineexamination', 'urinere', 'urineroutineexamination', 'routineurineexamination', 'urinalysis'].includes(normalizeParameterName(test.name)))) {
         return res.status(404).json({ message: 'Routine examination not found' });
       }
@@ -1909,7 +1911,7 @@ visitRouter.post(
       differentialJson = JSON.stringify({ text: differential.text, rows });
     }
     const visitTest = await get(
-      `SELECT vt.*, COALESCE(vt.custom_test_name, t.name) AS name, t.category, t.code, COALESCE(vt.custom_test_price, t.price) AS price, vt.external_lab_name
+      `SELECT vt.*, COALESCE(vt.custom_test_name, t.name) AS name, t.category, t.code, t.report_body, COALESCE(vt.custom_test_price, t.price) AS price, vt.external_lab_name
       FROM visit_tests vt
       LEFT JOIN tests t ON t.id = vt.test_id
       WHERE vt.id = ? AND vt.visit_id = ?
@@ -1940,9 +1942,10 @@ visitRouter.post(
     // A client that has not updated yet does not send the inclusion field.
     // Keep the saved choice when that client edits a result.
     const combined = urineCulture.matchesCombined(visitTest) && !visitTest.is_outside;
-    const priorResults = await all(`SELECT parameter_name, include_in_report, value_bold${combined ? ', unit, normal_range, reference_value_customized' : ''} FROM results WHERE visit_test_id = ?`, [visitTestId]);
+    const simpleObt = stoolObt.matches(visitTest) && !visitTest.is_outside && !String(visitTest.report_body || '').trim();
+    const priorResults = await all(`SELECT parameter_name, include_in_report, value_bold${simpleObt ? ', value' : ''}${combined ? ', unit, normal_range, reference_value_customized' : ''} FROM results WHERE visit_test_id = ?`, [visitTestId]);
     const priorInclusion = new Map(priorResults.map(row => [normalizeParameterName(row.parameter_name), row]));
-    const submittedParameters = parameters.map(parameter => {
+    let submittedParameters = parameters.map(parameter => {
       const saved = priorInclusion.get(normalizeParameterName(parameter.parameter_name));
       if (!saved) return parameter;
       return {
@@ -1962,9 +1965,20 @@ visitRouter.post(
     if (combined && !priorResults.length && !cultureFormat) {
       return res.status(400).json({ message: "Choose Growth or No growth for the combined Urine RE/CS report." });
     }
-    const schema = cultureFormat ? culture.schema(cultureFormat, submittedParameters) : catalogParameters;
+    const schema = simpleObt ? routineRows(stoolObt, catalogParameters)
+      : cultureFormat ? culture.schema(cultureFormat, submittedParameters) : catalogParameters;
     if (combined && cultureFormat) {
       schema.unshift(...await getCombinedRoutineParameters(priorResults));
+    }
+    if (simpleObt) {
+      const result = stoolObt.result(submittedParameters);
+      if (!result) return res.status(400).json({ message: 'Reopen Stool OBT to enter its result.' });
+      const value = String(result.value ?? '').trim();
+      const choice = stoolObt.options.find(option => option.toLowerCase() === value.toLowerCase());
+      if (value && !choice && value !== stoolObt.result(priorResults)?.value) {
+        return res.status(400).json({ message: 'Choose Negative or Positive for Stool OBT.' });
+      }
+      submittedParameters = [{ ...result, parameter_name: schema[0].parameter_name, value: choice || value }];
     }
     const resolvedParameters = applyCalculatedParameters(schema, submittedParameters);
     if (cultureFormat) {
@@ -1990,7 +2004,14 @@ visitRouter.post(
     const saved = await transaction(async () => {
     report = await get("SELECT id, finalized FROM reports WHERE visit_id = ?", [req.params.id]);
     if (report?.finalized && !hasAccessControl(req.user, ACCESS_CONTROLS.MULTIPLE_REPORT_EDIT)) return false;
-    await run("DELETE FROM results WHERE visit_test_id = ?", [visitTestId]);
+    if (simpleObt) {
+      // Replacing the single result must not erase notes saved by an older app.
+      const prior = stoolObt.result(priorResults);
+      await run('DELETE FROM results WHERE visit_test_id = ? AND parameter_name IN (?, ?)',
+        [visitTestId, schema[0].parameter_name, prior?.parameter_name ?? null]);
+    } else {
+      await run("DELETE FROM results WHERE visit_test_id = ?", [visitTestId]);
+    }
 
     for (const parameter of resolvedParameters) {
       await run(

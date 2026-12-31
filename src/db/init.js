@@ -9425,17 +9425,14 @@ async function ensureCrpTestConfiguration() {
 }
 
 async function ensureTyphidotTestConfiguration() {
-  await ensureSingleParameterTestConfiguration({
+  await ensureReportTableTestConfiguration({
     names: ["Typhi Dot IgG & IgM", "Typhidot Test", "Typhidot", "Typhidot IgG"],
     createName: "Typhidot",
     createCode: "TYPHIDOT",
     category: "Serology",
     sampleType: "Serum",
     turnaroundHours: 8,
-    parameterName: "TYPHIDOT / SALMONELLA TYPHI, IgG",
-    parameterAliases: ["Typhidot", "Typhi Dot", "Typhi Dot IgG & IgM", "Salmonella typhi"],
-    unit: "Result",
-    normalRange: "Non-Reactive",
+    parameters: require('../services/typhidot').fields,
   });
 }
 
@@ -10707,6 +10704,22 @@ async function ensureUltrasoundCatalogueTests() {
        VALUES (?, ?, ?, ?, 0, ?, 1, ?)`,
       [study.name, study.code, "Radiology", "Imaging", 24, buildNow()]
     );
+  }
+}
+
+async function addEcgAndXrayTests() {
+  const normalize = value => value.toLowerCase().replace(/[- ]/g, '');
+  for (const [name, code, category, sample, alias] of [
+    ['ECG (Electrocardiogram)', 'ECG', 'Cardiology', 'ECG', 'electrocardiogram'],
+    ['X-Ray', 'XRAY', 'X-Ray', 'Imaging', 'digitalxray'],
+  ]) {
+    await run(`INSERT INTO tests (name, code, category, sample_type, price, turnaround_hours, active, created_at)
+      SELECT ?, ?, ?, ?, 0, 24, 1, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM tests
+        WHERE LOWER(REPLACE(REPLACE(code, '-', ''), ' ', '')) = ?
+           OR LOWER(REPLACE(REPLACE(name, '-', ''), ' ', '')) IN (?, ?, ?)
+      )`, [name, code, category, sample, buildNow(), normalize(code), normalize(code), alias, normalize(name)]);
   }
 }
 
@@ -14260,12 +14273,15 @@ async function initializeDatabase() {
     await applyOneTimeMigration("blood-result-entry-permission-v1", grantLegacyBloodResultEntryPermission);
   }
   await applyOneTimeMigration('standard-cbc-esr-entry-v1', addStandardCbcEsrEntry);
+  await applyOneTimeMigration('ecg-xray-catalogue-v1', addEcgAndXrayTests);
   await applyOneTimeMigration('daily-sputum-afb-v1', addDailySputumAfbTests);
   await applyOneTimeMigration('sputum-culture-tests-v1', addSputumCultureTests);
   await applyOneTimeMigration('semen-timed-motility-v1', () =>
     require('../services/semenAnalysis').upgrade({ all, run, transaction }));
   await applyOneTimeMigration('mantoux-single-format-v1', () =>
     require('../services/mantoux').upgrade({ all, run, transaction }));
+  await applyOneTimeMigration('typhidot-optional-details-v2', () =>
+    require('../services/typhidot').upgrade({ all, run, transaction }));
   await applyOneTimeMigration('stool-pus-routine-v1', async () => {
     const { profiles, routineProfile } = require('../services/routineExaminations');
     const tests = await all('SELECT name, code FROM tests');
