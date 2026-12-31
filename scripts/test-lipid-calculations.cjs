@@ -60,7 +60,7 @@ test('result entry recalculates in the browser and flags initially unsaved calcu
     return { input, listeners, dataset: { parameterName: name, unit: 'mg/dL', entryMode: formula ? 'calculated' : 'manual', calculationFormula: formula, calculationPrecision: '2', boldLower: '', boldUpper: '' }, querySelector: selector => selector.startsWith('input') ? input : null };
   }
   const rows = [row('Total Cholesterol', '200'), row('Triglycerides', '150'), row('HDL Cholesterol', '50'), row('LDL Cholesterol', '', FORMULAS.LDL), row('VLDL Cholesterol', '', FORMULAS.VLDL), row('Non-HDL Cholesterol', '', FORMULAS.NON_HDL)];
-  context.attachParameterCalculations({ querySelectorAll: () => rows });
+  context.attachParameterCalculations({ querySelectorAll: selector => selector === '[data-parameter-row]' ? rows : [] });
   assert.equal(rows[3].input.value, '120.00');
   assert.equal(rows[3].input.dataset.calculationPending, 'true');
   rows[1].input.value = '400'; rows[1].listeners.input();

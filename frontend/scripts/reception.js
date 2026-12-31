@@ -2711,13 +2711,14 @@ async function loadResultsVisit(visitId) {
 
 async function saveResultsForm(form) {
   validateCultureEntry(form);
+  validateWidalEntry(form);
   const visitId = form.dataset.visitId || activeResultsVisitId;
   const snapshot = resultFormSnapshot(form);
   const payload = {
     visitTestId: Number(form.dataset.visitTestId),
     ...reportAdditionPayload(form),
     parameters: Array.from(form.querySelectorAll("[data-parameter-row]")).map((row) => {
-      const input = row.querySelector("input:not([type=checkbox]), textarea");
+      const input = row.querySelector("input:not([type=checkbox]), textarea, [data-widal-choice]");
       return {
         parameter_name: row.dataset.parameterName,
         value: input ? input.value : "",
@@ -2740,7 +2741,7 @@ async function saveResultsForm(form) {
   form.querySelectorAll('[data-parameter-row]').forEach((row, index) => {
     const box = row.querySelector('[data-include-in-report]');
     if (box) box.dataset.savedChecked = String(payload.parameters[index]?.include_in_report !== false);
-    const input = row.querySelector('input:not([type=checkbox]), textarea');
+    const input = row.querySelector('input:not([type=checkbox]), textarea, [data-widal-choice]');
     if (input) { input.dataset.savedResultValue = payload.parameters[index]?.value || ''; if (input.value === input.dataset.savedResultValue) input.dataset.calculationPending = 'false'; }
   });
   if (resultFormSnapshot(form) === snapshot) markResultFormKeyboardSaved(form);
@@ -2841,7 +2842,7 @@ resultsSaveAllBtn.addEventListener("click", async () => {
       const visitTestId = Number(form.dataset.visitTestId);
       const parameters = Array.from(form.querySelectorAll("[data-parameter-row]")).map((row) => ({
         parameter_name: row.dataset.parameterName,
-        value: row.querySelector("input:not([type=checkbox]), textarea")?.value || "",
+        value: row.querySelector("input:not([type=checkbox]), textarea, [data-widal-choice]")?.value || "",
         unit: row.dataset.unit,
         normal_range: row.dataset.range,
       }));

@@ -7,6 +7,7 @@ const { getPublicPortalAvailability } = require("../services/publicPortalAvailab
 const { buildReportHtml } = require("../utils/reportFormatter");
 const { filterUrineRoutineSampleParameters } = require('../utils/urineRoutinePreview');
 const { prepareCulturePreviewTests } = require('../services/combinedUrineService');
+const widal = require('../services/widal');
 const { buildBillHtml } = require("../utils/billFormatter");
 const { buildImagingTextReportHtml } = require("../utils/imagingTextReportFormatter");
 const {
@@ -262,7 +263,7 @@ patientPortalRouter.get("/sample/test/:testId/report", async (req, res, next) =>
         specialization: "General Physician",
       },
       associate: null,
-      tests: await prepareCulturePreviewTests(previewTests),
+      tests: await prepareCulturePreviewTests(previewTests.map(widal.preview)),
       businessName: businessSettings.businessName,
       facilityType: businessSettings.facilityType,
       address: businessSettings.address,

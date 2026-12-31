@@ -8,6 +8,7 @@ const { buildReportHtml } = require("../utils/reportFormatter");
 const { joinAdditionNotes } = require("../utils/reportAdditionalText");
 const { stoolObt, routineProfile, routineRows } = require('../services/routineExaminations');
 const urinePregnancy = require('../services/urinePregnancy');
+const widal = require('../services/widal');
 const urineCulture = require("../../frontend/scripts/urineCulture");
 const { sputumAfbDays, sputumDates } = require("../config/sputumAfb");
 const { getCombinedRoutineParameters } = require("../services/combinedUrineService");
@@ -2007,7 +2008,18 @@ visitRouter.post(
     if (combined && !priorResults.length && !cultureFormat) {
       return res.status(400).json({ message: "Choose Growth or No growth for the combined Urine RE/CS report." });
     }
-    const schema = simpleObt ? routineRows(stoolObt, catalogParameters)
+    const widalSlide = widal.standard(visitTest);
+    const widalGrid = widalSlide && widal.hasGrid(submittedParameters);
+    if (widalSlide && priorResults.length && widal.hasGrid(priorResults) !== widalGrid) {
+      return res.status(400).json({ message: 'Reopen this Widal result before editing. Its saved format is different.' });
+    }
+    if (widalGrid) {
+      const parsed = widal.parseGrid(submittedParameters, priorResults);
+      if (parsed.error) return res.status(400).json({ message: parsed.error });
+      submittedParameters = parsed.parameters;
+    }
+    const schema = widalGrid ? widal.fields
+      : simpleObt ? routineRows(stoolObt, catalogParameters)
       : simplePregnancy ? urinePregnancy.entryRows(visitTest, catalogParameters)
       : cultureFormat ? culture.schema(cultureFormat, submittedParameters)
       : catalogParameters;

@@ -1411,6 +1411,28 @@ html.patient-management-embed #patient-management {
 .app-shell .semen-grid .result-parameter { grid-template-columns:18px minmax(0,1fr); gap:4px; min-width:0; }
 .semen-grid .result-parameter > span { display:none; }
 .semen-grid input:not([type=checkbox]) { width:100%; min-width:0; padding:8px; }
+.widal-entry { min-width: 0; overflow-x: auto; }
+.app-shell .widal-entry table { width: 100%; min-width: 665px; table-layout: fixed; overflow: visible; }
+.app-shell .widal-entry th, .app-shell .widal-entry td { padding: 9px 4px; text-align: center; }
+.app-shell .widal-entry th { font-size: 13px; letter-spacing: normal; text-transform: none; }
+.app-shell .widal-entry th:first-child {
+  position: sticky;
+  left: 0;
+  width: 130px;
+  text-align: left;
+  padding-left: 10px;
+  border-right: 1px solid var(--line);
+}
+.app-shell .widal-entry tbody th { font-weight: 600; }
+.app-shell .widal-entry th:last-child { width: 93px; }
+.widal-input { display: flex; align-items: center; gap: 3px; }
+.app-shell .widal-input [data-value-bold] { min-width: 0; padding: 8px 3px; font-size: 13px; border-radius: 6px; }
+.app-shell .widal-input .widal-positive { color: #853709; background: #fff2df; border-color: #db9a4f; font-weight: bold; }
+.widal-input .result-value-bold { font-weight: bold; }
+.app-shell .widal-review { display: flex; align-items: center; gap: 8px; font-size: .87rem; }
+.app-shell .widal-input input[type=checkbox], .app-shell .widal-review input {
+  width: 15px; height: 15px; flex: none; order: -1; margin: 0; accent-color: #087f73;
+}
 .app-shell .semen-unit { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
 .semen-unit select { width:auto; }
 .result-parameter[hidden] { display: none !important; }

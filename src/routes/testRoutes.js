@@ -14,6 +14,7 @@ const { filterUrineRoutineSampleParameters } = require('../utils/urineRoutinePre
 const { prepareCulturePreviewTests } = require('../services/combinedUrineService');
 const { getCellReportPreviewValue } = require("../services/cellReportService");
 const typhidot = require('../services/typhidot');
+const widal = require('../services/widal');
 const { stoolObt } = require('../services/routineExaminations');
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
@@ -144,13 +145,13 @@ function getFormatterReportDescription(test) {
       patient: { id: "CATALOGUE-PREVIEW", name: "Catalogue preview", age: "", gender: "" },
       visit: { bill_no: "CATALOGUE-PREVIEW", created_at: new Date().toISOString() },
       report: { report_no: "CATALOGUE-PREVIEW", finalized_at: new Date().toISOString() },
-      tests: [{
+      tests: [widal.preview({
         ...test,
         parameters: filterUrineRoutineSampleParameters(test, test.parameters || []).map((parameter) => ({
           ...parameter,
           value: sampleResultValue(test, parameter) ?? getBundlePreviewValue(parameter),
         })),
-      }],
+      })],
       isPreview: true,
       embeddedPreview: true,
     });
@@ -258,7 +259,7 @@ testRouter.post(
           specialization: "General Physician",
         },
         associate: null,
-        tests: await prepareCulturePreviewTests([test]),
+        tests: await prepareCulturePreviewTests([widal.preview(test)]),
       };
 
       res.type("html");
@@ -821,7 +822,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
         ? true
         : businessSettings.defaultReportIncludesLetterhead;
     if (!String(test.report_body || '').trim()) {
-      mockReportData.tests = await prepareCulturePreviewTests(mockReportData.tests);
+      mockReportData.tests = await prepareCulturePreviewTests(mockReportData.tests.map(widal.preview));
     }
     const previewData = {
       ...mockReportData,
@@ -900,7 +901,7 @@ testRouter.get("/", async (req, res, next) => {
       ORDER BY t.name ASC
       `,
       [Number(req.query.resultEntry === '1' && (require('../services/mantoux').matches({ name: searchText })
-        || urinePregnancy.isUrinePregnancyTest({ name: searchText }))),
+        || urinePregnancy.isUrinePregnancyTest({ name: searchText }) || widal.matches({ name: searchText }))),
         searchText, query, query, query, searchText.toLowerCase(), Number(isSemenSearch(searchText)),
         Number(isUrinePregnancySearch(searchText)), Number(isAnaSearch(searchText)), searchText.toLowerCase()]
     );

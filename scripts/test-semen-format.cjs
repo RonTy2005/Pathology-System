@@ -39,8 +39,17 @@ test('Semen analysis sample, timed results and litre presentation', async () => 
     }
     const fields = tests.find(t => t.id === panel.id).parameters;
     assert.equal(fields.filter(p => p.semenField?.time).length, 10);
+    const checkInterpretation = (html, tableClass) => {
+      const table = html.indexOf(`class="results-table ${tableClass}"`);
+      const end = html.indexOf('</table>', table);
+      const note = html.indexOf('class="report-template-notes semen-analysis-notes"');
+      assert.ok(table >= 0 && end > table && note > end && note < html.indexOf('****End of Report****'));
+      assert.equal(html.match(/Results can vary between samples/g)?.length, 1);
+      assert.match(html.slice(note, html.indexOf('</p>', note)), />Interpretation<.*movement \(motility\).*repeat test/s);
+    };
     const check = html => {
       assert.ok(html.includes('data-report-content="semen-timed"'));
+      checkInterpretation(html, 'semen-timed');
       const body = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       assert.ok(body.includes('Abnormal cells') && body.includes('Non-motile (%)'), body.slice(-900));
       return body;
@@ -67,6 +76,8 @@ test('Semen analysis sample, timed results and litre presentation', async () => 
     const count = bundle.tests[0].parameters.find(p => p.parameter_name === 'Total Sperm Concentration');
     assert.equal(count.value, '82.5');
     const body = check(buildReportHtml(bundle));
+    const legacy = buildReportHtml({ ...bundle, tests: [{ ...bundle.tests[0], parameters: [count] }] });
+    checkInterpretation(legacy, 'semen-analysis-table');
     assert.ok(body.includes('82,500 million/L (60,000 - 120,000)'), body.slice(-900));
     assert.ok(body.includes('30 min 71 29') && body.includes('6 hours 0') && body.includes('Grade A 39'));
     await initializeDatabase();

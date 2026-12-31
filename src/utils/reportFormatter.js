@@ -6,6 +6,7 @@ const urinePregnancy = require('../services/urinePregnancy');
 const { isUrinePregnancyTest } = urinePregnancy;
 const { isAnfQualitativeTest } = require('../../frontend/scripts/catalogueSearch');
 const semen = require('../services/semenAnalysis');
+const widal = require('../services/widal');
 const { sputumAfbDays, dailyFields, sputumDates } = require("../config/sputumAfb");
 const { differentialContent, appendAdditionalReportText, combinedAdditionBlocks } = require("./reportAdditionalText");
 const { buildQrCodeDataUrl } = require("./qrCode");
@@ -1470,9 +1471,7 @@ function isRastTest(test) {
 }
 
 function isWidalTest(test) {
-  const name = normalizeParameterName(test?.name);
-  const code = normalizeParameterName(test?.code);
-  return code === "wid5948" || code === "widalslide" || name.includes("widalslide") || name === "widaltest";
+  return widal.matches(test);
 }
 
 function isCrpTest(test) {
@@ -1716,6 +1715,7 @@ function isHbdhTest(test) {
 
 function usesScreeningTable(test) {
   return isHivIAndIiTest(test)
+    || (widal.standard(test) && widal.hasGrid(test.parameters))
     || (isUrinePregnancyTest(test) && !String(test?.report_body || '').trim())
     || (typhidot.matches(test) && !String(test?.report_body || '').trim())
     || (isHcvRapidScreeningTest(test) && !isHcvTotalAntibodyTest(test) && !isHepatitisCRnaPcrQuantitativeTest(test))
@@ -8727,6 +8727,7 @@ function lftReportFields(lftWithGgt) {
 
 // Keep the original parameter objects, including calculation settings and lab ranges.
 function orderResultEntryParameters(test) {
+  if (widal.standard(test)) return widal.fields;
   if (isAnfQualitativeTest(test) && !String(test.report_body || '').trim() && test.parameters?.length === 1) {
     return [{ ...test.parameters[0], entryLabel: "ANA / ANF, Qualitative", entryOptions: ["Negative", "Positive", "Equivocal"] }];
   }
@@ -12620,7 +12621,33 @@ function getWidalStatus(value) {
   return null;
 }
 
+function buildWidalGrid(parameters) {
+  const byName = new Map(parameters.map(p => [p.parameter_name, p]));
+  const rows = widal.antigens.map(([, label]) => {
+    const cells = widal.fields.filter(field => field.widalRow === label).map(field => byName.get(field.parameter_name));
+    const included = cell => cell?.include_in_report !== 0 && cell?.include_in_report !== false;
+    if (!cells.some(included)) return '';
+    return `<tr><th scope="row">${escapeHtml(label)}</th>${cells.map(cell => {
+      const value = included(cell) ? escapeHtml(cell?.value ?? '') : '';
+      return `<td>${value && (cell.value_bold || value === 'Positive') ? '<strong>' + value + '</strong>' : value}</td>`;
+    }).join('')}</tr>`;
+  });
+  return `<table class="results-table widal-grid">
+    <thead><tr><th scope="col">Dilution method</th>${widal.columns.map(column => `<th scope="col">${column}</th>`).join('')}</tr></thead>
+    <tbody>${rows.join('')}</tbody></table>`;
+}
+
 function buildWidalReportBody(test) {
+  const grid = widal.standard(test) && (!test.parameters?.length || widal.hasGrid(test.parameters));
+  const results = grid ? buildWidalGrid(test.parameters || []) : buildLegacyWidalTable(test);
+  return `${results}
+    <div class="single-analyte-heading">Interpretation:</div>
+    <table class="infectious-interpretation-table widal-interpretation-table"><thead><tr><th>Result</th><th>Remarks</th></tr></thead><tbody><tr><td><strong>${grid ? 'Positive' : 'Reactive'}</strong></td><td>Indicates detectable agglutinating antibodies against the reported Salmonella antigen.</td></tr><tr><td><strong>${grid ? 'Negative' : 'Non-Reactive'}</strong></td><td>Indicates no detectable agglutination at the tested dilution.</td></tr></tbody></table>
+    <div class="single-analyte-notes infectious-notes"><div class="report-note-heading">Note:</div><ol><li>Rising titres in paired sera can be more informative than a single result.</li><li>Interpret results with symptoms, disease prevalence, vaccination history, and other microbiology findings.</li></ol><div class="report-note-heading">Comments:</div><p>Widal slide agglutination is a supportive serologic test and should not be used alone to diagnose enteric fever. Where clinically indicated, confirmatory culture or locally recommended testing should be considered.</p></div>
+  `;
+}
+
+function buildLegacyWidalTable(test) {
   const definitions = [
     ["Salmonella typhi O (TO)", ["Salmonella typhi O (TO)", "S. typhi O", "TO"], "> 1:80"],
     ["Salmonella typhi H (TH)", ["Salmonella typhi H (TH)", "S. typhi H", "TH"], "> 1:160"],
@@ -12640,9 +12667,6 @@ function buildWidalReportBody(test) {
     <table class="results-table widal-table"><thead><tr><th style="width:34%">Investigation</th><th style="width:27%">Result</th><th style="width:25%">Reference Value</th><th style="width:14%">Unit</th></tr></thead><tbody>
       <tr class="single-analyte-sample-row"><td><strong>Sample Type</strong></td><td>Serum</td><td colspan="2"><strong>TAT :</strong> 8 hrs (Normal: 8 - 12 hrs)</td></tr>${rows}
     </tbody></table>
-    <div class="single-analyte-heading">Interpretation:</div>
-    <table class="infectious-interpretation-table widal-interpretation-table"><thead><tr><th>Result</th><th>Remarks</th></tr></thead><tbody><tr><td><strong>Reactive</strong></td><td>Indicates detectable agglutinating antibodies against the reported Salmonella antigen.</td></tr><tr><td><strong>Non-Reactive</strong></td><td>Indicates no detectable agglutination at the tested dilution.</td></tr></tbody></table>
-    <div class="single-analyte-notes infectious-notes"><div class="report-note-heading">Note:</div><ol><li>Rising titres in paired sera can be more informative than a single result.</li><li>Interpret results with symptoms, disease prevalence, vaccination history, and other microbiology findings.</li></ol><div class="report-note-heading">Comments:</div><p>Widal slide agglutination is a supportive serologic test and should not be used alone to diagnose enteric fever. Where clinically indicated, confirmatory culture or locally recommended testing should be considered.</p></div>
   `;
 }
 
@@ -13081,6 +13105,12 @@ function usesTimedSemenLayout(test) {
     && semen.ordered(test.parameters || []).some(p => p.semenField?.time);
 }
 
+const semenAnalysisNotes = `<div class="report-template-notes semen-analysis-notes">
+  <div class="report-note-heading">Interpretation</div>
+  <p>Doctors consider sperm count, movement (motility) and shape (morphology) together when assessing fertility.
+  Results can vary between samples, so your doctor may recommend a repeat test.</p>
+</div>`;
+
 function buildTimedSemenReport(test) {
   const rows = semen.ordered(test.parameters || []).filter(p => p.include_in_report !== false && p.include_in_report !== 0);
   const text = p => String(p?.value ?? '').trim();
@@ -13108,6 +13138,7 @@ function buildTimedSemenReport(test) {
   return `<div data-report-content="semen-timed">
     <table class="results-table semen-details"><tbody>${details.join('')}</tbody></table>
     ${timed ? `<table class="results-table semen-timed"><thead><tr><th>Time</th><th>Motile (%)</th><th>Non-motile (%)</th></tr></thead><tbody>${timed}</tbody></table>` : ''}
+    ${semenAnalysisNotes}
   </div>`;
 }
 
@@ -13170,7 +13201,8 @@ function buildSemenAnalysisReportBody(test) {
     return `<tr class="semen-section"><td colspan="4">${escapeHtml(section.heading)}</td></tr>${rows}`;
   }).join("");
 
-  return `<table class="results-table semen-analysis-table"><thead><tr><th style="width: 37%">Investigation</th><th style="width: 27%">Result</th><th style="width: 24%">Reference Value</th><th style="width: 12%">Unit</th></tr></thead><tbody>${body}</tbody></table>`;
+  return `<table class="results-table semen-analysis-table"><thead><tr><th style="width: 37%">Investigation</th><th style="width: 27%">Result</th><th style="width: 24%">Reference Value</th><th style="width: 12%">Unit</th></tr></thead><tbody>${body}</tbody></table>
+    ${semenAnalysisNotes}`;
 }
 
 function getUrineCotinineStatus(value) {
@@ -22379,7 +22411,7 @@ function buildSelectedParameterReportBody(tests) {
 // inside result rows so identical words in notes or the patient header cannot
 // be changed. Prefer the parameter label when values are repeated.
 function applyManualResultBold(html, tests) {
-  if (html.includes('data-report-content="semen-timed"')) return html;
+  if (html.includes('data-report-content="semen-timed"') || html.includes('class="results-table widal-grid"')) return html;
   const parameters = (tests || []).flatMap(test => test.parameters || [])
     .filter(p => p.include_in_report !== 0 && p.include_in_report !== false && String(p.value ?? '').trim());
   if (!parameters.some(p => p.value_bold === 1 || p.value_bold === true || p.auto_bold === 1 || p.auto_bold === true || ['low', 'high', 'normal'].includes(p.range_direction))) return html;
@@ -23678,7 +23710,7 @@ function buildReportHtml(reportData) {
         table.semen-details .semen-gap > * { padding-top: 14px; }
         table.semen-timed th, table.semen-timed td { text-align: center; padding: 8px; border: 1px solid #555; }
         table.semen-timed tbody th { font-weight: normal; background: none; text-align: left; padding-left: 16px; }
-        table.semen-timed { break-inside: avoid; }
+        table.semen-timed { break-inside: avoid; margin-bottom: 10px; }
         table.urine-routine-table { width: 62%; margin: 4px auto 6px; border-collapse: collapse; font-family: inherit; }
         table.urine-routine-table td { padding: 0 3px; font-size: 13px; line-height: 1.1; vertical-align: top; overflow-wrap: anywhere; }
         .urine-routine-table td:first-child { width: 48%; }
@@ -23718,6 +23750,8 @@ function buildReportHtml(reportData) {
         .hs-crp-interpretation-table { width: 72%; }
         .hs-crp-interpretation-table th { text-transform: uppercase; }
         .semen-analysis-table { margin-bottom: 4px; }
+        .semen-analysis-notes { break-inside: avoid; }
+        table.semen-details ~ .semen-analysis-notes { width: 88%; margin: 5px auto; }
         .semen-analysis-table th { font-size: 10.5px !important; line-height: 1.05; padding: 3px 4px !important; }
         .semen-analysis-table td { font-size: 10px !important; line-height: 1.04; padding: 2px 4px !important; }
         .semen-analysis-table .semen-section td { font-weight: bold; text-transform: uppercase; padding-top: 5px !important; padding-bottom: 2px !important; }
@@ -24209,6 +24243,10 @@ function buildReportHtml(reportData) {
         .hepatitis-b-profile-interpretation-table th:first-child, .hepatitis-b-profile-interpretation-table td:first-child { width: 33%; text-align: left; }
         .hbv-profile-marker { font-weight: bold; }
         .typhidot-results { table-layout: fixed; }
+        table.widal-grid { table-layout: fixed; break-inside: avoid; margin: 12px 0 16px; }
+        table.widal-grid :is(th, td) { padding: 9px 4px; border: 1px solid #555; text-align: center; vertical-align: middle; overflow-wrap: anywhere; }
+        table.widal-grid th:first-child { width: 32%; text-align: left; padding-left: 8px; }
+        table.widal-grid tbody th { font-size: 14px; font-weight: normal; }
         .typhidot-results th, .typhidot-results td { text-align: center; text-transform: none; overflow-wrap: anywhere; }
         .mantoux-result-table { width: 74%; margin-top: 18px; margin-bottom: 28px; }
         .mantoux-result-table th { width: 35%; text-transform: none; }

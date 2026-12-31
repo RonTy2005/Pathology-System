@@ -171,7 +171,7 @@ function armNextReportEntry(container) {
     container.dataset.nextReportEntryBound = 'true';
     container.addEventListener('keydown', event => {
       if (event.target !== container || event.key !== 'Enter' || event.repeat || event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
-      const field = Array.from(container.querySelectorAll('[data-culture-format], [data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea'))
+      const field = Array.from(container.querySelectorAll('[data-culture-format], [data-widal-choice], [data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea'))
         .find(input => !input.disabled && !input.readOnly && input.getClientRects().length);
       if (!field) return;
       event.preventDefault();
@@ -1961,6 +1961,7 @@ function attachAdditionBlock(holder, suggestions) {
 async function savePendingResultAdditionalText(container, saveForm, visitId = null, includeResults = false) {
   for (const form of container.querySelectorAll("[data-result-form]")) {
     if (visitId != null && String(form.dataset.visitId) !== String(visitId)) continue;
+    if (includeResults) validateWidalEntry(form);
     const inclusionChanged = Array.from(form.querySelectorAll('[data-include-in-report]:not(:disabled)')).some(box => String(box.checked) !== box.dataset.savedChecked);
     const boldChanged = Array.from(form.querySelectorAll('[data-value-bold]:not(:disabled)')).some(field => field.dataset.valueBold !== field.dataset.savedValueBold);
     const snapshot = resultFormSnapshot(form);
@@ -2043,9 +2044,53 @@ function prepareResultEntryParameters(test, savedResults = []) {
   return ordered;
 }
 
+function validateWidalEntry(form) {
+  const review = form.querySelector('[data-widal-review]:not(:disabled)');
+  if (review && !review.checked) {
+    review.focus();
+    throw new Error('Review the Widal results and tick the box below the table before saving.');
+  }
+}
+
+function renderWidalEntry(parameters, saved = [], disabled = false) {
+  const esc = escapeResultFieldHtml;
+  const results = new Map(saved.map(p => [p.parameter_name, p]));
+  if (saved.length && !parameters.some(p => results.has(p.parameter_name))) {
+    // A single historical titre does not specify any of the four individual results.
+    return saved.map(p => renderResultParameterField(p, saved)).join('');
+  }
+  const fresh = !saved.length && !disabled;
+  const columns = [...new Set(parameters.map(p => p.widalColumn))];
+  const rows = [...new Set(parameters.map(p => p.widalRow))];
+  const cell = p => {
+    const previous = results.get(p.parameter_name);
+    const titre = p.widalColumn === 'Titre';
+    const value = previous?.value ?? (fresh && !titre ? 'Negative' : '');
+    const bold = Boolean(previous?.value_bold);
+    const included = ![0, false].includes(previous?.include_in_report);
+    const label = esc(p.widalRow + ' ' + p.widalColumn);
+    const attributes = `aria-label="${label}" data-value-bold="${bold}" data-saved-value-bold="${bold}" ${disabled ? 'disabled' : ''}`;
+    const input = titre
+      ? `<input type="text" autocomplete="off" placeholder="Titre" value="${esc(value)}" ${attributes}>`
+      : `<select data-widal-choice ${attributes}>${['', 'Negative', 'Positive'].map(option =>
+          `<option value="${option}" ${value === option ? 'selected' : ''}>${option || '—'}</option>`).join('')}</select>`;
+    return `<td data-parameter-row data-parameter-name="${esc(p.parameter_name)}" data-entry-mode="manual" data-bold-lower="" data-bold-upper="">
+      <div class="widal-input">${input}
+        <input type="checkbox" class="result-include-checkbox" data-include-in-report data-saved-checked="${included}"
+          aria-label="Include ${label} in report" title="Include in report" ${included ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+      </div></td>`;
+  };
+  return `<div class="widal-entry"><table aria-label="Widal slide results">
+    <thead><tr><th scope="col">Dilution method</th>${columns.map(c => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(label => `<tr><th scope="row">${esc(label)}</th>${parameters.filter(p => p.widalRow === label).map(cell).join('')}</tr>`).join('')}</tbody>
+  </table></div>
+  ${fresh ? '<label class="widal-review"><input type="checkbox" data-widal-review> I have checked all Widal results, including the preset negatives.</label>' : ''}`;
+}
+
 let resultChoiceId = 0;
 function renderResultEntryFields(test, saved, dates, visitTest, disabled) {
   const parameters = prepareResultEntryParameters(test, saved);
+  if (parameters[0]?.widalRow) return renderWidalEntry(parameters, saved, disabled);
   const field = p => p ? renderResultParameterField(p, saved, dates) : '<span></span>';
   const start = parameters.findIndex(p => p.cbcSection === 'DIFFERENTIAL COUNT');
   if (start >= 0 && visitTest) {
@@ -2411,6 +2456,7 @@ function attachParameterCalculations(container) {
   const inputs = new Map();
   const calculatedRows = rows.filter((row) => row.dataset.entryMode === "calculated");
   const refreshBold = (row, input) => {
+    if (input.dataset.widalChoice !== undefined) input.classList.toggle('widal-positive', input.value === 'Positive');
     const text = input.value.trim();
     const number = Number(text);
     const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && Number.isFinite(number);
@@ -2423,7 +2469,7 @@ function attachParameterCalculations(container) {
   };
 
   rows.forEach((row) => {
-    const input = row.querySelector("input:not([type=checkbox]), textarea");
+    const input = row.querySelector("input:not([type=checkbox]), textarea, [data-widal-choice]");
     if (!input) return;
 
     inputs.set(normalizeCalculationParameterName(row.dataset.parameterName), input);
@@ -2561,7 +2607,7 @@ function attachParameterCalculations(container) {
         if (/^LIPID_/.test(row.dataset.calculationFormula || '')) input.dataset.calculationPending = String(input.value !== input.dataset.savedResultValue);
       });
     }
-    rows.forEach(row => { const input = row.querySelector('input:not([type=checkbox]), textarea'); if (input) refreshBold(row, input); });
+    rows.forEach(row => { const input = row.querySelector('input:not([type=checkbox]), textarea, [data-widal-choice]'); if (input) refreshBold(row, input); });
   }
 
   calculate();
@@ -2582,7 +2628,7 @@ function attachResultEntryKeyboardNavigation(container) {
       return;
     }
 
-    const currentField = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
+    const currentField = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target.matches?.('[data-widal-choice]')
       ? event.target
       : null;
     if (!currentField || currentField.readOnly || currentField.disabled) return;
@@ -2590,7 +2636,7 @@ function attachResultEntryKeyboardNavigation(container) {
     // Shift+Enter remains available for line breaks in longer narrative fields.
     if (currentField instanceof HTMLTextAreaElement && event.shiftKey) return;
 
-    const editableFields = Array.from(form.querySelectorAll("[data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea"))
+    const editableFields = Array.from(form.querySelectorAll("[data-parameter-row] input:not([type=checkbox]), [data-parameter-row] textarea, [data-widal-choice], [data-widal-review]"))
       .filter((field) => !field.disabled && !field.readOnly && field.offsetParent !== null);
     const currentIndex = editableFields.indexOf(currentField);
     if (currentIndex < 0) return;
@@ -2611,7 +2657,7 @@ function attachResultEntryKeyboardNavigation(container) {
 
 function resultFormSnapshot(form) {
   return JSON.stringify({
-    fields: Array.from(form.querySelectorAll('[data-parameter-row] input, [data-parameter-row] textarea'), input => input.type === 'checkbox' ? input.checked : input.value),
+    fields: Array.from(form.querySelectorAll('[data-parameter-row] input, [data-parameter-row] textarea, [data-widal-choice], [data-widal-review]'), input => input.type === 'checkbox' ? input.checked : input.value),
     bold: Array.from(form.querySelectorAll('[data-value-bold]'), input => input.dataset.valueBold),
     ...reportAdditionPayload(form),
   });
@@ -2696,7 +2742,7 @@ function focusNextResultAfterSave(form, container, finalizeButton) {
   if (!form.isConnected || !container.contains(form)) return;
   const forms = Array.from(container.querySelectorAll('form[data-result-form]'));
   const index = forms.indexOf(form);
-  const entrySelector = '[data-culture-format]:not([disabled]), [data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])';
+  const entrySelector = '[data-culture-format]:not([disabled]), [data-widal-choice]:not([disabled]), [data-parameter-row] input:not([type=checkbox]):not([disabled]), [data-parameter-row] textarea:not([disabled])';
   const later = forms.slice(index + 1).find(candidate => candidate.dataset.keyboardSaved !== 'true' && candidate.querySelector('button[type="submit"]:not([disabled])') && candidate.querySelector(entrySelector));
   const dirty = forms.find(candidate => candidate !== form && candidate.dataset.keyboardSavedSnapshot !== resultFormSnapshot(candidate) && candidate.querySelector('button[type="submit"]:not([disabled])'));
   const next = later || dirty;
