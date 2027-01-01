@@ -83,7 +83,14 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
   // Leave space for the stamp on busy bills without reducing the type size.
   const rowPadding = tests.length > 18 ? ".5mm" : tests.length > 14 ? ".85mm" : "1.6mm";
 
-  const doctorName = billData.doctor ? escapeHtml(billData.doctor.name) : "Not specified";
+  const rawDoctorName = String(billData.doctor?.name || "").trim();
+  const rawDoctorSpec = String(billData.doctor?.specialization || "").trim();
+  const doctorParensOpen = (rawDoctorName.match(/\(/g) || []).length > (rawDoctorName.match(/\)/g) || []).length;
+  const doctorName = rawDoctorName
+    ? escapeHtml(doctorParensOpen && rawDoctorSpec && rawDoctorSpec.toLowerCase() !== "general"
+        ? `${rawDoctorName} - ${rawDoctorSpec}`
+        : rawDoctorName)
+    : "Not specified";
   const associateName = escapeHtml(billData.visit.associate_label || "Direct at facility");
   const sampleSource = String(billData.visit.sample_source || "lab").toLowerCase() === "associate"
     ? "Collected through associate"

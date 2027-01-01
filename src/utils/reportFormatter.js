@@ -22597,7 +22597,15 @@ function buildReportHtml(reportData) {
   const billNo = escapeHtml(reportData.visit.bill_no);
   const age = escapeHtml(PatientAge.format(reportData.patient.age));
   const sex = escapeHtml(reportData.patient.gender);
-  const doctorName = escapeHtml(reportData.doctor?.name || "Self");
+  const rawDoctorName = String(reportData.doctor?.name || "").trim();
+  const rawDoctorSpec = String(reportData.doctor?.specialization || "").trim();
+  const doctorParensOpen = (rawDoctorName.match(/\(/g) || []).length > (rawDoctorName.match(/\)/g) || []).length;
+  const fullDoctorName = rawDoctorName
+    ? (doctorParensOpen && rawDoctorSpec && rawDoctorSpec.toLowerCase() !== "general"
+        ? `${rawDoctorName} - ${rawDoctorSpec}`
+        : rawDoctorName)
+    : "Self";
+  const doctorName = escapeHtml(fullDoctorName);
   const billNoStr = String(reportData.visit.bill_no || "");
   const patientId = billNoStr.split("-").pop() || escapeHtml(reportData.patient.id);
   

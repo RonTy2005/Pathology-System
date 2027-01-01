@@ -788,12 +788,23 @@ function httpError(message, statusCode) {
   return error;
 }
 
+function findDoctorSeparatorIndex(raw) {
+  let depth = 0;
+  for (let i = 0; i <= raw.length - 3; i += 1) {
+    const ch = raw[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")" && depth > 0) depth -= 1;
+    else if (depth === 0 && raw.slice(i, i + 3) === " - ") return i;
+  }
+  return -1;
+}
+
 function parseReportReferringDoctor(value) {
   const raw = String(value || "").trim().replace(/\s+/g, " ");
   if (!raw) return { provided: false, doctorName: null, specialization: null };
   if (raw.toLowerCase() === "self") return { provided: true, doctorName: null, specialization: null };
 
-  const separatorIndex = raw.indexOf(" - ");
+  const separatorIndex = findDoctorSeparatorIndex(raw);
   const doctorName = (separatorIndex >= 0 ? raw.slice(0, separatorIndex) : raw).trim();
   const specialization = (separatorIndex >= 0 ? raw.slice(separatorIndex + 3) : "General").trim() || "General";
 
