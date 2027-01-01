@@ -10,7 +10,7 @@ function createCloudSamplePreviewPublisher({ baseUrl, credential, enroll, sendSn
 
   function prepare(testId, render) {
     if (!Number.isSafeInteger(testId) || testId < 1) throw new Error('Invalid sample test');
-    const period = Math.floor(now() / (90 * 24 * 60 * 60 * 1000));
+    const period = Math.floor(now() / (30 * 24 * 60 * 60 * 1000));
     const token = crypto.createHmac('sha256', credential).update(`sample-report:${testId}:${period}`).digest('base64url');
     const url = `${baseUrl}/api/patient-reports/${token}/report?id=sample`;
     return { token, url, html: render(url) };

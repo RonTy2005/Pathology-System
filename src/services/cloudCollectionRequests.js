@@ -34,8 +34,8 @@ function createCloudCollectionRequests({run,get,all,transaction,transport,readAs
             await run('UPDATE collection_requests SET status=?,assignee_username=?,assignee_role=? WHERE request_id=?',[item.status,item.assigneeUsername,item.assigneeRole,item.requestId]);
             return existing.patient_code;
           }
-          if(item.localPatientCode)throw new Error('Collection request refers to an unknown local patient');
-          const code=await nextPatientCode();
+          if(item.localPatientCode && !/^OP-\d{6,}$/.test(item.localPatientCode))throw new Error('Collection request refers to an unknown local patient');
+          const code=item.localPatientCode || await nextPatientCode();
           const patient=await run('INSERT INTO patients(patient_code,name,age,gender,phone,created_at) VALUES (?,?,?,?,?,?)',[code,item.patient.name,item.patient.age,item.patient.gender,item.patient.phone||null,new Date(item.createdAt).toISOString()]);
           await run("INSERT INTO collection_requests(request_id,patient_id,patient_json,assignee_username,assignee_role,status,sync_status,created_at) VALUES (?,?,?,?,?,?,'applied',?)",[item.requestId,patient.id,JSON.stringify(item.patient),item.assigneeUsername,item.assigneeRole,item.status,item.createdAt]);
           await logAction({action:'online_collection_request_imported',entityType:'patient',entityId:patient.id,meta:{requestId:item.requestId}});

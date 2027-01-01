@@ -12,8 +12,10 @@ async function createRegistrationMeter({run,get}, enabled) {
     uploaded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(counter,month))`);
   // Count a committed visit exactly once. Online bills are metered in the
   // portal. A visit's editable billing date has no effect on this ledger.
+  const previous=await get("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='meter_registered_visit'");
+  if (previous && !previous.sql.includes('OB-%')) await run('DROP TRIGGER IF EXISTS meter_registered_visit');
   await run(`CREATE TRIGGER IF NOT EXISTS meter_registered_visit AFTER INSERT ON visits
-    WHEN NEW.bill_no NOT LIKE 'ONLINE-%' AND (SELECT meter_key FROM installation_license WHERE id=1) IS NOT NULL
+    WHEN NEW.bill_no NOT LIKE 'ONLINE-%' AND NEW.bill_no NOT LIKE 'OB-%' AND (SELECT meter_key FROM installation_license WHERE id=1) IS NOT NULL
     BEGIN
       INSERT INTO registration_usage(counter,month,registrations)
         VALUES ((SELECT meter_key FROM installation_license WHERE id=1),strftime('%Y-%m','now','+330 minutes'),1)

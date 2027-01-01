@@ -137,7 +137,7 @@ test('owner pairing, online IDs, blocking, restoration and offline expiry',async
     assert.equal((await (await owner('labs')).json()).labs[0].expires_on,null);
     assert.equal((await usage()).usage.length,0);
     offline=true;
-    await local.exec(`INSERT INTO visits(bill_no) VALUES ('REG-1'),('BILL-2'),('ONLINE-IMPORTED');
+    await local.exec(`INSERT INTO visits(bill_no) VALUES ('REG-1'),('BILL-2'),('ONLINE-IMPORTED'),('OB-000001');
       UPDATE visits SET bill_no='EDITED' WHERE bill_no='REG-1';
       DELETE FROM visits WHERE bill_no='BILL-2';
       BEGIN; INSERT INTO visits(bill_no) VALUES ('ROLLBACK'); ROLLBACK;`);

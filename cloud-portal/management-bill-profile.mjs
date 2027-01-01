@@ -9,7 +9,7 @@ const fields=['businessName','address','phone','email','registrationNo','busines
 export async function putBillProfile(request,env,labId) {
   if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||'')) return reply(415,{message:'Invalid request'});
   let value;try {value=await readSmallJson(request,3*1024*1024);}catch{return reply(400,{message:'Invalid bill profile'});}
-  if (!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).some(k=>![...fields,'businessLogoDataUrl','supportsOnlinePortalToken','onlineIdsEnabled'].includes(k)) || (value.supportsOnlinePortalToken !== undefined && typeof value.supportsOnlinePortalToken !== 'boolean') || (value.onlineIdsEnabled !== undefined && typeof value.onlineIdsEnabled !== 'boolean')) return reply(400,{message:'Invalid bill profile'});
+  if (!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).some(k=>![...fields,'businessLogoDataUrl','supportsOnlinePortalToken','supportsShortOnlineIds','onlineIdsEnabled'].includes(k)) || (value.supportsOnlinePortalToken !== undefined && typeof value.supportsOnlinePortalToken !== 'boolean') || (value.onlineIdsEnabled !== undefined && typeof value.onlineIdsEnabled !== 'boolean')) return reply(400,{message:'Invalid bill profile'});
   if (fields.some(k=>typeof value[k]!=='string' || value[k].length>(k==='address'?500:200)) || !value.businessName.trim()) return reply(400,{message:'Invalid bill profile'});
   const logo=value.businessLogoDataUrl;
   if (logo!==null && (typeof logo!=='string' || !/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/]+={0,2}$/i.test(logo) || logo.length>2796300)) return reply(400,{message:'Invalid bill logo'});
@@ -21,6 +21,10 @@ export async function putBillProfile(request,env,labId) {
     env.DB.prepare('UPDATE management_labs SET online_ids_enabled=0 WHERE lab_id=?').bind(labId),
     env.DB.prepare('DELETE FROM management_sessions WHERE account_id IN (SELECT id FROM management_accounts WHERE lab_id=?)').bind(labId),
   ]);
+  if (value.supportsShortOnlineIds!==undefined && typeof value.supportsShortOnlineIds!=='boolean')
+    return reply(400,{message:'Invalid ID capability'});
+  await env.DB.prepare(`INSERT INTO management_online_sequences(lab_id,enabled) VALUES (?,?)
+    ON CONFLICT(lab_id) DO UPDATE SET enabled=excluded.enabled`).bind(labId,value.supportsShortOnlineIds===true?1:0).run();
   const profile=Object.fromEntries(fields.map(k=>[k,value[k]]));profile.businessLogoDataUrl=logo;profile.supportsOnlinePortalToken=value.supportsOnlinePortalToken===true;
   await env.REPORTS.put(key(labId),JSON.stringify(profile),{httpMetadata:{contentType:'application/json'}});
   // Replace only the initial installation ID. A name chosen by the owner stays intact.

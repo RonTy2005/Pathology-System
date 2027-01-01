@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS management_login_limits (
 );
 
 -- Only aggregate monitoring data is stored here. Patient report snapshots
--- continue to follow their separate 90-day retention policy.
+-- continue to follow their separate 30-day retention policy.
 CREATE TABLE IF NOT EXISTS management_monitoring (
   lab_id TEXT PRIMARY KEY REFERENCES management_labs(lab_id),
   revision INTEGER NOT NULL CHECK (revision > 0),
@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS management_collector_links (
   FOREIGN KEY (account_id, lab_id) REFERENCES management_accounts(id, lab_id)
 );
 
--- Online bills retain the exact prices charged and expire 90 days after the
+-- Online bills retain the exact prices charged and expire 30 days after the
 -- bill was created. A unique request id makes retries safe across disconnects.
 CREATE TABLE IF NOT EXISTS management_collector_bookings (
   booking_id TEXT PRIMARY KEY,
@@ -300,3 +300,40 @@ CREATE TABLE IF NOT EXISTS management_retired_links (
 CREATE TRIGGER IF NOT EXISTS reject_retired_link BEFORE INSERT ON management_collector_links
 WHEN EXISTS (SELECT 1 FROM management_retired_links WHERE lab_id=NEW.lab_id AND source_associate_key=NEW.source_associate_key)
 BEGIN SELECT RAISE(ABORT,'Retired online identity'); END;
+
+-- Kept independently of the expiring booking rows. The lab server opts in
+-- after it can import short IDs. Only committed inserts consume a number.
+CREATE TABLE IF NOT EXISTS management_online_sequences (
+  lab_id TEXT PRIMARY KEY REFERENCES management_labs(lab_id),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+  patient_seq INTEGER NOT NULL DEFAULT 0,
+  bill_seq INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TRIGGER IF NOT EXISTS number_online_assignment AFTER INSERT ON management_collection_requests
+WHEN NEW.local_patient_code IS NULL AND EXISTS (
+  SELECT 1 FROM management_online_sequences WHERE lab_id=NEW.lab_id AND enabled=1
+)
+BEGIN
+  UPDATE management_online_sequences SET patient_seq=patient_seq+1 WHERE lab_id=NEW.lab_id;
+  UPDATE management_collection_requests SET local_patient_code=(
+    SELECT printf('OP-%06d',patient_seq) FROM management_online_sequences WHERE lab_id=NEW.lab_id
+  ) WHERE request_id=NEW.request_id;
+END;
+
+-- bill_no remains the globally unique transport key. Display numbers are
+-- lab-scoped and travel with the immutable booking payload.
+CREATE TRIGGER IF NOT EXISTS number_online_bill AFTER INSERT ON management_collector_bookings
+WHEN EXISTS (SELECT 1 FROM management_online_sequences WHERE lab_id=NEW.lab_id AND enabled=1)
+BEGIN
+  UPDATE management_online_sequences SET bill_seq=bill_seq+1,
+    patient_seq=patient_seq+(json_extract(NEW.data_json,'$.collectionRequestId') IS NULL)
+    WHERE lab_id=NEW.lab_id;
+  UPDATE management_collector_bookings SET data_json=(
+    SELECT json_patch(NEW.data_json,json_object(
+      'billNo',printf('OB-%06d',bill_seq),
+      'patientCode',CASE WHEN json_extract(NEW.data_json,'$.collectionRequestId') IS NULL
+        THEN printf('OP-%06d',patient_seq) ELSE json_extract(NEW.data_json,'$.collectionPatientCode') END
+    )) FROM management_online_sequences WHERE lab_id=NEW.lab_id
+  ) WHERE booking_id=NEW.booking_id;
+END;

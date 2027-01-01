@@ -22,6 +22,6 @@ and the 15-minute cleanup schedule.
 
 The test collector can create fictional online bills; they remain in the test
 database and are not imported by an installed lab. Bills are subject to the
-90-day cleanup. Report uploads, real-lab monitoring, associate linking and
+30-day cleanup. Report uploads, real-lab monitoring, associate linking and
 commission tracking, and licence enforcement are not implemented for this
 test deployment. Do not use real patient or payment information here.

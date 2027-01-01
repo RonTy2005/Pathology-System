@@ -61,6 +61,11 @@ test('collector bills use lab prices, preserve fee and payment, and cannot be du
     assert.equal((await (await call(1,'GET')).json()).bookings.length,1);
     assert.equal((await first('SELECT count(*) AS n FROM management_collector_bookings')).n,1);
     assert.equal((await outbox(labA,secretB)).status,403);
+    const patch={...body,doctorName:' Dr. Example '};
+    delete patch.catalogueRevision;
+    assert.equal((await call(1,'PATCH',{...patch,doctorName:'x'.repeat(121)})).status,400);
+    assert.equal((await call(1,'PATCH',patch)).status,200);
+    assert.equal((await (await recover(1,body.bookingId)).json()).doctorName,'Dr. Example');
     const pending=await (await outbox(labA,secretA)).json();
     assert.equal(pending.booking.commandId,body.bookingId);
     assert.equal(pending.booking.payload.billNo,bill.billNo);
@@ -111,5 +116,21 @@ test('collector bills use lab prices, preserve fee and payment, and cannot be du
     await cleanupCollectorBookings(env,Date.now()+91*24*60*60*1000);
     assert.equal((await first('SELECT count(*) AS n FROM management_collector_bookings')).n,0);
     assert.deepEqual(await first('SELECT sum(charge_paise) AS total FROM management_usage_months WHERE lab_id=?',[labA]),charges);
+    await run('INSERT INTO management_online_sequences(lab_id,enabled) VALUES (?,1),(?,1)',[labA,labB]);
+    await run('INSERT INTO management_catalogue_state(lab_id,revision,snapshot_hash,items_json,collection_fee_paise) SELECT ?,revision,snapshot_hash,items_json,collection_fee_paise FROM management_catalogue_state WHERE lab_id=?',[labB,labA]);
+    const book=async(who,id)=>{
+      const response=await call(who,'POST',{...body,bookingId:id,collectionFeePaise:0});
+      assert.ok(response.ok, String(response.status));
+      const result=await response.json();
+      return [result.patientCode,result.billNo];
+    };
+    const id='aaaaaaaa-bbbb-4ccc-8ddd-aaaaaaaaaaaa';
+    const firstIds=['OP-000001','OB-000001'];
+    assert.deepEqual(await book(1,id),firstIds);
+    assert.deepEqual(await book(1,id),firstIds);
+    assert.deepEqual(await book(2,crypto.randomUUID()),firstIds);
+    assert.deepEqual(await book(5,crypto.randomUUID()),['OP-000002','OB-000002']);
+    await cleanupCollectorBookings(env,Date.now()+91*24*60*60*1000);
+    assert.deepEqual(await book(1,crypto.randomUUID()),['OP-000003','OB-000003']);
   } finally { await new Promise(resolve=>db.close(resolve)); }
 });

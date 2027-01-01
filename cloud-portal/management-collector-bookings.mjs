@@ -79,6 +79,7 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     try { input = await bodyJson(request); } catch { return reply(400, { message:'Invalid request' }); }
     const patient = input?.patient;
     if (!input || !UUID.test(input.bookingId || '')
+      || (input?.doctorName !== undefined && (typeof input.doctorName !== 'string' || input.doctorName.length > 120))
       || !patient || typeof patient !== 'object' || Array.isArray(patient)
       || Object.keys(patient).some(k => !['name','phone','address','age','gender'].includes(k))
       || typeof patient.name !== 'string' || !patient.name.trim() || patient.name.length > 150
@@ -87,7 +88,7 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
       || !['male','female','other','unknown'].includes(patient.gender)
       || !Number.isSafeInteger(input.collectionFeePaise) || input.collectionFeePaise < 0
       || (actor.role==='associate' && input.collectionFeePaise!==0)
-      || Object.keys(input).some(k => !['bookingId','patient','items','collectionFeePaise','amountPaidPaise','paymentMode'].includes(k))) return reply(400, { message:'Invalid booking details' });
+      || Object.keys(input).some(k => !['bookingId','patient','doctorName','items','collectionFeePaise','amountPaidPaise','paymentMode'].includes(k))) return reply(400, { message:'Invalid booking details' });
     const id = input.bookingId.toLowerCase();
     const row = await env.DB.prepare('SELECT bill_no, data_json, created_at, sync_status, expires_at FROM management_collector_bookings WHERE booking_id=? AND lab_id=? AND collector_account_id=?')
       .bind(id, actor.lab_id, actor.id).first();
@@ -109,6 +110,7 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     } catch { return reply(400, { message:'Invalid tests, prices, collection fee or payment' }); }
     const updatedData = {
       ...existing,
+      doctorName: (input.doctorName ?? existing.doctorName ?? "").trim(),
       labName: catalogue.display_name,
       patient: normalizedPatient,
       catalogueRevision: catalogue.revision,
@@ -116,6 +118,7 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     };
     const canonical = {
       bookingId: id,
+      ...(updatedData.doctorName ? {doctorName:updatedData.doctorName} : {}),
       catalogueRevision: catalogue.revision,
       patient: normalizedPatient,
       items: input.items,
@@ -137,6 +140,7 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
   try { input = await bodyJson(request); } catch { return reply(400, { message:'Invalid request' }); }
   const patient = input?.patient;
   if (!input || !UUID.test(input.bookingId || '') || !Number.isSafeInteger(input.catalogueRevision) || input.catalogueRevision < 1
+    || (input?.doctorName !== undefined && (typeof input.doctorName !== 'string' || input.doctorName.length > 120))
     || !patient || typeof patient !== 'object' || Array.isArray(patient)
     || Object.keys(patient).some(k => !['name','phone','address','age','gender'].includes(k))
     || typeof patient.name !== 'string' || !patient.name.trim() || patient.name.length > 150
@@ -146,8 +150,9 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     || !Number.isSafeInteger(input.collectionFeePaise) || input.collectionFeePaise < 0
     || (input.collectionRequestId !== undefined && !UUID.test(input.collectionRequestId || ''))
     || (actor.role==='associate' && input.collectionFeePaise!==0)
-    || Object.keys(input).some(k => !['bookingId','catalogueRevision','patient','items','collectionFeePaise','amountPaidPaise','paymentMode','collectionRequestId'].includes(k))) return reply(400,{message:'Invalid booking details'});
+    || Object.keys(input).some(k => !['bookingId','catalogueRevision','patient','doctorName','items','collectionFeePaise','amountPaidPaise','paymentMode','collectionRequestId'].includes(k))) return reply(400,{message:'Invalid booking details'});
   const canonical = { bookingId:input.bookingId.toLowerCase(), catalogueRevision:input.catalogueRevision,
+    ...(input.doctorName?.trim() ? {doctorName:input.doctorName.trim()} : {}),
     patient:{name:patient.name.trim(),phone:patient.phone.trim(),address:patient.address.trim(),age:PatientAge.parse(patient.age),gender:patient.gender},
     items:input.items, collectionFeePaise:input.collectionFeePaise ?? null, amountPaidPaise:input.amountPaidPaise, paymentMode:input.paymentMode,
     ...(input.collectionRequestId ? {collectionRequestId:input.collectionRequestId.toLowerCase()} : {}) };
@@ -183,7 +188,7 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     catch { return reply(503,{message:'Lab bill profile is temporarily unavailable'}); }
   }
   const patientPortalToken=supportsOnlinePortalToken ? Array.from(crypto.getRandomValues(new Uint8Array(32)),byte=>byte.toString(16).padStart(2,'0')).join('') : null;
-  const data={bookingId:canonical.bookingId,labName:catalogue.display_name,patient:canonical.patient,associateKey:link.source_associate_key,catalogueRevision:catalogue.revision,...(canonical.collectionRequestId ? {collectionRequestId:canonical.collectionRequestId,...(collectionRequest.local_patient_code?{collectionPatientCode:collectionRequest.local_patient_code}:{})} : {}),...(patientPortalToken ? {patientPortalToken} : {}),...priced};
+  const data={bookingId:canonical.bookingId,labName:catalogue.display_name,...(canonical.doctorName ? {doctorName:canonical.doctorName} : {}),patient:canonical.patient,associateKey:link.source_associate_key,catalogueRevision:catalogue.revision,...(canonical.collectionRequestId ? {collectionRequestId:canonical.collectionRequestId,...(collectionRequest.local_patient_code?{collectionPatientCode:collectionRequest.local_patient_code}:{})} : {}),...(patientPortalToken ? {patientPortalToken} : {}),...priced};
   const insertion=env.DB.prepare(`INSERT OR IGNORE INTO management_collector_bookings
     (booking_id,lab_id,collector_account_id,request_hash,bill_no,data_json,created_at,expires_at)
     SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM management_catalogue_state c JOIN management_labs l ON l.lab_id=c.lab_id
@@ -198,13 +203,12 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
       .bind(canonical.bookingId,canonical.collectionRequestId,actor.lab_id,actor.id,canonical.bookingId,actor.lab_id,actor.id)]);
     inserted=results[0];
   } else inserted=await insertion.run();
-  if (inserted?.meta?.changes !== 1) {
+  {
     const winner = await env.DB.prepare('SELECT request_hash,bill_no,data_json,created_at,sync_status,expires_at FROM management_collector_bookings WHERE booking_id=? AND lab_id=? AND collector_account_id=?').bind(canonical.bookingId,actor.lab_id,actor.id).first();
     if (!winner || winner.request_hash !== requestHash) return reply(409,{message:'Booking request conflicts with an earlier request'});
     if (winner.expires_at <= now) return reply(410,{message:'This online bill has expired'});
-    return reply(200,{billNo:winner.bill_no,...JSON.parse(winner.data_json),createdAt:winner.created_at,syncStatus:winner.sync_status});
+    return reply(inserted?.meta?.changes ? 201 : 200,{billNo:winner.bill_no,...JSON.parse(winner.data_json),createdAt:winner.created_at,syncStatus:winner.sync_status});
   }
-  return reply(201,{billNo,...data,createdAt:now,syncStatus:'pending'});
 }
 
 export async function cleanupCollectorBookings(env, now=Date.now()) {
@@ -219,18 +223,18 @@ export async function handleCollectorOutbox(request, env, labId, now=Date.now())
       WHERE lab_id=? AND sync_status='pending' AND expires_at>? ORDER BY created_at,booking_id LIMIT 1`).bind(labId,now).first();
     if (!row) return reply(200,{booking:null});
     return reply(200,{booking:{commandId:row.booking_id,labId,type:'collector_booking_created',
-      payload:{...JSON.parse(row.data_json),billNo:row.bill_no,createdAt:row.created_at,expiresAt:row.expires_at}}});
+      payload:{billNo:row.bill_no,...JSON.parse(row.data_json),createdAt:row.created_at,expiresAt:row.expires_at}}});
   }
   if (request.method !== 'POST') return reply(405,{message:'Method not allowed'});
   if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type') || '')) return reply(415,{message:'Invalid request'});
   let data;
   try { data=await readSmallJson(request); } catch { return reply(400,{message:'Invalid request'}); }
   if (!data || !UUID.test(data.bookingId || '') || typeof data.billNo !== 'string' || (data.patientCode !== undefined && (typeof data.patientCode !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(data.patientCode))) || Object.keys(data).some(key=>!['bookingId','billNo','patientCode'].includes(key))) return reply(400,{message:'Invalid acknowledgement'});
-  const row=await env.DB.prepare('SELECT bill_no,expires_at FROM management_collector_bookings WHERE booking_id=? AND lab_id=?').bind(data.bookingId.toLowerCase(),labId).first();
-  if (!row || row.bill_no !== data.billNo) return reply(404,{message:'Booking not found'});
+  const row=await env.DB.prepare('SELECT bill_no,data_json,expires_at FROM management_collector_bookings WHERE booking_id=? AND lab_id=?').bind(data.bookingId.toLowerCase(),labId).first();
+  if (!row || (JSON.parse(row.data_json).billNo || row.bill_no) !== data.billNo) return reply(404,{message:'Booking not found'});
   if (row.expires_at <= now) return reply(410,{message:'Booking has expired'});
   const updated=await env.DB.prepare("UPDATE management_collector_bookings SET sync_status='applied', data_json=CASE WHEN ? IS NULL THEN data_json ELSE json_set(data_json,'$.patientCode',?) END WHERE booking_id=? AND lab_id=? AND bill_no=? AND expires_at>? AND (? IS NULL OR json_extract(data_json,'$.patientCode') IS NULL OR json_extract(data_json,'$.patientCode')=?)")
-    .bind(data.patientCode||null,data.patientCode||null,data.bookingId.toLowerCase(),labId,data.billNo,now,data.patientCode||null,data.patientCode||null).run();
+    .bind(data.patientCode||null,data.patientCode||null,data.bookingId.toLowerCase(),labId,row.bill_no,now,data.patientCode||null,data.patientCode||null).run();
   if (updated?.meta?.changes!==1) return reply(409,{message:'Acknowledgement conflicts with the recorded patient ID'});
   return reply(200,{acknowledged:true});
 }

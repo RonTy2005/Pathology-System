@@ -8,8 +8,12 @@ const money = value => Number.isSafeInteger(value) && value >= 0 && value <= MON
 // or value is invalid the caller rolls back and does not acknowledge the bill.
 function createCloudBookingApplier({ run, get, nextPatientCode, createToken, assignTechnician, logAction }) {
   return async function applyBooking(data) {
-    if (!data || !UUID.test(data.bookingId || '') || data.billNo !== `ONLINE-${data.bookingId.toUpperCase()}`
+    const shortBill=/^OB-\d{6,}$/.test(data?.billNo || '');
+    const onlineCode=/^OP-\d{6,}$/.test(data?.patientCode || '') ? data.patientCode : null;
+    if (!data || !UUID.test(data.bookingId || '') || (!shortBill && data.billNo !== `ONLINE-${data.bookingId.toUpperCase()}`)
+      || (shortBill && (data.collectionRequestId ? data.patientCode !== data.collectionPatientCode : !onlineCode))
       || !Number.isSafeInteger(data.createdAt) || !Number.isFinite(new Date(data.createdAt).getTime())
+      || (data.doctorName !== undefined && (typeof data.doctorName !== "string" || data.doctorName.length > 120))
       || !data.patient || typeof data.patient.name !== 'string' || !data.patient.name.trim() || data.patient.name.length > 150
       || typeof data.patient.phone !== 'string' || data.patient.phone.length > 40 || typeof data.patient.address !== 'string' || data.patient.address.length > 300
       || !PatientAge.validOnline(data.patient.age)
@@ -53,24 +57,30 @@ function createCloudBookingApplier({ run, get, nextPatientCode, createToken, ass
         if((data.collectionPatientCode && existing.patient_code!==data.collectionPatientCode) || JSON.stringify(JSON.parse(existing.patient_json))!==JSON.stringify(data.patient))throw new Error('Collection patient identity conflicts');
         patient={id:existing.patient_id};
       } else {
-        if(data.collectionPatientCode)throw new Error('Collection patient has not synchronized');
+        if(data.collectionPatientCode && !onlineCode)throw new Error('Collection patient has not synchronized');
         patient=await run('INSERT INTO patients(patient_code,name,age,gender,phone,created_at) VALUES (?,?,?,?,?,?)',
-          [await nextPatientCode(),data.patient.name.trim(),data.patient.age,data.patient.gender,data.patient.phone.trim() || null,bookedAt]);
+          [onlineCode || await nextPatientCode(),data.patient.name.trim(),data.patient.age,data.patient.gender,data.patient.phone.trim() || null,bookedAt]);
         await run("INSERT INTO collection_requests(request_id,patient_id,patient_json,assignee_username,assignee_role,status,sync_status,created_at) VALUES (?,?,?,?,?,'billed','applied',?)",
           [data.collectionRequestId,patient.id,JSON.stringify(data.patient),collector.online_username,collector.online_role,data.createdAt]);
       }
     } else {
       patient = await run('INSERT INTO patients(patient_code,name,age,gender,phone,created_at) VALUES (?,?,?,?,?,?)',
-        [await nextPatientCode(),data.patient.name.trim(),data.patient.age,data.patient.gender,data.patient.phone.trim() || null,bookedAt]);
+        [onlineCode || await nextPatientCode(),data.patient.name.trim(),data.patient.age,data.patient.gender,data.patient.phone.trim() || null,bookedAt]);
     }
     // New cloud bookings carry a server-generated token so the same QR can
     // be printed immediately and remain valid when the lab imports the bill.
     const token = data.patientPortalToken || await createToken();
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{40,128}$/.test(token)) throw new Error('Invalid patient portal token');
-    const visit = await run(`INSERT INTO visits (bill_no,patient_id,subtotal,discount,total,amount_paid,amount_due,payment_mode,payment_status,
+    const doctorName = data.doctorName?.trim();
+    let doctorId = null;
+    if (doctorName && doctorName.toLowerCase() !== 'self') {
+      const doctor = await get('SELECT id FROM doctors WHERE LOWER(TRIM(name))=LOWER(?) ORDER BY active DESC,id LIMIT 1', [doctorName]);
+      doctorId = doctor?.id ?? (await run('INSERT INTO doctors (name,commission_percent,active,created_at) VALUES (?,0,1,CURRENT_TIMESTAMP)', [doctorName])).id;
+    }
+    const visit = await run(`INSERT INTO visits (bill_no,patient_id,doctor_id,subtotal,discount,total,amount_paid,amount_due,payment_mode,payment_status,
       associate_id,associate_label,sample_source,collection_fee,collection_address,status,created_by,created_at,patient_portal_token)
-      VALUES (?,?,?,0,?,?,?,?,?,?,?,'associate',?,?,'registered',?,?,?)`,
-    [data.billNo,patient.id,data.subtotalPaise/100,data.totalPaise/100,data.amountPaidPaise/100,data.duePaise/100,data.paymentMode,data.paymentStatus,
+      VALUES (?,?,?,?,0,?,?,?,?,?,?,?,'associate',?,?,'registered',?,?,?)`,
+    [data.billNo,patient.id,doctorId,data.subtotalPaise/100,data.totalPaise/100,data.amountPaidPaise/100,data.duePaise/100,data.paymentMode,data.paymentStatus,
       collector.id,`${collector.name} (${collector.associate_code})`,data.collectionFeePaise/100,data.patient.address.trim() || null,collector.staff_user_id,bookedAt,token]);
     for (let i=0;i<tests.length;i++) {
       const { test, line }=tests[i];

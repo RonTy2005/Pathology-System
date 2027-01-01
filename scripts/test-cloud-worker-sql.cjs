@@ -58,7 +58,7 @@ test('real SQLite rejects stale uploads after an authenticated revocation', asyn
   } finally { await connection.closeDatabase(); }
 });
 
-test('billing date fixes the 90-day deadline and cleanup removes cloud files without resurrection', async () => {
+test('billing date fixes the 30-day deadline and cleanup removes cloud files without resurrection', async () => {
   const connection = require('../src/db/connection');
   await connection.switchDatabasePath(':memory:');
   const { run, get, all } = require('../src/db/helpers');
@@ -74,16 +74,35 @@ test('billing date fixes the 90-day deadline and cleanup removes cloud files wit
         delete: async keys => { for (const key of [].concat(keys)) objects.delete(key); } } };
     const module = await import(pathToFileURL(path.join(__dirname, '../cloud-portal/worker.mjs')).href);
     const token = 'R'.repeat(43), day = 86400000, now = Date.now();
-    const snapshot = { token, revision:1, registeredAt:new Date(now - 89*day).toISOString(), paymentComplete:true, billHtml:'sample', reports:[{id:'report',label:'Report',html:'sample'}] };
+    const snapshot = { token, revision:1, registeredAt:new Date(now - 29*day).toISOString(), paymentComplete:true, billHtml:'sample', reports:[{id:'report',label:'Report',html:'sample'}] };
     const upload = body => module.default.fetch(new Request('https://test.example/internal/sync/lab', {method:'POST',headers:{authorization:`Bearer ${'k'.repeat(40)}`},body:JSON.stringify(body)}), env);
     assert.equal((await upload(snapshot)).status, 200);
     const first = await get('SELECT expires_at FROM portal_visits');
     assert.equal(first.expires_at, now + day);
+    await run('UPDATE portal_visits SET expires_at=expires_at+60*86400000');
+    for (const table of ['management_collector_bookings','management_collection_requests']) {
+      await run('CREATE TABLE '+table+'(created_at INTEGER,expires_at INTEGER)');
+      await run('INSERT INTO '+table+' VALUES (?,?)',[now,now+90*day]);
+    }
+    const migration = require('node:fs').readFileSync(path.join(__dirname,'../cloud-portal/retention-30-days.sql'),'utf8');
+    for(let i=0;i<2;i++) await new Promise((resolve,reject)=>connection.openDatabase().exec(migration,e=>e?reject(e):resolve()));
+    assert.equal((await get('SELECT expires_at FROM portal_visits')).expires_at,first.expires_at);
+    for(const table of ['management_collector_bookings','management_collection_requests'])
+      assert.equal((await get('SELECT expires_at FROM '+table)).expires_at,now+30*day);
+    const read=path=>module.default.fetch(new Request('https://test.example'+path),env);
+    const missing=await read('/api/patient-reports/'+token+'/report?id=unknown');
+    assert.equal(missing.status,404);
+    assert.match(await missing.text(),/contact the lab/i);
     assert.equal((await upload({...snapshot, revision:2, registeredAt:new Date(now).toISOString()})).status, 200);
     assert.equal((await get('SELECT expires_at FROM portal_visits')).expires_at, first.expires_at);
     await module.cleanupExpired(env, first.expires_at);
     assert.equal(objects.size, 0);
     assert.equal(await get('SELECT * FROM portal_visits'), undefined);
+    for (const path of ['/report-status.html?token='+token,'/report-status.html?token=bad','/api/patient-reports/'+token+'/bill','/api/patient-reports/'+token+'/report?id=report']) {
+      const response=await read(path);
+      assert.equal(response.status,404);
+      assert.match(await response.text(),/contact the lab/i);
+    }
     assert.equal((await upload({...snapshot, revision:3})).status, 410);
   } finally { await connection.closeDatabase(); }
 });

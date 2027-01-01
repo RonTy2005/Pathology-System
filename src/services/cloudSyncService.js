@@ -381,7 +381,7 @@ async function startCloudSyncService({ run, get, all, transaction, portalUrl, de
       billProfile=createCloudBillProfileSync({run,get,sendProfile:profileTransport.putSnapshot,readProfile:()=>read(async reader=>{
         const row=await reader.get('SELECT business_name,address,phone,email,registration_no,business_opening_time,business_closing_time,business_logo_data_url,online_ids_enabled FROM business_settings WHERE id=1');
         if (!row) return null;
-        return {businessName:row.business_name||'Your Diagnostic Centre',address:row.address||'',phone:row.phone||'',email:row.email||'',registrationNo:row.registration_no||'',businessOpeningTime:row.business_opening_time||'',businessClosingTime:row.business_closing_time||'',businessLogoDataUrl:row.business_logo_data_url||null,supportsOnlinePortalToken:true,onlineIdsEnabled:Number(row.online_ids_enabled)!==0};
+        return {businessName:row.business_name||'Your Diagnostic Centre',address:row.address||'',phone:row.phone||'',email:row.email||'',registrationNo:row.registration_no||'',businessOpeningTime:row.business_opening_time||'',businessClosingTime:row.business_closing_time||'',businessLogoDataUrl:row.business_logo_data_url||null,supportsOnlinePortalToken:true,supportsShortOnlineIds:true,onlineIdsEnabled:Number(row.online_ids_enabled)!==0};
       })});
       await billProfile.initialize();
       catalogue = createCloudCatalogueSync({ run, get, sendSnapshot: catalogueTransport.putSnapshot, readCatalogue: () => read(async (reader) => {

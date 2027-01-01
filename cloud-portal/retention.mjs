@@ -1,6 +1,6 @@
 // Expiry is measured in elapsed 24-hour days in UTC, independently of the
 // time zone of the lab or patient. Missing/invalid dates must never be guessed.
-export const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function retentionDeadline(value) {
   if (typeof value !== 'string' || !value.trim()) return null;

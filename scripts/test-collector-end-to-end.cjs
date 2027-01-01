@@ -37,15 +37,19 @@ test('fictional collector booking reaches its lab once with unchanged charges an
     await exec('PRAGMA foreign_keys=ON');
     await exec(fs.readFileSync(path.join(__dirname,'../cloud-portal/management-schema.sql'),'utf8'));
     await run('INSERT INTO management_labs(lab_id,display_name) VALUES (?,?)',[labId,'Fictional Lab']);
+    await run("INSERT INTO management_online_sequences(lab_id,enabled) VALUES (?,1)",[labId]);
     await run("INSERT INTO management_accounts(id,username,password_hash,role,lab_id,permissions_json) VALUES (1,'collector','unused','agent',?,'[\"manage_patients\",\"manage_billing\"]')",[labId]);
     await run('INSERT INTO management_sessions VALUES (?,?,?,?)',[sha(token),1,Date.now()+60000,Date.now()]);
     await run('INSERT INTO management_collector_links VALUES (?,?,?,1)',[labId,1,key]);
     await run('INSERT INTO management_catalogue_state(lab_id,revision,snapshot_hash,items_json,collection_fee_paise) VALUES (?,1,?,?,?)',[labId,'test-hash',JSON.stringify([{testKey:`test_${testRow.id}`,name:testRow.name,pricePaise:30000,active:true}]),5000]);
     const id='11111111-1111-4111-8111-111111111111';
-    const payload={bookingId:id,catalogueRevision:1,patient:{name:'Fictional',phone:'123',address:'Home',age:30,gender:'other'},items:[{testKey:`test_${testRow.id}`}],collectionFeePaise:7500,amountPaidPaise:10000,paymentMode:'cash'};
+    const payload={bookingId:id,doctorName:' Dr. Example ', catalogueRevision:1,patient:{name:'Fictional',phone:'123',address:'Home',age:30,gender:'other'},items:[{testKey:`test_${testRow.id}`}],collectionFeePaise:7500,amountPaidPaise:10000,paymentMode:'cash'};
     const response=await worker.fetch(new Request('https://example.test/api/management/collector-bookings',{method:'POST',headers:{cookie:`__Host-labshield_session=${token}`,origin:'https://example.test','content-type':'application/json'},body:JSON.stringify(payload)}),env);
     assert.equal(response.status,201);
     const cloudBill=await response.json();
+    assert.equal(cloudBill.doctorName,'Dr. Example');
+    assert.equal(cloudBill.patientCode,'OP-000001');
+    assert.equal(cloudBill.billNo,'OB-000001');
     const fetchImpl=(url,options)=>worker.fetch(new Request(url,options),env);
     const transport=createCloudSyncTransport({endpoint:`https://example.test/internal/collector-bookings/${labId}`,credential,fetchImpl});
     let portalToken;
@@ -53,6 +57,7 @@ test('fictional collector booking reaches its lab once with unchanged charges an
     assert.deepEqual(await importer.flush(),{applied:1});
     assert.deepEqual(await importer.flush(),{applied:0});
     const visit=await local.get('SELECT * FROM visits WHERE bill_no=?',[cloudBill.billNo]);
+    assert.equal((await local.get('SELECT name FROM doctors WHERE id=?',[visit.doctor_id])).name,'Dr. Example');
     assert.equal(visit.total,cloudBill.totalPaise/100);
     assert.equal(visit.collection_fee,cloudBill.collectionFeePaise/100);
     assert.equal(visit.amount_due,cloudBill.duePaise/100);

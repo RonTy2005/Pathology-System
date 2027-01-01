@@ -93,6 +93,8 @@ th.num,td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
     </div>
   </div>
   <div class="grid">
+    ${booking.patientCode ? `<div class="field"><span>Patient ID</span><strong>${escapeHtml(booking.patientCode)}</strong></div>` : ''}
+    ${booking.doctorName ? `<div class="field"><span>Referred by</span><strong>${escapeHtml(booking.doctorName)}</strong></div>` : ''}
     <div class="field"><span>Patient name</span><strong>${escapeHtml(patient.name || 'Patient')}</strong></div>
     <div class="field"><span>Phone</span><strong>${escapeHtml(patient.phone || '—')}</strong></div>
     <div class="field"><span>Age / Gender</span><strong>${escapeHtml(PatientAge.format(patient.age, 'yrs', '—'))} · ${escapeHtml(patient.gender || 'unknown')}</strong></div>
@@ -183,14 +185,22 @@ async function expireVisit(env, tokenHash, row) {
 }
 
 function expiredResponse(asHtml = false, status = 410) {
-  const message = 'This online copy has expired or is unavailable. Please contact the diagnostic centre.';
-  return asHtml ? reply(status, `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Report unavailable</title></head><body><main><h1>Online report unavailable</h1><p>${message}</p></main></body></html>`, 'text/html; charset=utf-8') : reply(status, { message });
+  const message = 'Please contact the lab for a copy of your report or bill.';
+  if (!asHtml) return reply(status, { message });
+  return reply(status, `<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1"><title>Online copy unavailable | LabShield</title>
+    <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef6f4;color:#153c38;font:16px/1.55 system-ui,sans-serif}
+    main{max-width:26rem;margin:1rem;padding:2rem;background:white;border-radius:16px;border:1px solid #d2e6e0}
+    h1{font-size:1.45rem;line-height:1.25}strong{color:#087a6c}p{margin-bottom:0}</style></head>
+    <body><main><strong>LabShield</strong><h1>This online copy is unavailable</h1>
+    <p>The link may be incorrect or may have expired. Online copies are available for up to 30 days.</p>
+    <p><strong>${message}</strong></p></main></body></html>`, 'text/html; charset=utf-8');
 }
 
 export async function cleanupExpired(env, now = Date.now()) {
-  // Process bounded batches on each scheduled run. Legacy rows are examined as
+  // Bound D1 and R2 calls per scheduled invocation. Legacy rows are examined as
   // well so their original billing date can be recovered from the snapshot.
-  const { results = [] } = await env.DB.prepare('SELECT token_hash, lab_id, object_key, expires_at, updated_at FROM portal_visits WHERE expires_at IS NULL OR expires_at <= ? ORDER BY COALESCE(expires_at, 0) LIMIT 100').bind(now).all();
+  const { results = [] } = await env.DB.prepare('SELECT token_hash, lab_id, object_key, expires_at, updated_at FROM portal_visits WHERE expires_at IS NULL OR expires_at <= ? ORDER BY expires_at LIMIT 6').bind(now).all();
   for (const row of results) {
     let deadline = row.expires_at;
     if (deadline == null) {
@@ -484,15 +494,18 @@ export default {
     const match = statusToken && TOKEN.test(statusToken)
       ? [url.pathname, statusToken, 'status-page']
       : url.pathname.match(/^\/api\/patient-reports\/([A-Za-z0-9_-]{40,128})\/(status|bill|report|imaging-reports\/\d+|imaging-text-reports\/\d+)$/);
+    if (!match && request.method === 'GET' && (url.pathname === '/report-status.html' || url.pathname.startsWith('/api/patient-reports/')))
+      return expiredResponse(!url.pathname.endsWith('/status'),404);
     if (!match || request.method !== 'GET') return reply(404, { message: 'Not found' });
     const tokenHash = await digest(match[1]);
     const row = await env.DB.prepare('SELECT lab_id, object_key, expires_at, updated_at FROM portal_visits WHERE token_hash = ?').bind(tokenHash).first();
     if (!row) {
-      if (['bill', 'status', 'status-page'].includes(match[2])) {
+      if (env.MANAGEMENT_ENABLED === '1' && ['bill', 'status', 'status-page'].includes(match[2])
+        && !await env.DB.prepare('SELECT 1 FROM portal_revocations WHERE token_hash=?').bind(tokenHash).first()) {
         const pendingRow = await env.DB.prepare(`SELECT lab_id, bill_no, data_json, created_at FROM management_collector_bookings
           WHERE json_extract(data_json, '$.patientPortalToken') = ? AND expires_at > ? LIMIT 1`).bind(match[1], Date.now()).first();
         if (pendingRow) {
-          const booking = { ...JSON.parse(pendingRow.data_json), billNo: pendingRow.bill_no, createdAt: pendingRow.created_at };
+          const booking = { billNo: pendingRow.bill_no, ...JSON.parse(pendingRow.data_json), createdAt: pendingRow.created_at };
           let profile = null;
           if (env.REPORTS?.get) {
             try {
@@ -522,7 +535,7 @@ export default {
       return expiredResponse(match[2] !== 'status', 404);
     }
     const object = await env.REPORTS.get(row.object_key);
-    if (!object) return reply(503, { message: 'Record temporarily unavailable' });
+    if (!object) return expiredResponse(match[2] !== 'status',404);
     const data = await object.json();
     const expiresAt = row.expires_at ?? snapshotDeadline(data, row.updated_at);
     if (expiresAt != null && expiresAt <= Date.now()) {
@@ -549,14 +562,14 @@ export default {
       || (match[2].startsWith('imaging-reports/') ? `imaging-${match[2].split('/')[1]}` : null)
       || (match[2].startsWith('imaging-text-reports/') ? `imaging-text-${match[2].split('/')[1]}` : null);
     const report = data.reports.find((item) => item.id === reportId);
-    if (!report) return reply(404, { message: 'Not found' });
+    if (!report) return expiredResponse(true,404);
     if (typeof report.html === 'string') return reply(200, withStudioCredit(report.html), 'text/html; charset=utf-8');
-    if (!FILE_TYPES.has(report.contentType)) return reply(503, { message: 'Report unavailable' });
+    if (!FILE_TYPES.has(report.contentType)) return expiredResponse(true,503);
     try {
       let contentBase64 = report.contentBase64;
       if (report.contentHash) {
         const file = await env.REPORTS.get(`${row.lab_id}/${tokenHash}/files/${report.contentHash}`);
-        if (!file) return reply(503, { message: 'Report unavailable' });
+        if (!file) return expiredResponse(true,404);
         contentBase64 = await file.text();
       }
       let bytes;
@@ -567,6 +580,6 @@ export default {
         for (let i = 0; i < decoded.length; i += 1) bytes[i] = decoded.charCodeAt(i);
       }
       return new Response(bytes, { status: 200, headers: { ...security, 'content-type': report.contentType, 'content-disposition': 'inline', 'content-security-policy': "sandbox; default-src 'none'" } });
-    } catch { return reply(503, { message: 'Report unavailable' }); }
+    } catch { return expiredResponse(true,503); }
   },
 };

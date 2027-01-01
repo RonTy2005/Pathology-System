@@ -26,7 +26,10 @@ test('bill profiles accept only the authenticated lab and are visible only to it
     const profile={businessName:'Lab A',address:'Address A',phone:'123',email:'',registrationNo:'',businessOpeningTime:'',businessClosingTime:'',businessLogoDataUrl:'data:image/png;base64,YWJj',supportsOnlinePortalToken:true};
     assert.equal((await upload(labB,profile)).status,403);
     assert.equal((await upload(labA,{...profile,businessLogoDataUrl:'https://example.test/logo'})).status,400);
+    assert.equal((await upload(labA,{...profile,supportsShortOnlineIds:true})).status,200);
+    assert.equal((await first('SELECT enabled FROM management_online_sequences WHERE lab_id=?',[labA])).enabled,1);
     assert.equal((await upload(labA,profile)).status,200);
+    assert.equal((await first('SELECT enabled FROM management_online_sequences WHERE lab_id=?',[labA])).enabled,0);
     const result=await read();assert.equal(result.status,200);assert.deepEqual((await result.json()).profile,profile);
     await run("INSERT INTO management_accounts(id,username,password_hash,role,lab_id,permissions_json) VALUES (2,'other','unused','agent',?,'[]')",[labB]);
     await run('INSERT INTO management_sessions VALUES (?,?,?,?)',[sha('2'.repeat(64)),2,Date.now()+60000,Date.now()]);
