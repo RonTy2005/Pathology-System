@@ -919,7 +919,7 @@ async function searchEditTests(term) {
 }
 
 async function loadRecentVisits(search = "", dateFrom = "", dateTo = "") {
-  let url = `/api/visits?query=${encodeURIComponent(search)}`;
+  let url = `/api/visits?reportBodies=1&query=${encodeURIComponent(search)}`;
   // Registration staff need to see visits they have just registered even when
   // their tests were assigned to a different technician for result entry.
   if (hasPermission("manage_patients")) url += "&all=1";
@@ -956,6 +956,7 @@ async function loadRecentVisits(search = "", dateFrom = "", dateTo = "") {
                 <span>Source: <strong>${visit.associate_name || "Direct at lab"}</strong> • Due: <strong style="color: var(--danger);">${currency(visit.amount_due)}</strong></span>
                 <span style="font-style: italic; opacity: 0.8;">Registered on ${formatDate(visit.created_at)} at ${new Date(visit.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
               </div>
+              ${renderReportBodyOptions(visit)}
             </div>
           </div>
           <div class="actions-row" style="margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px;">
@@ -1015,6 +1016,7 @@ function renderBillingVisits(visits) {
           <strong style="font-size:1.05rem; color:var(--primary-dark);">${escapeHtml(visit.bill_no)} &bull; ${escapeHtml(visit.patient_name)}</strong>
           <div style="margin-top:5px; color:var(--muted); font-size:.9rem;">${escapeHtml(visit.tests || "No tests")}</div>
           <div style="margin-top:5px; font-size:.85rem; color:var(--muted);">Phone: ${escapeHtml(visit.phone || "Not provided")} &bull; ${formatDate(visit.created_at)}</div>
+          ${renderReportBodyOptions(visit)}
         </div>
         <div style="text-align:right; white-space:nowrap; font-size:.88rem;">
           <strong>${currency(visit.total)}</strong><br />
@@ -1094,7 +1096,7 @@ function renderBillingVisits(visits) {
 
 async function loadBillingVisits(search = "", dateFrom = "", dateTo = "") {
   if (!billingVisits || !hasPermission("manage_billing")) return;
-  let url = `/api/visits?all=1&query=${encodeURIComponent(search)}`;
+  let url = `/api/visits?all=1&reportBodies=1&query=${encodeURIComponent(search)}`;
   if (dateFrom) url += `&dateFrom=${encodeURIComponent(dateFrom)}`;
   if (dateTo) url += `&dateTo=${encodeURIComponent(dateTo)}`;
   const data = await API.request(url);
@@ -1165,6 +1167,7 @@ function renderNewPatientBillingHistory(visits, patientName = "") {
           <strong style="color:var(--primary-dark);">${escapeHtml(visit.bill_no)}</strong>
           <span class="pill" style="margin-left:6px; padding:2px 6px; font-size:.68rem; text-transform:uppercase;">${escapeHtml(visit.payment_status || "due")}</span>
           <div style="margin-top:4px; font-size:.82rem; color:var(--muted);">${escapeHtml(visit.tests || "No tests")} · ${formatDate(visit.created_at)}</div>
+          ${renderReportBodyOptions(visit)}
         </div>
         <div style="text-align:right; font-size:.82rem; white-space:nowrap;">
           <strong>${currency(visit.total)}</strong><br />
@@ -1243,7 +1246,7 @@ async function loadNewPatientBillingHistory(patient) {
   }
 
   try {
-    const data = await API.request(`/api/visits?query=${encodeURIComponent(query)}`);
+    const data = await API.request(`/api/visits?reportBodies=1&query=${encodeURIComponent(query)}`);
     const visits = (data.visits || []).filter((visit) => {
       if (patient?.id) return Number(visit.patient_id) === Number(patient.id);
       return (phone && visit.phone === phone)
@@ -2570,7 +2573,7 @@ const resultsMessage = document.getElementById("resultsMessage");
 const resultsActions = document.getElementById("resultsActions");
 
 async function loadResultsVisits(search = "", dateFrom = "", dateTo = "") {
-  let url = `/api/visits?query=${encodeURIComponent(search)}`;
+  let url = `/api/visits?reportBodies=1&query=${encodeURIComponent(search)}`;
   if (dateFrom) url += `&dateFrom=${encodeURIComponent(dateFrom)}`;
   if (dateTo) url += `&dateTo=${encodeURIComponent(dateTo)}`;
 

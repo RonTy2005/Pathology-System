@@ -1171,20 +1171,23 @@ visitRouter.get("/", async (req, res, next) => {
     sql += " GROUP BY v.id ORDER BY datetime(v.created_at) DESC, v.id DESC LIMIT 100";
 
     const visits = await all(sql, params);
-    if (status === "reported" && req.query.reportBodies === "1" && visits.length &&
+    const reportedVisits = req.query.reportBodies === "1"
+      ? visits.filter((visit) => visit.status === "reported")
+      : [];
+    if (reportedVisits.length &&
         (hasPermission(req.user, PERMISSIONS.VIEW_REPORTS) || hasPermission(req.user, PERMISSIONS.PRINT_REPORTS))) {
       // Load the checkboxes in one query, without loading results for the list.
-      const byVisit = new Map(visits.map(visit => [visit.id, []]));
+      const byVisit = new Map(reportedVisits.map(visit => [visit.id, []]));
       const rows = await all(
         `SELECT vt.visit_id, vt.id, COALESCE(vt.custom_test_name, t.name) AS name, t.category
          FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id
-         WHERE vt.visit_id IN (${visits.map(() => "?").join(",")}) ORDER BY vt.id`,
+         WHERE vt.visit_id IN (${reportedVisits.map(() => "?").join(",")}) ORDER BY vt.id`,
         [...byVisit.keys()]
       );
       for (const { visit_id, id, name, category } of rows) {
         if (isPathologyTest(name, category)) byVisit.get(visit_id).push({ id, name });
       }
-      for (const visit of visits) visit.reportBodies = byVisit.get(visit.id);
+      for (const visit of reportedVisits) visit.reportBodies = byVisit.get(visit.id);
     }
     res.json({ visits });
   } catch (error) {

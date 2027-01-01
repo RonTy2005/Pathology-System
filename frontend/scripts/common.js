@@ -1135,6 +1135,15 @@ function renderReportBodyChoice(visitId, test, showName = false) {
   </label>`;
 }
 
+function renderReportBodyOptions(visit) {
+  if (!visit || visit.status !== "reported" || !visit.reportBodies?.length) return "";
+  if (!hasPermission("view_reports") && !hasPermission("print_reports")) return "";
+  return `<fieldset class="report-body-options" data-report-options>
+    <legend>Include in view and print</legend>
+    ${visit.reportBodies.map(test => renderReportBodyChoice(visit.id, test, true)).join("")}
+  </fieldset>`;
+}
+
 function renderReportEntryHeading(visitId, test) {
   const choice = hasPermission("view_reports") || hasPermission("print_reports")
     ? renderReportBodyChoice(visitId, test) : "";
