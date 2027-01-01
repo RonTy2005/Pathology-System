@@ -1,7 +1,7 @@
 // CONTENT only: reuse the formatter's existing CSS and preserve bespoke notes.
 // Numeric intervals are lab-owned parameter data, never website defaults.
 const { CELL_REPORT_DEFINITIONS } = require('./cellReportService');
-const { triglycerideNames, sodiumPotassiumNames } = require('../../frontend/scripts/catalogueSearch');
+const { triglycerideNames, sodiumPotassiumNames, btCtNames } = require('../../frontend/scripts/catalogueSearch');
 const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const medline = slug => `https://medlineplus.gov/lab-tests/${slug}/`;
 const rangeNote = 'Compare with the laboratory interval and unit alongside each result. Intervals depend on the assay and patient population; adult intervals may not apply to children or pregnancy. An out-of-range result is not, by itself, a diagnosis.';
@@ -10,6 +10,14 @@ const REPORT_CONTENT = [
     key: definition.key, names: definition.names, specimens: definition.specimens,
     allowMissingSpecimen: true, exactSpecimens: true, ...definition.content,
   })),
+  {
+    key: 'bt-ct',
+    names: btCtNames, specimens: ['wholeblood', 'blood'], allowMissingSpecimen: true,
+    use: 'Bleeding time records how long bleeding takes to stop. Clotting time records how long a blood sample takes to form a clot.',
+    referenceNote: 'Use the reference interval for the method used by the laboratory.',
+    note: 'Interpret these results with the bleeding history and current medications.',
+    sources: ['https://www.ncbi.nlm.nih.gov/books/NBK604215/', 'https://www.molecularit.com/book-test/bt-ct'],
+  },
   {
     key: 'serum-triglycerides',
     names: triglycerideNames, specimens: ['serum', 'plasma', 'blood'], allowMissingSpecimen: true,
@@ -64,6 +72,7 @@ const REPORT_CONTENT = [
   },
   {
     key: 'blood-count-combinations',
+    allowExistingComment: true,
     names: ['Hb&ESR', 'Hb,TC&DC', 'Hb,TC,DC&ESR', 'Hb.TC,DC&MP', 'Hb,TC,DC&PCV', 'Hb,TC,DC,ESR&PlateletCount'],
     specimens: ['blood', 'wholeblood', 'edtawholeblood'],
     use: 'This combination reports only the blood-count components requested. Hemoglobin assesses oxygen-carrying capacity; the white-cell count and differential describe immune cells. Platelets and hematocrit are included only when ordered.',

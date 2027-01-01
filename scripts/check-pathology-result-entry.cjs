@@ -75,6 +75,13 @@ async function main() {
       { id: '11', fields: ['Hemoglobin (Hb)'] },
       { id: '12', fields: ['Glucose, Fasting, Plasma', 'Glucose, Post Prandial, 2 Hours, Plasma'] },
     ]);
+    const cardText = await win.webContents.executeJavaScript(
+      `Array.from(document.querySelectorAll('[data-result-form]'), form => form.textContent)`
+    );
+    for (const text of cardText) {
+      assert.match(text, /Status: pending/);
+      assert.doesNotMatch(text, /Assigned to|Unassigned|Technician:|Technician [AB]/i);
+    }
     const locks = await win.webContents.executeJavaScript(`(async()=>{
       tests[0].status='reported';
       const states=[];

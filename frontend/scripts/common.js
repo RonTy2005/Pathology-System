@@ -1147,7 +1147,8 @@ function renderReportBodyOptions(visit) {
 function renderReportEntryHeading(visitId, test) {
   const choice = hasPermission("view_reports") || hasPermission("print_reports")
     ? renderReportBodyChoice(visitId, test) : "";
-  return `<div class="report-entry-heading"><strong>${escapeResultFieldHtml(test.name)}</strong>${choice}</div>`;
+  return `<div class="report-entry-heading"><strong>${escapeResultFieldHtml(test.name)}</strong>${choice}</div>
+    <span>Status: ${escapeResultFieldHtml(test.status)}</span>`;
 }
 
 document.addEventListener("change", event => {

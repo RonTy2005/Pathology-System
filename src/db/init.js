@@ -12746,6 +12746,75 @@ async function ensureBleedingTimeTestConfiguration() {
   );
 }
 
+async function addBtCtPanel() {
+  const { btCtNames, isBtCtPanel } = require('../../frontend/scripts/catalogueSearch');
+  const compact = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const catalogue = await all(`SELECT id, name, code, sample_type, active, price,
+    TRIM(COALESCE(report_body, '')) <> '' AS custom_body,
+    EXISTS (SELECT 1 FROM test_bundle_items WHERE bundle_test_id = tests.id) AS is_bundle
+    FROM tests ORDER BY active DESC, id`);
+  const existing = catalogue.find(isBtCtPanel);
+  const fields = getFallbackReportParameters({ name: btCtNames[0] });
+  const aliases = [
+    ['bt', 'bleedingtime', 'bleedingtimebt', 'btbleedingtime'],
+    ['ct', 'clottingtime', 'clottingtimect', 'ctclottingtime'],
+  ];
+  const parameters = id => all('SELECT * FROM test_parameters WHERE test_id=? ORDER BY display_order, id', [id]);
+  let panel = existing;
+  let loneField;
+  if (panel) {
+    if (!panel.active || panel.custom_body) return;
+    const current = await parameters(panel.id);
+    if (current.length > 1) return;
+    const row = current[0];
+    // The old batch importer wrote a generic Result with N/A for unit and range.
+    // An older legacy import could also resolve this panel to clotting time alone.
+    if (row) {
+      const placeholder = ['result', 'resultfindings'].includes(compact(row.parameter_name))
+        && [row.unit, row.normal_range].every(value => ['', 'na'].includes(compact(value)))
+        && !row.reference_value_customized && row.bold_lower_limit == null && row.bold_upper_limit == null;
+      if (aliases.some(names => names.includes(compact(row.parameter_name)))) loneField = row;
+      if ((!placeholder && !loneField) || row.entry_mode === 'calculated' || row.calculation_formula) return;
+    }
+    // A saved generic value cannot safely be assigned to either of the two times.
+    // Leave the original definition and its historical results together.
+    if (!loneField && await get(`SELECT 1 FROM visit_tests vt JOIN results r ON r.visit_test_id=vt.id
+      WHERE vt.test_id=? LIMIT 1`, [panel.id])) panel = null;
+  }
+
+  await transaction(async () => {
+    if (!panel) {
+      const name = btCtNames.find(label => !catalogue.some(test => compact(test.name) === compact(label)));
+      if (!name) return;
+      const code = catalogue.some(test => compact(test.code) === 'btct') ? null : 'BTCT';
+      panel = await run(`INSERT INTO tests(name,code,category,sample_type,price,turnaround_hours,active,created_at)
+        VALUES (?,?,'Hematology','Whole Blood',?,1,1,?)`, [name, code, existing?.price ?? 0, buildNow()]);
+    } else {
+      if (!loneField) await run('DELETE FROM test_parameters WHERE test_id=?', [panel.id]);
+      if (['', 'na'].includes(compact(panel.sample_type))) {
+        await run("UPDATE tests SET sample_type='Whole Blood' WHERE id=?", [panel.id]);
+      }
+    }
+    for (const [i, field] of fields.entries()) {
+      const matches = name => aliases[i].includes(compact(name));
+      if (loneField && matches(loneField.parameter_name)) {
+        await run('UPDATE test_parameters SET display_order=? WHERE id=?', [i + 1, loneField.id]);
+        continue;
+      }
+      // Inherit local intervals once. A separate coagulation profile can have different settings.
+      const single = catalogue.find(test => test.active && !test.is_bundle && matches(test.name)
+        && ['blood', 'wholeblood'].includes(compact(test.sample_type)));
+      const source = single && (await parameters(single.id)).find(row => matches(row.parameter_name));
+      const limits = parseSimpleReferenceLimits(field.normalRange);
+      await run(`INSERT INTO test_parameters(test_id,parameter_name,unit,normal_range,reference_value_customized,
+        bold_lower_limit,bold_upper_limit,entry_mode,display_order) VALUES (?,?,?,?,?,?,?,'manual',?)`,
+        [panel.id, field.parameterName, source?.unit ?? field.unit, source?.normal_range ?? field.normalRange,
+          source?.reference_value_customized ?? 0, source ? source.bold_lower_limit : limits?.lower,
+          source ? source.bold_upper_limit : limits?.upper, i + 1]);
+    }
+  });
+}
+
 async function ensureCoagulationProfileTestConfiguration() {
   let coagulationProfile = await get(
     "SELECT id FROM tests WHERE LOWER(name) = LOWER(?) ORDER BY id ASC LIMIT 1",
@@ -14400,6 +14469,7 @@ async function initializeDatabase() {
   await applyOneTimeMigration('serum-na-k-cl-panel-v1', () => addSerumElectrolytePanel('NAKCL'));
   await applyOneTimeMigration('serum-na-k-panel-v1', () => addSerumElectrolytePanel('NAK'));
   await applyOneTimeMigration('standalone-triglycerides-v1', addStandaloneTriglycerides);
+  await applyOneTimeMigration('bt-ct-panel-v1', addBtCtPanel);
   // Run after restoring lab settings. Explicit urine assays have their own catalogue entries.
   await applyOneTimeMigration('po4-serum-specimen-v1', async () => {
     const rows = await all("SELECT id, name, code FROM tests WHERE lower(trim(sample_type)) LIKE '%urine%'");

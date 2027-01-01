@@ -8,6 +8,15 @@
   const serumPhosphorusNames = new Set(["phosphorus (serum)", "inorganic phosphorus (serum)"]);
 
   const compact = value => normalize(value).replace(/[^a-z0-9]/g, '');
+  const btCtNames = ['BT & CT (Bleeding Time & Clotting Time)', 'Bleeding Time & Clotting Time (BT & CT)',
+    'BT & CT', 'BT and CT', 'Bleeding Time & Clotting Time', 'Bleeding Time and Clotting Time',
+    'Bleeding Time (BT) & Clotting Time (CT)', 'BT (Bleeding Time) & CT (Clotting Time)'];
+  const btCtKeys = new Set(btCtNames.map(compact));
+  const isBtCtSearch = term => btCtKeys.has(compact(term));
+  function isBtCtPanel(test) {
+    return !test?.is_bundle && isBtCtSearch(test?.name)
+      && ['', 'na', 'wholeblood', 'blood'].includes(compact(test.sample_type || test.sampleType));
+  }
   const sodiumPotassiumNames = ['Sodium & Potassium (Na & K)', 'Na & K (Sodium & Potassium)',
     'Sodium & Potassium', 'Sodium and Potassium', 'Na & K', 'Na and K', 'Serum Sodium & Potassium'];
   const sodiumPotassiumKeys = new Set(sodiumPotassiumNames.map(compact));
@@ -89,6 +98,7 @@
     const anaSearch = isAnaSearch(term);
     const triglycerideSearch = isTriglycerideSearch(term);
     const sodiumPotassiumSearch = isSodiumPotassiumSearch(term);
+    const btCtSearch = isBtCtSearch(term);
     for (const test of tests) {
       const name = normalize(test.name);
       const code = normalize(test.code);
@@ -100,6 +110,7 @@
       const urinePregnancy = pregnancySearch && !test.is_bundle && isUrinePregnancyTest(test);
       const exactMatch = name === term || code === term;
       if (standaloneHb || (semenAnalysis && code === "semen001") || (anaSearch && isAnfQualitativeTest(test))
+        || (btCtSearch && isBtCtPanel(test))
         || (sodiumPotassiumSearch && isSerumSodiumPotassium(test)) || (urinePregnancy && exactMatch)) groups[0].push(test);
       else if (exactMatch || urinePregnancy || (triglycerideSearch && isSerumTriglycerides(test))) groups[1].push(test);
       else if (semenAnalysis || serumPhosphate
@@ -112,6 +123,7 @@
   function hasCatalogueMatch(tests, name) {
     const term = normalize(name).replace(/\s+/g, " ");
     return tests.some(test => normalize(test.name).replace(/\s+/g, " ") === term)
+      || (isBtCtSearch(term) && tests.some(isBtCtPanel))
       || (isSodiumPotassiumSearch(term) && tests.some(isSerumSodiumPotassium))
       || (isTriglycerideSearch(term) && tests.some(isSerumTriglycerides))
       || (isAnaSearch(term) && tests.some(isAnfQualitativeTest));
@@ -119,6 +131,7 @@
 
   const catalogue = { searchCatalogue, hasCatalogueMatch, catalogueDisplayName, isAnfQualitativeTest, isAnaSearch, isUrinePregnancyTest };
   if (typeof module !== "undefined" && module.exports) module.exports = {
+    btCtNames, isBtCtSearch, isBtCtPanel,
     sodiumPotassiumNames, isSodiumPotassiumSearch, isSerumSodiumPotassium,
     ...catalogue, isSemenSearch, isUrinePregnancySearch, triglycerideNames, isSerumTriglycerides, isTriglycerideSearch,
   };

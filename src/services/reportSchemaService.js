@@ -5,7 +5,7 @@ const { isBillingOnlyTest } = require('../../frontend/scripts/reportEligibility'
 const { sputumAfbDays, dailyFields } = require('../config/sputumAfb');
 const { routineProfile, stoolObt } = require('./routineExaminations');
 const urinePregnancy = require('./urinePregnancy');
-const { isAnfQualitativeTest, isSerumTriglycerides, isSerumSodiumPotassium } = require('../../frontend/scripts/catalogueSearch');
+const { isAnfQualitativeTest, isSerumTriglycerides, isSerumSodiumPotassium, isBtCtPanel } = require('../../frontend/scripts/catalogueSearch');
 
 function normalizeSchemaName(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -43,6 +43,12 @@ function getFallbackReportParameters(test = {}) {
   const normalizedName = normalizeSchemaName(test.name);
   const normalizedCode = normalizeSchemaName(test.code);
 
+  if (isBtCtPanel(test) || (!normalizedName && normalizedCode === 'btct')) {
+    return [
+      createParameter('Bleeding Time (BT)', { unit: 'minutes', normalRange: '2 - 7' }),
+      createParameter('Clotting Time (CT)', { unit: 'minutes', normalRange: '3 - 10' }),
+    ];
+  }
   const sodiumPotassium = isSerumSodiumPotassium(test) || (!normalizedName && normalizedCode === 'nak');
   if (sodiumPotassium || normalizedCode === 'nakcl' || ['nakcl', 'nakclsodiumpotassiumchloride', 'sodiumpotassiumchloride'].includes(normalizedName)) {
     const fields = [
@@ -4439,6 +4445,7 @@ function getFallbackReportParameters(test = {}) {
  */
 function getCanonicalSchemaTargetForLegacyTest(testName) {
   if (sputumAfbDays({ name: testName })) return null;
+  if (isBtCtPanel({ name: testName })) return null;
   const normalizedName = normalizeSchemaName(testName);
 
   if (normalizedName.includes("afbculture") && normalizedName.includes("sensitivity")) return "AFB Culture & Sensitivity";

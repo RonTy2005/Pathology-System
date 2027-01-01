@@ -218,7 +218,6 @@ async function loadVisit(visitId) {
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">
           <div>
             ${renderReportEntryHeading(visitId, test)}
-            <span>Status: ${test.status} • Technician: ${test.technician_name || "Unassigned"}</span>
           </div>
           ${test.status === "reported" ? `<div class="inline-note">Saved in the finalized report.</div>` : ""}
           <div class="stack" id="parameters-${test.id}"></div>
@@ -316,7 +315,6 @@ async function loadPatientVisit(visitId) {
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">
           <div>
             ${renderReportEntryHeading(visitId, test)}
-            <span>Status: ${test.status} • Technician: ${test.technician_name || "Unassigned"}</span>
           </div>
           ${test.status === "reported" ? `<div class="inline-note">Saved in the finalized report.</div>` : ""}
           <div class="stack" id="patient-parameters-${test.id}"></div>

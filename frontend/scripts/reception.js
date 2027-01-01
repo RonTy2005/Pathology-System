@@ -2659,7 +2659,6 @@ async function loadResultsVisit(visitId) {
           <div style="display: flex; justify-content: space-between; align-items: flex-start;">
             <div>
               ${renderReportEntryHeading(visitId, test)}
-              <span>Status: ${test.status} • Assigned to: ${test.technician_name || "Unassigned"}</span>
             </div>
             ${test.is_outside ? `<div class="pill" style="background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); font-size: 0.75rem; font-weight: bold;">OUTSIDE REPORT: ${escapeHtml(test.external_lab_name || "Serum")}</div>` : ""}
           </div>

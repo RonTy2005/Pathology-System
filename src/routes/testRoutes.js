@@ -19,7 +19,8 @@ const { stoolObt } = require('../services/routineExaminations');
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 const { searchCatalogue, hasCatalogueMatch, isSemenSearch, isUrinePregnancySearch, isAnaSearch, isAnfQualitativeTest,
-  isSerumTriglycerides, isTriglycerideSearch, isSodiumPotassiumSearch, isSerumSodiumPotassium } = require('../../frontend/scripts/catalogueSearch');
+  isSerumTriglycerides, isTriglycerideSearch, isSodiumPotassiumSearch, isSerumSodiumPotassium,
+  isBtCtSearch, isBtCtPanel } = require('../../frontend/scripts/catalogueSearch');
 const urinePregnancy = require('../services/urinePregnancy');
 const { sanitizeRichReportBody } = require("../utils/richReportBody");
 
@@ -131,6 +132,11 @@ function decodeReportDescriptionText(value) {
 }
 
 function sampleResultValue(test, parameter) {
+  if (isBtCtPanel(test)) {
+    const field = String(parameter.parameter_name || parameter.parameterName).toLowerCase().replace(/[^a-z]/g, '');
+    if (field === 'bt' || field.includes('bleedingtime')) return '3';
+    if (field === 'ct' || field.includes('clottingtime')) return '5';
+  }
   if (isSerumTriglycerides(test) && /^(triglycerides?|tg|result)$/i.test(parameter.parameter_name || parameter.parameterName)
       && /^mg\/dl$/i.test(parameter.unit)) return '100.00';
   if (isAnfQualitativeTest(test) && !String(test.report_body || test.reportBody || '').trim()) return 'Negative';
@@ -935,6 +941,7 @@ testRouter.get("/", async (req, res, next) => {
              OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin'))
              OR (? AND t.name LIKE '%triglyceride%')
              OR (? AND (t.name LIKE '%sodium%' OR t.name LIKE 'Na%'))
+             OR (? AND (t.name LIKE '%b%t%c%t%'))
              OR (? AND (t.name LIKE '%semen analysis%' OR t.name LIKE '%seminogram%' OR t.code LIKE 'SEMEN001'))
              OR (? AND (t.name LIKE '%preg%' OR t.name LIKE '%hcg%' OR t.name LIKE 'UPT'))
              OR (? AND (t.name LIKE '%anf%' OR t.name LIKE 'ANA%' OR t.name LIKE '%nuclear%' OR t.code LIKE 'ANFQUAL001'))
@@ -945,7 +952,7 @@ testRouter.get("/", async (req, res, next) => {
       [Number(req.query.resultEntry === '1' && (require('../services/mantoux').matches({ name: searchText })
         || urinePregnancy.isUrinePregnancyTest({ name: searchText }) || widal.matches({ name: searchText }))),
         searchText, query, query, query, searchText.toLowerCase(), Number(isTriglycerideSearch(searchText.toLowerCase())),
-        Number(isSodiumPotassiumSearch(searchText)), Number(isSemenSearch(searchText)),
+        Number(isSodiumPotassiumSearch(searchText)), Number(isBtCtSearch(searchText)), Number(isSemenSearch(searchText)),
         Number(isUrinePregnancySearch(searchText)), Number(isAnaSearch(searchText)), searchText.toLowerCase()]
     );
     let tests = searchText ? searchCatalogue(candidates, searchText) : candidates;

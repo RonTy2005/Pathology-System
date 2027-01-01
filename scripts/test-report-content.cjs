@@ -860,6 +860,22 @@ test('DNPH uses a qualitative urine ketoacid screen without asserting a metaboli
   assert.doesNotMatch(html, /Maple Syrup Urine Disease diagnosed/i);
 });
 
+test('HbA1c keeps the sample, result and interpretation without turnaround time', () => {
+  const report = sampleReport({
+    name: 'HbA1c (Glycosylated Hemoglobin)', code: 'HBA1C001',
+    parameters: [{ parameter_name: 'Glycosylated Hemoglobin, HbA1c', value: '5.3', unit: '%' }],
+  });
+  for (const preview of [true, false]) {
+    const html = buildReportHtml({ ...report, isPreview: preview, embeddedPreview: preview });
+    assert.match(html, /<strong>Sample Type<\/strong><\/td><td colspan="3">Blood \(2 ml\)<\/td>/);
+    assert.doesNotMatch(html, /\bTAT\s*:|1 day \(Normal:/i);
+    assert.match(html, /HPLC, NGSP certified/);
+    assert.match(html, />5\.3<\/span>/);
+    assert.match(html, /class="hba1c-interpretation-table"/);
+    assert.match(html, /class="hba1c-notes"/);
+  }
+});
+
 test('DiabeticProfile renders glucose, HbA1c, calculated eAG, and urine-screen fields as one cautious profile', () => {
   const html = buildReportHtml(sampleReport({
     name: 'DiabeticProfile',
@@ -889,6 +905,27 @@ test('DiabeticProfile renders glucose, HbA1c, calculated eAG, and urine-screen f
     ['Fasting Plasma Glucose', 'Postprandial Plasma Glucose (2 Hours)', 'HbA1c', 'Estimated Average Glucose (eAG)', 'Urine Glucose', 'Urine Ketones'],
   );
   assert.equal(getFallbackReportParameters({ name: 'DiabeticProfile' })[3].calculationFormula, '{HbA1c} * 28.7 - 46.7');
+});
+
+test('standalone PPBS omits the old turnaround line and preserves results and other notes', () => {
+  const pp = {
+    name: 'PPBS (Post Prandial Blood Sugar)',
+    code: 'PPBS',
+    sample_type: 'Plasma',
+    parameters: [{ parameter_name: 'PPBS', value: '132', unit: 'mg/dL' }],
+  };
+  const timing = 'TAT : 1 hr (Normal: 1-4 hrs)';
+  for (const report_body of ['', timing, timing + '\nKeep this note',
+    '[[LABSHIELD_RICH]]<p><strong>TAT :</strong> 1 hr (Normal: 1 - 4 hrs)</p><p>Keep this note</p>']) {
+    const html = buildReportHtml(sampleReport({ ...pp, report_body }));
+    assert.match(html, />132</);
+    assert.match(html, /class="single-analyte-notes ppbs-notes"/);
+    assert.doesNotMatch(html, /\bTAT\s*:|1 hr \(Normal:/i);
+    if (report_body.includes('Keep this note')) assert.match(html, /<p>Keep this note<\/p>/);
+    else assert.doesNotMatch(html, /<section class="custom-report-body">/);
+  }
+  const combined = { name: 'FBS & PPBS', code: 'FBS_PPBS', report_body: timing, parameters: pp.parameters };
+  assert.ok(buildReportHtml(sampleReport(combined)).includes(timing));
 });
 
 test('FBS and PPBS keeps fasting and two-hour post-meal glucose as separate entries', () => {
@@ -1685,6 +1722,112 @@ test('Hb + TLC/TC/WBC + DLC + ESR Profile renders all requested haematology fiel
   assert.match(html, /Total Leucocyte Count \(TLC\)/);
   assert.match(html, /DIFFERENTIAL WBC COUNT/);
   assert.match(html, /<div class="cbc-investigation">ESR<\/div>/);
+});
+
+test('Hb and ESR combinations emphasize only the Hb, TC and ESR labels present', () => {
+  const parameters = [
+    { parameter_name: 'Hemoglobin (Hb)', value: '13.8' },
+    { parameter_name: 'TOTAL LEUCOCYTE COUNT (TLC)', value: '7200' },
+    { parameter_name: 'ESR', value: '12' },
+  ];
+  const differential = { parameter_name: 'Neutrophils', value: '58' };
+  for (const [name, rows] of [
+    ['Hb & ESR', [parameters[0], parameters[2]]],
+    ['Hb, ESR', [{ parameter_name: 'Haemoglobin', value: '13.8' }, parameters[2]]],
+    ['Hb, TC & ESR', parameters],
+    ['Hb, TC, DC & ESR', [...parameters, differential]],
+    ['Hb + TLC/TC/WBC + DLC + ESR Profile', [...parameters, differential]],
+  ]) {
+    const html = buildReportHtml(sampleReport({ name, sample_type: 'Whole Blood', parameters: rows }));
+    const headings = Array.from(html.matchAll(/<td class="blood-count-heading"[^>]*>(.*?)<\/td>/g),
+      match => match[1].replace(/<[^>]+>/g, '').toUpperCase());
+    assert.deepEqual(headings, rows.filter(row => row !== differential).map(row => row.parameter_name.toUpperCase()), name);
+    for (const row of rows) assert.ok(html.includes('>' + row.value + '<'), name);
+  }
+  const cbc = buildReportHtml(sampleReport({ name: 'Complete Blood Count (CBC)', parameters }));
+  assert.doesNotMatch(cbc, /class="blood-count-heading"/);
+});
+
+test('Hb, TC & DC emphasizes the two counts and groups only the visible differential rows', () => {
+  const render = (cells, name = 'Hb, TC & DC') => buildReportHtml(sampleReport({
+    name, sample_type: 'Whole Blood', parameters: [
+      { parameter_name: 'Hemoglobin (Hb)', value: '13.8' },
+      { parameter_name: 'TOTAL LEUCOCYTE COUNT (TLC)', value: '7200' },
+      ...cells,
+    ],
+  }));
+  const neutrophils = { parameter_name: 'Neutrophils', value: '58' };
+  const lymphocytes = { parameter_name: 'Lymphocytes', value: '32' };
+  const hidden = { ...neutrophils, include_in_report: false };
+  for (const first of [neutrophils, hidden]) {
+    const html = render([first, lymphocytes]);
+    assert.match(html, /<td class="blood-count-heading"[^>]*>Hemoglobin \(Hb\)<\/td>/);
+    assert.match(html, /<td class="blood-count-heading"[^>]*>TOTAL LEUCOCYTE COUNT \(TLC\)<\/td>/);
+    assert.equal((html.match(/<tr class="dlc-section">/g) || []).length, 1);
+    const heading = html.indexOf('>Differential Count (DC)<');
+    assert.ok(heading > html.indexOf('>7200<'));
+    assert.ok(heading < html.indexOf(first === hidden ? '>Lymphocytes<' : '>Neutrophils<'));
+    assert.doesNotMatch(html, /class="blood-count-heading"[^>]*>(?:Neutrophils|Lymphocytes)/);
+  }
+  assert.doesNotMatch(render([hidden]), /<tr class="dlc-section">/);
+  const explicit = render([{ parameter_name: 'DC', value: 'Recorded' }], 'Hb, TC and DC');
+  assert.match(explicit, /<td class="blood-count-heading"[^>]*>DC<\/td>/);
+  assert.doesNotMatch(explicit, /<tr class="dlc-section">/);
+});
+
+test('Hb, TC, DC & PCV emphasizes all four headings, including when rows are hidden', () => {
+  for (const [label, hideFirst] of [['HCT / PCV', false], ['PCV', true], ['Packed Cell Volume (PCV)', true]]) {
+    const html = buildReportHtml(sampleReport({
+      name: 'Hb, TC, DC & PCV', sample_type: 'Whole Blood', parameters: [
+        { parameter_name: 'Hemoglobin (Hb)', value: '13.8' },
+        { parameter_name: 'TOTAL LEUCOCYTE COUNT (TLC)', value: '7200' },
+        { parameter_name: 'Neutrophils', value: '58', include_in_report: !hideFirst },
+        { parameter_name: 'Lymphocytes', value: '32' },
+        { parameter_name: label, value: '42', unit: '%' },
+      ],
+    }));
+    const labels = Array.from(html.matchAll(/<td class="blood-count-heading"[^>]*>([^<]+)<\/td>/g), match => match[1]);
+    assert.deepEqual(labels, ['Hemoglobin (Hb)', 'TOTAL LEUCOCYTE COUNT (TLC)', label]);
+    assert.equal((html.match(/<tr class="dlc-section"><td colspan="4">Differential Count \(DC\)<\/td>/g) || []).length, 1);
+    assert.match(html, />42<\/td>/);
+  }
+});
+
+test('Hb, TC, DC & MP shares the standalone smear format within the blood-count table', () => {
+  const render = (mp, hideFirst = false, name = 'Hb, TC, DC & MP') => buildReportHtml(sampleReport({
+    name, sample_type: 'Whole Blood', parameters: [
+      { parameter_name: 'Hemoglobin (Hb)', value: '13.8' },
+      { parameter_name: 'TOTAL LEUCOCYTE COUNT (TLC)', value: '7200' },
+      { parameter_name: 'Neutrophils', value: '58', include_in_report: !hideFirst },
+      { parameter_name: 'Lymphocytes', value: '32' },
+      ...(mp ? [{ parameter_name: 'Malaria Parasite Identification', normal_range: 'No MP seen in smears examined', ...mp }] : []),
+    ],
+  }));
+  for (const hideFirst of [false, true]) {
+    const html = render({ value: 'Negative' }, hideFirst);
+    const tables = html.match(/<table class="results-table[^"]*">[\s\S]*?<\/table>/g);
+    assert.equal(tables.length, 1);
+    const [table] = tables;
+    assert.match(table, /class="blood-count-heading"[^>]*>Hemoglobin \(Hb\)/);
+    assert.match(table, /class="blood-count-heading"[^>]*>TOTAL LEUCOCYTE COUNT \(TLC\)/);
+    assert.match(table, /Differential Count \(DC\)[\s\S]*Lymphocytes[\s\S]*>32<[\s\S]*<strong>Malaria Parasite Identification<\/strong>/);
+    assert.equal(table.includes('Neutrophils'), !hideFirst);
+    assert.match(table, />Methodology \(Thick and Thin Smear\)</);
+    assert.equal(table.match(/No MP seen in smears examined/g).length, 1);
+    assert.doesNotMatch(table, /Sample Type|TAT/);
+    assert.equal(html.match(/class="single-analyte-notes malaria-parasite-notes"/g).length, 1);
+    assert.match(html, /data-report-content="blood-count-combinations"/);
+  }
+  const positive = render({ parameter_name: 'MP', value: 'Positive', value_bold: 1 }, false, 'Hb, TC, DC and MP');
+  assert.match(positive, /<strong>MP seen in smears examined<\/strong>/);
+  const detail = render({ value: 'MP not detected & reviewed', normal_range: 'Lab reference' });
+  assert.match(detail, /MP not detected &amp; reviewed/);
+  assert.match(detail, />Lab reference</);
+  for (const hidden of [null, { value: 'Positive', include_in_report: 0 }]) {
+    const html = render(hidden);
+    assert.doesNotMatch(html, /Thick and Thin Smear|malaria-parasite-notes|MP seen in smears examined/);
+    assert.match(html, /Lymphocytes[\s\S]*>32</);
+  }
 });
 
 test('CBC with Absolute Count uses the compact one-page A4 layout without dropping any result fields', () => {

@@ -5,7 +5,7 @@ const PatientAge = require("../../frontend/scripts/patient-age");
 const { routineProfile, routineRows, stoolObt } = require('../services/routineExaminations');
 const urinePregnancy = require('../services/urinePregnancy');
 const { isUrinePregnancyTest } = urinePregnancy;
-const { isAnfQualitativeTest } = require('../../frontend/scripts/catalogueSearch');
+const { isAnfQualitativeTest, isBtCtPanel } = require('../../frontend/scripts/catalogueSearch');
 const semen = require('../services/semenAnalysis');
 const widal = require('../services/widal');
 const { sputumAfbDays, dailyFields, sputumDates } = require("../config/sputumAfb");
@@ -3875,9 +3875,59 @@ function isImmaturePlateletFractionTest(test) {
   return code === "pf007" || ["immatureplateletfractionipf", "immatureplateletfraction", "ipf"].includes(name);
 }
 
+function isHbEsrCombination(test) {
+  const name = normalizeParameterName(test?.name).replace(/and/g, "");
+  return ["hbesr", "haemoglobinesr", "hemoglobinesr"].includes(name)
+    || /^hbtl?c(?:dl?c)?esr(?:plateletcount)?$/.test(name);
+}
+
+function isHbTcDcCombination(test) {
+  return /^hbtl?cdl?c(?:mp|pcv)?$/.test(normalizeParameterName(test?.name).replace(/and/g, ""));
+}
+
+const pcvHeadings = new Set([
+  "HCT / PCV", "PCV / HCT", "PCV", "HCT", "Hematocrit", "Haematocrit",
+  "Packed Cell Volume", "Packed Cell Volume (PCV)", "PCV (Packed Cell Volume)",
+].map(normalizeParameterName));
+
+const hbTcEsrHeadings = new Set([
+  "Haemoglobin (Hb)", "Hb (Hemoglobin)",
+  "TC", "Total Count", "WBC", "WBC Count", "ESR (Erythrocyte Sedimentation Rate)",
+  ...getCbcParameters("hb-tlc-dlc-esr")
+    .filter(field => ["HEMOGLOBIN", "WBC COUNT", "ESR"].includes(field.section))
+    .flatMap(field => [field.label, field.parameterName, ...field.aliases]),
+].map(normalizeParameterName));
+
+function isDifferentialCellCount(parameter) {
+  return /neutrophil|lymphocyte|eosinophil|monocyte|basophil/i.test(parameter.parameter_name);
+}
+
+function bloodCountHeadings(test, parameters) {
+  const dcPanel = isHbTcDcCombination(test);
+  const pcvPanel = dcPanel && normalizeParameterName(test.name).endsWith("pcv");
+  const emphasize = dcPanel || isHbEsrCombination(test);
+  const isDcLabel = name => /^(?:dl?c|differential(?:leu[ck]ocyte|wbc)?count(?:dl?c)?)$/.test(name);
+  // A catalogue may store DC as one result or as individual cell counts.
+  const firstDifferential = dcPanel && !parameters.some(p => isDcLabel(normalizeParameterName(p.parameter_name)))
+    ? parameters.find(isDifferentialCellCount)
+    : null;
+  return {
+    sectionBefore(parameter) {
+      return parameter === firstDifferential
+        ? '<tr class="dlc-section"><td colspan="4">Differential Count (DC)</td></tr>' : '';
+    },
+    labelAttribute(parameter) {
+      if (!emphasize) return '';
+      const name = normalizeParameterName(parameter.parameter_name);
+      const bold = hbTcEsrHeadings.has(name) || (dcPanel && isDcLabel(name)) || (pcvPanel && pcvHeadings.has(name));
+      return bold ? ' class="blood-count-heading"' : '';
+    },
+  };
+}
+
 function isTlcCountTest(test) {
   // A TLC component must not turn an explicitly named panel into a TLC-only report.
-  if (getCombinationDefinition(test)) return false;
+  if (getCombinationDefinition(test) || isHbEsrCombination(test) || isHbTcDcCombination(test)) return false;
   const name = normalizeParameterName(test?.name);
   const code = String(test?.code || "").toLowerCase();
   const hasTlcParameter = (test?.parameters || []).some(parameter => {
@@ -8829,7 +8879,7 @@ function buildHba1cReportBody(test) {
         </tr>
       </thead>
       <tbody>
-        <tr class="hba1c-sample-row"><td><strong>Sample Type</strong></td><td>Blood (2 ml)</td><td colspan="2"><strong>TAT :</strong> 1 day (Normal: 1 - 3 days)</td></tr>
+        <tr class="hba1c-sample-row"><td><strong>Sample Type</strong></td><td colspan="3">Blood (2 ml)</td></tr>
         <tr>
           <td><strong>GLYCOSYLATED HEMOGLOBIN, HbA1c</strong><div class="hba1c-method">HPLC, NGSP certified</div></td>
           <td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${status ? ` <span class="hba1c-status ${status.className}">${status.label}</span>` : ""}</td>
@@ -11098,21 +11148,44 @@ function buildCultureReportBody(test, { cultureName, aliases }) {
   `;
 }
 
-function buildMalariaParasiteIdentificationReportBody(test) {
-  const result = findReportParameter(test, ["Malaria Parasite Identification", "MP (Malaria Parasites)", "Malaria Parasite", "MP", "Result"]) || {};
-  const status = getMalariaParasiteStatus(result.value);
+const mpFieldNames = ["Malaria Parasite Identification", "MP (Malaria Parasites)", "Malaria Parasite", "MP"];
+const mpFieldKeys = new Set(mpFieldNames.map(normalizeParameterName));
+const mpReportNotes = '<div class="single-analyte-notes malaria-parasite-notes"><div class="report-note-heading">Note:</div><ul><li>A single negative smear does not rule out malaria.</li><li>Test conducted on whole blood.</li></ul></div>';
+
+function combinedMpResult(test) {
+  if (!isHbTcDcCombination(test) || !normalizeParameterName(test.name).endsWith("mp")) return null;
+  // Match whole labels only. "MP" is also a substring of "Lymphocytes".
+  return (test.parameters || []).find(p => p.include_in_report !== false && p.include_in_report !== 0
+    && mpFieldKeys.has(normalizeParameterName(p.parameter_name)));
+}
+
+function buildMalariaParasiteRow(test, result, combined = false) {
+  // Keep detailed findings in a combined report verbatim, including any qualifiers.
+  const shortResult = /^(positive|negative|present|absent|not seen|seen|no mp|(?:no )?mp seen(?: in smears examined)?)$/i.test(String(result.value || "").trim());
+  const status = !combined || shortResult ? getMalariaParasiteStatus(result.value) : null;
   // The legacy "Conce Method" entry shares this template but is a separate study.
   const method = /conc(?:e|entration)?\s*method/i.test(test.name)
     ? "Microscopy" : "Methodology (Thick and Thin Smear)";
+  const label = escapeHtml(status?.label || result.value || "-").replace(/\r?\n/g, "<br />");
+  const bold = [true, 1].includes(result.value_bold) || [true, 1].includes(result.auto_bold);
+  const value = bold && status?.label && status.label !== result.value ? `<strong>${label}</strong>` : label;
+  const reference = combined ? reportReference(result, "", "No MP seen in smears examined") : "";
+  const investigation = combined ? "Malaria Parasite Identification" : "MALARIA PARASITE IDENTIFICATION";
+  return `<tr><td><strong>${investigation}</strong><div class="single-analyte-method">${method}</div></td>`
+    + `<td><span class="${status?.className || ""}">${value}</span></td>`
+    + `<td>${escapeHtml(reference)}</td><td>${combined ? escapeHtml(result.unit || "") : ""}</td></tr>`;
+}
 
+function buildMalariaParasiteIdentificationReportBody(test) {
+  const result = findReportParameter(test, [...mpFieldNames, "Result"]) || {};
   return `
     <table class="results-table malaria-parasite-table">
       <thead><tr><th style="width: 36%">Investigation</th><th style="width: 24%">Result</th><th style="width: 26%">Reference Value</th><th style="width: 14%">Unit</th></tr></thead>
       <tbody>
-        <tr><td><strong>MALARIA PARASITE IDENTIFICATION</strong><div class="single-analyte-method">${method}</div></td><td><span class="${status?.className || ""}">${escapeHtml(status?.label || result.value || "-")}</span></td><td></td><td></td></tr>
+        ${buildMalariaParasiteRow(test, result)}
       </tbody>
     </table>
-    <div class="single-analyte-notes malaria-parasite-notes"><div class="report-note-heading">Note:</div><ul><li>A single negative smear does not rule out malaria.</li><li>Test conducted on whole blood.</li></ul></div>
+    ${mpReportNotes}
   `;
 }
 
@@ -22312,10 +22385,11 @@ function buildCbcReportBody(test, variant) {
     const label = variant === 'standard' && definition.section === 'ESR (ERYTHROCYTE SEDIMENTATION RATE)' && result
       && ['esr', 'erythrocytesedimentationrate'].includes(normalizeParameterName(result.parameter_name))
       ? result.parameter_name : definition.label;
+    const boldHeading = variant === "hb-tlc-dlc-esr" && hbTcEsrHeadings.has(normalizeParameterName(label));
     return `
       ${sectionRow}
       <tr>
-        <td><div class="cbc-investigation">${escapeHtml(label)}</div>${method}</td>
+        <td${boldHeading ? ' class="blood-count-heading"' : ''}><div class="cbc-investigation">${escapeHtml(label)}</div>${method}</td>
         <td><span class="${status?.className || ""}">${escapeHtml(value)}</span>${statusText}</td>
         <td>${escapeHtml(normalRange)}</td>
         <td>${escapeHtml(unit || "")}</td>
@@ -22359,6 +22433,19 @@ function isHbTlcDlcEsrComponentProfile(tests) {
     && identities.some(value => value.includes("esr7260") || value === "esr" || value.includes("erythrocytesedimentationrate"));
 }
 
+function withoutPpTurnaround(notes) {
+  // Older catalogue notes can carry the timing line, with or without a bold TAT label.
+  const timing = /(?:<strong>\s*TAT\s*:\s*<\/strong>|\bTAT\s*:)\s*1\s*hr\s*\(Normal\s*:\s*1\s*[-–]\s*4\s*hrs\)/gi;
+  const cleaned = notes.replace(timing, "");
+  if (cleaned === notes) return notes;
+  return cleaned
+    .replace(/<strong>\s*<\/strong>/g, "")
+    .replace(/<p>\s*<br \/>/g, "<p>")
+    .replace(/<br \/>\s*<\/p>/g, "</p>")
+    .replace(/<p>\s*<\/p>/g, "")
+    .trim();
+}
+
 function buildCustomReportNarratives(tests) {
   const activeTests = Array.isArray(tests) ? tests : [];
   const hasMultipleTests = activeTests.length > 1;
@@ -22368,7 +22455,7 @@ function buildCustomReportNarratives(tests) {
       const body = String(test.report_body || "").trim();
       if (!body) return "";
 
-      const paragraphs = isRichReportBody(body)
+      let paragraphs = isRichReportBody(body)
         ? sanitizeRichReportBody(body).slice(RICH_REPORT_BODY_PREFIX.length)
         : body
           .split(/\r?\n\s*\r?\n/)
@@ -22376,6 +22463,10 @@ function buildCustomReportNarratives(tests) {
           .filter(Boolean)
           .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\r?\n/g, "<br />")}</p>`)
           .join("");
+      if (isPostPrandialBloodSugarTest(test) && !isFastingPostPrandialBloodSugarTest(test)) {
+        paragraphs = withoutPpTurnaround(paragraphs);
+        if (!paragraphs) return "";
+      }
       const title = hasMultipleTests ? `${escapeHtml(test.name)} - Notes` : "Report Notes";
 
       return `
@@ -22398,13 +22489,17 @@ const buildFactorXTest = buildFactorXReportBody;
 const buildFactorXiiiTest = buildFactorXiiiReportBody;
 
 function buildSelectedParameterReportBody(tests) {
-  const rows = tests.flatMap(test => (test.parameters || [])
-    .filter(parameter => parameter.include_in_report !== 0 && parameter.include_in_report !== false)
-    .map(parameter => {
+  const rows = tests.flatMap(test => {
+    const visible = (test.parameters || []).filter(parameter => parameter.include_in_report !== 0 && parameter.include_in_report !== false);
+    const headings = bloodCountHeadings(test, visible);
+    const mp = combinedMpResult(test);
+    return visible.map(parameter => {
+      if (parameter === mp) return buildMalariaParasiteRow(test, parameter, true);
       const { isAbnormal, colorClass } = checkResultRange(parameter.value, parameter.normal_range, parameter);
       const value = escapeHtml(parameter.value || '-').replace(/\r?\n/g, '<br />');
-      return `<tr><td>${escapeHtml(parameter.parameter_name || '')}</td><td>${isAbnormal ? `<span class="${colorClass}">${value}</span>` : value}</td><td>${escapeHtml(reportReference(parameter, '-'))}</td><td>${escapeHtml(parameter.unit || '')}</td></tr>`;
-    })).join('');
+      return `${headings.sectionBefore(parameter)}<tr><td${headings.labelAttribute(parameter)}>${escapeHtml(parameter.parameter_name || '')}</td><td>${isAbnormal ? `<span class="${colorClass}">${value}</span>` : value}</td><td>${escapeHtml(reportReference(parameter, '-'))}</td><td>${escapeHtml(parameter.unit || '')}</td></tr>`;
+    });
+  }).join('');
   return `<table class="results-table"><thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -22623,6 +22718,7 @@ function buildReportHtml(reportData) {
   // supplies a test-specific URL for each page so its QR never reopens a
   // different report from the same visit.
   const singleTest = reportData.tests.length === 1 ? reportData.tests[0] : null;
+  const mpResult = combinedMpResult(singleTest);
   const digitalReportUrl = String(singleTest?.digital_report_url || reportData.digitalReportUrl || "").trim();
   const qrPayload = digitalReportUrl || `${billNo}-${patientName}`;
   const qrUrl = buildQrCodeDataUrl(qrPayload);
@@ -22876,7 +22972,7 @@ function buildReportHtml(reportData) {
             ? "Sputum Culture (Non AFB)" : escapeHtml(cultureProfile.templates[cultureFormat].title);
           return reportData.isPreview ? title + " — " + cultureFormat + " sample" : title;
         }
-        if (getCombinationDefinition(t)) return escapeHtml(t.name);
+        if (getCombinationDefinition(t) || isHbTcDcCombination(t)) return escapeHtml(t.name);
         if (getCellReportDefinition(t)) return escapeHtml(t.name);
         const name = t.name.toUpperCase();
         if (name.includes("INDIRECT COOMBS TEST") || name.includes("COOMBS TEST, INDIRECT")) return "INDIRECT COOMBS TEST";
@@ -23404,6 +23500,7 @@ function buildReportHtml(reportData) {
         if (reportData.tests.length === 1 && isDlcTest(t)) return "DIFFERENTIAL LEUCOCYTE COUNT (DLC)";
         if (reportData.tests.length === 1 && isFibrinogenTest(t)) return "FIBRINOGEN";
         if (reportData.tests.length === 1 && isReticulocyteCountTest(t)) return "RETICULOCYTE COUNT";
+        if (reportData.tests.length === 1 && isBtCtPanel(t)) return "BLEEDING TIME (BT) & CLOTTING TIME (CT)";
         if (reportData.tests.length === 1 && isClottingTimeTest(t)) return "CLOTTING TIME (CT)";
         if (reportData.tests.length === 1 && isBleedingTimeTest(t)) return "BLEEDING TIME (BT)";
         if (reportData.tests.length === 1 && isCoagulationProfileTest(t)) return "COAGULATION PROFILE";
@@ -23849,6 +23946,8 @@ function buildReportHtml(reportData) {
           padding-bottom: 2px;
         }
         .cbc-table .cbc-investigation { font-weight: 500; }
+        .results-table td.blood-count-heading,
+        .cbc-table .blood-count-heading .cbc-investigation { font-weight: 700; }
         .cbc-method { font-size: 8px; line-height: 1; color: #3b4c59; font-weight: 600; margin-top: 2px; }
         .cbc-status { font-size: 9.5px; margin-left: 5px; }
         .cbc-clinical-note { font-size: 9.5px; line-height: 1.2; margin: 3px 3px 4px; }
@@ -24609,6 +24708,7 @@ function buildReportHtml(reportData) {
             ${reportData.tests.flatMap(test => {
               const rows = [];
               const parameters = Array.isArray(test.parameters) ? test.parameters : [];
+              const headings = bloodCountHeadings(test, parameters);
               
               if (test.name.toUpperCase().includes("COOMBS TEST")) {
                 rows.push(`
@@ -24633,6 +24733,10 @@ function buildReportHtml(reportData) {
               }
 
               parameters.forEach(param => {
+                if (param === mpResult) {
+                  rows.push(buildMalariaParasiteRow(test, param, true));
+                  return;
+                }
                 if (param.parameter_name.toUpperCase() === "PROTHROMBIN TIME STUDIES") {
                   rows.push(`
                     <tr>
@@ -24652,15 +24756,11 @@ function buildReportHtml(reportData) {
                   valDisplay = `<span class="${colorClass}">${valDisplay}</span>`;
                 }
                 
-                const needsIndentation = [
-                  "Neutrophils", "Lymphocytes", "Eosinophils", "Monocytes", "Basophils",
-                  "Neutrophil", "Lymphocyte", "Eosinophil", "Monocyte", "Basophil"
-                ].some(s => param.parameter_name.includes(s));
-                const paddingLeft = needsIndentation ? '20px' : '0';
+                const paddingLeft = isDifferentialCellCount(param) ? '20px' : '0';
 
                 rows.push(`
-                  <tr>
-                    <td style="padding-left: ${paddingLeft}">${escapeHtml(param.parameter_name)}</td>
+                  ${headings.sectionBefore(param)}<tr>
+                    <td${headings.labelAttribute(param)} style="padding-left: ${paddingLeft}">${escapeHtml(param.parameter_name)}</td>
                     <td style="font-weight: ${isAbnormal ? 'bold' : 'normal'}">${valDisplay}</td>
                     <td>${escapeHtml(reportReference(param, "-"))}</td>
                     <td>${escapeHtml(param.unit || "")}</td>
@@ -24671,7 +24771,7 @@ function buildReportHtml(reportData) {
             }).join('')}
           </tbody>
         </table>
-        `}
+        `}${mpResult && !reportData._renderUnfilteredTemplate ? mpReportNotes : ""}
 
         <!-- supplemental-report-content -->
         ${customReportNarratives}
