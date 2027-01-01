@@ -5,7 +5,7 @@ const { isBillingOnlyTest } = require('../../frontend/scripts/reportEligibility'
 const { sputumAfbDays, dailyFields } = require('../config/sputumAfb');
 const { routineProfile, stoolObt } = require('./routineExaminations');
 const urinePregnancy = require('./urinePregnancy');
-const { isAnfQualitativeTest } = require('../../frontend/scripts/catalogueSearch');
+const { isAnfQualitativeTest, isSerumTriglycerides } = require('../../frontend/scripts/catalogueSearch');
 
 function normalizeSchemaName(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -75,6 +75,10 @@ function getFallbackReportParameters(test = {}) {
       createParameter("Glucose, Fasting, Plasma", { unit: "mg/dL", normalRange: "70.00 - 100.00" }),
       createParameter("Glucose, Post Prandial, 2 Hours, Plasma", { unit: "mg/dL", normalRange: "100.00 - 140.00" }),
     ];
+  }
+
+  if (isSerumTriglycerides(test)) {
+    return [createParameter("Triglycerides", { unit: "mg/dL", normalRange: "< 150.00" })];
   }
 
   if (normalizedName === "lipidprofile") {

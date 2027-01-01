@@ -8,6 +8,16 @@
   const serumPhosphorusNames = new Set(["phosphorus (serum)", "inorganic phosphorus (serum)"]);
 
   const compact = value => normalize(value).replace(/[^a-z0-9]/g, '');
+  // TG is a search shortcut, not an assay identity. A lab may already use
+  // that code for a different test, such as thyroglobulin.
+  const triglycerideNames = ['Triglycerides', 'Triglyceride', 'Triglycerides (TG)', 'TG (Triglycerides)',
+    'Serum Triglycerides', 'Triglycerides (Serum)', 'Serum Triglyceride', 'Triglyceride (Serum)'];
+  const triglycerideKeys = new Set(triglycerideNames.map(compact));
+  function isSerumTriglycerides(test) {
+    return !test?.is_bundle && triglycerideKeys.has(compact(test?.name))
+      && /^(serum|plasma|blood|$)/.test(compact(test.sample_type || test.sampleType));
+  }
+  const isTriglycerideSearch = term => ['tg', 'triglyceride', 'triglycerides'].includes(term);
   // Older catalogues list the qualitative ANA screen under ANF, often without a code.
   const anaName = 'ANA / ANF (Anti Nuclear Antibody) - Qualitative';
   const anfNames = new Set(['anfantinuclearfactorqualitative', 'anfantinudearfactorqualitative',
@@ -69,6 +79,7 @@
     const semenSearch = isSemenSearch(term);
     const pregnancySearch = isUrinePregnancySearch(term);
     const anaSearch = isAnaSearch(term);
+    const triglycerideSearch = isTriglycerideSearch(term);
     for (const test of tests) {
       const name = normalize(test.name);
       const code = normalize(test.code);
@@ -81,7 +92,7 @@
       const exactMatch = name === term || code === term;
       if (standaloneHb || (semenAnalysis && code === "semen001") || (anaSearch && isAnfQualitativeTest(test))
         || (urinePregnancy && exactMatch)) groups[0].push(test);
-      else if (exactMatch || urinePregnancy) groups[1].push(test);
+      else if (exactMatch || urinePregnancy || (triglycerideSearch && isSerumTriglycerides(test))) groups[1].push(test);
       else if (semenAnalysis || serumPhosphate
         || name.startsWith(term) || code.startsWith(term)) groups[2].push(test);
       else if (name.includes(term) || code.includes(term) || normalize(test.category).includes(term)) groups[3].push(test);
@@ -89,7 +100,16 @@
     return groups.flatMap(group => group.sort(byName));
   }
 
-  const catalogue = { searchCatalogue, catalogueDisplayName, isAnfQualitativeTest, isAnaSearch, isUrinePregnancyTest };
-  if (typeof module !== "undefined" && module.exports) module.exports = { ...catalogue, isSemenSearch, isUrinePregnancySearch };
+  function hasCatalogueMatch(tests, name) {
+    const term = normalize(name).replace(/\s+/g, " ");
+    return tests.some(test => normalize(test.name).replace(/\s+/g, " ") === term)
+      || (isTriglycerideSearch(term) && tests.some(isSerumTriglycerides))
+      || (isAnaSearch(term) && tests.some(isAnfQualitativeTest));
+  }
+
+  const catalogue = { searchCatalogue, hasCatalogueMatch, catalogueDisplayName, isAnfQualitativeTest, isAnaSearch, isUrinePregnancyTest };
+  if (typeof module !== "undefined" && module.exports) module.exports = {
+    ...catalogue, isSemenSearch, isUrinePregnancySearch, triglycerideNames, isSerumTriglycerides, isTriglycerideSearch,
+  };
   else Object.assign(root, catalogue);
 })(globalThis);

@@ -17,12 +17,16 @@ test('registration list includes visits assigned to others and refresh failure d
   let requested='';const calls=[];
   const context={hasPermission:p=>p==='manage_patients',getUser:()=>({role:'blood_sample_technician'}),API:{request:async url=>{requested=url;return {visits:[]};}},recentVisits:{innerHTML:''},
     loadReceptionSummary:async()=>{calls.push('summary');throw Error('offline');},loadDailyAccounts:async()=>calls.push('accounts'),reloadPatientSearch:async()=>calls.push('patients'),reloadResultsVisits:async()=>calls.push('results'),
-    document:{getElementById:()=>null},console:{error:()=>{}},encodeURIComponent};
+    reloadRecentVisits:async()=>calls.push('recent'),reloadBillingVisits:async()=>calls.push('billing'),reloadCollectionVisits:async()=>calls.push('collection'),
+    document:{getElementById:id=>({hidden:id!=='reception-summary'})},console:{error:()=>{}},encodeURIComponent};
   vm.runInNewContext(list+'\n'+refresh,context);
   await context.loadRecentVisits('Patient','2026-01-01','2026-12-31');
   assert.match(requested,/[?&]all=1(?:&|$)/);assert.match(requested,/dateFrom=2026-01-01/);
   await context.refreshAfterRegistration();
-  assert.deepEqual(calls,['summary','accounts','patients','results']);
+  assert.deepEqual(calls,['summary']);
+  context.document.getElementById=id=>({hidden:id!=='new-visit'});
+  await context.refreshAfterRegistration();
+  assert.deepEqual(calls,['summary','recent']);
 });
 
 test('technician registration survives a denied finalization and remains searchable across assignments', async () => {
@@ -70,6 +74,12 @@ test('technician registration survives a denied finalization and remains searcha
     assert.equal(list.visits[0].tests,'Zeta Test, Blood Group');
     const details=await (await request(firstToken,'GET','/api/visits/'+orderedVisit.id)).json();
     assert.deepEqual(details.tests.map(test=>test.test_id),[extra.id,testRow.id]);
+    for (const [index, name, value] of [[1, 'Result', 'B'], [0, 'Result', 'A'], [0, 'Extra', 'C']]) {
+      await run('INSERT INTO results(visit_test_id,parameter_name,value,entered_by) VALUES (?,?,?,?)',
+        [details.tests[index].id, name, value, firstUser.id]);
+    }
+    const reopened = await (await request(firstToken, 'GET', '/api/visits/' + orderedVisit.id)).json();
+    assert.deepEqual(reopened.tests.map(test => test.results.map(row => row.value)), [['A', 'C'], ['B']]);
   } finally {
     if(server)await new Promise(resolve=>server.close(resolve));
     await connection.closeDatabase();

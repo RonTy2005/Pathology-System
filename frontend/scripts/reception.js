@@ -770,12 +770,6 @@ function normaliseTestName(value) {
   return String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
 }
 
-function hasCatalogueMatch(tests, name) {
-  const term = normaliseTestName(name);
-  return tests.some(test => normaliseTestName(test.name) === term)
-    || (isAnaSearch(term) && tests.some(isAnfQualitativeTest));
-}
-
 function addNewRegistrationTest({ name, price, targetTests, isOutside = false, externalLabName = "", onChange }) {
   const cleanName = String(name || "").trim().replace(/\s+/g, " ");
   const hasPrice = String(price ?? "").trim() !== "";
@@ -824,10 +818,10 @@ async function searchTests(term) {
     testResults.innerHTML = "";
     return;
   }
-  const data = await API.request(`/api/tests?query=${encodeURIComponent(term)}`);
+  const data = await API.request(`/api/tests?query=${encodeURIComponent(term)}&summary=1&suggest=1`);
   if (requestId !== testSearchRequestId || testSearch.value.trim() !== String(term || "").trim()) return;
   const tests = data.tests || [];
-  const hasExactMatch = hasCatalogueMatch(tests, requestedName);
+  const hasExactMatch = data.hasExactMatch ?? hasCatalogueMatch(tests, requestedName);
   const addNewTestOption = !hasExactMatch
     ? `
         <button class="result-btn" data-add-new-test-name="${escapeHtml(requestedName)}" type="button">
@@ -879,10 +873,10 @@ async function searchEditTests(term) {
     return;
   }
 
-  const data = await API.request(`/api/tests?query=${encodeURIComponent(term)}`);
+  const data = await API.request(`/api/tests?query=${encodeURIComponent(term)}&summary=1&suggest=1`);
   if (requestId !== editTestSearchRequestId || editTestSearch.value.trim() !== String(term || "").trim()) return;
   const tests = data.tests || [];
-  const hasExactMatch = hasCatalogueMatch(tests, requestedName);
+  const hasExactMatch = data.hasExactMatch ?? hasCatalogueMatch(tests, requestedName);
   const addNewTestOption = !hasExactMatch && canUseLegacyPatientVisitEditor()
     ? `
         <button class="result-btn" data-add-edit-new-test-name="${escapeHtml(requestedName)}" type="button">
@@ -1461,9 +1455,19 @@ sampleSourceInput.addEventListener("change", renderSelectedAssociate);
 associateSelect.addEventListener("change", renderSelectedAssociate);
 
 async function refreshAfterRegistration() {
-  const refreshes = [loadRecentVisits, loadReceptionSummary, loadDailyAccounts, reloadPatientSearch, reloadResultsVisits];
-  if (typeof loadCollectionVisits === "function") refreshes.push(() => loadCollectionVisits(document.getElementById("collectionSearchInput")?.value || ""));
-  for (const refresh of refreshes) {
+  // Navigation refreshes each panel when it opens. Avoid rendering hidden lists
+  // after saving a bill or editing a patient.
+  const refreshes = [
+    ["new-visit", reloadRecentVisits],
+    ["reception-summary", loadReceptionSummary],
+    ["daily-accounts", loadDailyAccounts],
+    ["patient-management", reloadPatientSearch],
+    ["results-entry", reloadResultsVisits],
+    ["billing", reloadBillingVisits],
+    ["due-collection", reloadCollectionVisits],
+  ];
+  for (const [id, refresh] of refreshes) {
+    if (document.getElementById(id)?.hidden !== false) continue;
     try { await refresh(); } catch (error) { console.error("Unable to refresh a list after registration:", error); }
   }
 }
@@ -2618,8 +2622,6 @@ async function loadResultsVisit(visitId) {
   resultsVisitDetails.textContent = 'Loading patient details…';
   const data = await API.request(`/api/visits/${visitId}`);
   if (request !== resultsVisitRequest) return;
-  const reportData = await API.request(`/api/visits/${visitId}/report`).catch(() => null);
-  if (request !== resultsVisitRequest) return;
   showSelectedResultPatient(document.getElementById('resultsSelectedPatient'), data.visit);
   const user = getUser();
   const canViewReports = hasPermission("view_reports");
@@ -2632,7 +2634,9 @@ async function loadResultsVisit(visitId) {
     return;
   }
 
-  renderReportDateControls(document.getElementById('resultsReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
+  const catalogue = await loadResultEntryCatalogue(pathologyTests);
+  if (request !== resultsVisitRequest) return;
+  renderReportDateControls(document.getElementById('resultsReportDates'), { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
   const canEditResult = test => hasPermission("enter_blood_results") &&
     (test.status !== "reported" || hasAccessControl("multiple_report_edit"));
@@ -2659,9 +2663,7 @@ async function loadResultsVisit(visitId) {
     .join("");
 
   for (const test of pathologyTests) {
-    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}&resultEntry=1`);
-    if (request !== resultsVisitRequest) return;
-    const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
+    const matched = catalogue.get(test);
     const holder = document.getElementById(`results-parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, canEditResult(test))) continue;
     holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates, test, !canEditResult(test));
@@ -2703,10 +2705,10 @@ async function loadResultsVisit(visitId) {
   resultsSaveAllBtn.disabled = !pathologyTests.some(canEditResult);
   resultsFinalizeBtn.disabled = !hasPermission("finalize_reports");
   applyFinalReportLock(resultsVisitDetails, document.getElementById('resultsReportDates'), resultsSaveAllBtn, resultsFinalizeBtn,
-    reportData?.report?.finalized || data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
-  resultsPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
-  resultsViewReportBtn.disabled = !canViewReports || !reportData?.report?.finalized;
-  resultsNextReportBtn.disabled = !hasPermission('enter_blood_results') || !reportData?.report?.finalized;
+    data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
+  resultsPrintBtn.disabled = !hasPermission("print_reports") || !data.visit.report_finalized;
+  resultsViewReportBtn.disabled = !canViewReports || !data.visit.report_finalized;
+  resultsNextReportBtn.disabled = !hasPermission('enter_blood_results') || !data.visit.report_finalized;
 }
 
 async function saveResultsForm(form) {
@@ -3439,7 +3441,7 @@ let priceInquiryInitialized = false;
 
 async function initPriceInquiry() {
   try {
-    const data = await API.request("/api/tests?query=");
+    const data = await API.request("/api/tests?query=&summary=1");
     priceInquiryTests = (data.tests || []).map(t => ({
       ...t,
       inquiryCategory: mapToInquiryCategory(t)
@@ -3543,7 +3545,7 @@ function renderPriceInquiryList() {
   const candidates = category ? priceInquiryTests.filter(t => t.inquiryCategory === category) : priceInquiryTests;
   const filtered = searchCatalogue(candidates, searchEl.value);
   
-  list.innerHTML = filtered.map(t => `
+  renderCatalogueList(list, filtered, t => `
     <div class="list-item">
       <div>
         <strong>${escapeHtml(catalogueDisplayName(t))}</strong> (${escapeHtml(t.code || "-")})<br/>
@@ -3551,18 +3553,18 @@ function renderPriceInquiryList() {
       </div>
       <button class="secondary-btn" data-add-to-quote="${t.id}">Add to Quote</button>
     </div>
-  `).join("");
-  
-  list.querySelectorAll("[data-add-to-quote]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const test = priceInquiryTests.find(t => t.id === Number(btn.dataset.addToQuote));
-      if (test) {
-        priceInquiryQuote.push(test);
-        renderQuoteList();
-      }
-    });
-  });
+  `);
 }
+
+document.getElementById("priceInquiryList")?.addEventListener("click", event => {
+  const button = event.target.closest("[data-add-to-quote]");
+  if (!button) return;
+  const test = priceInquiryTests.find(t => t.id === Number(button.dataset.addToQuote));
+  if (test) {
+    priceInquiryQuote.push(test);
+    renderQuoteList();
+  }
+});
 
 function renderQuoteList() {
   const list = document.getElementById("quoteList");

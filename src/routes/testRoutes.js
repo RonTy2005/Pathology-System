@@ -18,7 +18,8 @@ const widal = require('../services/widal');
 const { stoolObt } = require('../services/routineExaminations');
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
-const { searchCatalogue, isSemenSearch, isUrinePregnancySearch, isAnaSearch, isAnfQualitativeTest } = require('../../frontend/scripts/catalogueSearch');
+const { searchCatalogue, hasCatalogueMatch, isSemenSearch, isUrinePregnancySearch, isAnaSearch, isAnfQualitativeTest,
+  isSerumTriglycerides, isTriglycerideSearch } = require('../../frontend/scripts/catalogueSearch');
 const urinePregnancy = require('../services/urinePregnancy');
 const { sanitizeRichReportBody } = require("../utils/richReportBody");
 
@@ -130,6 +131,8 @@ function decodeReportDescriptionText(value) {
 }
 
 function sampleResultValue(test, parameter) {
+  if (isSerumTriglycerides(test) && /^(triglycerides?|tg|result)$/i.test(parameter.parameter_name || parameter.parameterName)
+      && /^mg\/dl$/i.test(parameter.unit)) return '100.00';
   if (isAnfQualitativeTest(test) && !String(test.report_body || test.reportBody || '').trim()) return 'Negative';
   if (urinePregnancy.isUrinePregnancyTest(test) && !String(test.report_body || test.reportBody || '').trim()) {
     return urinePregnancy.isResult(parameter) ? 'Negative' : '';
@@ -868,13 +871,50 @@ testRouter.get("/:id/sample-report-status", allowPermissions(PERMISSIONS.MANAGE_
   return state ? res.json({ state }) : res.status(404).json({ message: 'Sample preview status unavailable' });
 });
 
+// Keep each read below the SQLite variable limit on older installations.
+// Registration and quotes only need catalogue details, not report templates.
+async function loadCatalogueParameters(tests) {
+  const byId = new Map(tests.map(test => [test.id, test]));
+  for (const test of tests) test.parameters = [];
+  for (let start = 0; start < tests.length; start += 400) {
+    const ids = tests.slice(start, start + 400).map(test => test.id);
+    const rows = await all(
+      `SELECT p.test_id, p.id, p.parameter_name, p.unit, p.normal_range, p.bold_lower_limit, p.bold_upper_limit, p.reference_value_customized, p.entry_mode, p.calculation_formula, p.calculation_precision, p.display_order,
+              (SELECT d.default_value FROM test_result_defaults d WHERE d.test_id = p.test_id AND d.parameter_name = p.parameter_name COLLATE NOCASE) AS default_result
+       FROM test_parameters p
+       WHERE p.test_id IN (${ids.map(() => '?').join(',')})
+       ORDER BY p.test_id, p.display_order, p.id`,
+      ids
+    );
+    for (const { test_id, ...parameter } of rows) byId.get(test_id).parameters.push(parameter);
+  }
+}
+
 testRouter.get("/", async (req, res, next) => {
   try {
     const searchText = String(req.query.query || "").trim();
+    const resultEntry = req.query.resultEntry === '1';
+    const summary = req.query.summary === '1' && !resultEntry;
+    const suggestions = summary && req.query.suggest === '1';
+    // A visit already has the IDs. A primary-key lookup avoids a separate
+    // network round trip and full catalogue search for every test on the bill.
+    if (resultEntry && req.query.testIds !== undefined) {
+      const ids = [...new Set(String(req.query.testIds).split(',').map(Number))];
+      if (ids.length > 400 || !ids.every(id => Number.isSafeInteger(id) && id > 0)) {
+        return res.status(400).json({ message: 'Invalid catalogue test IDs' });
+      }
+      const tests = await all(
+        `SELECT t.*, EXISTS (SELECT 1 FROM test_bundle_items WHERE bundle_test_id = t.id) AS is_bundle
+         FROM tests t WHERE t.active = 1 AND t.id IN (${ids.map(() => '?').join(',')})`, ids
+      );
+      await loadCatalogueParameters(tests);
+      for (const test of tests) test.parameters = orderResultEntryParameters(test);
+      return res.json({ tests });
+    }
     const query = `%${searchText}%`;
     const candidates = await all(
       `
-      SELECT t.*,
+      SELECT ${summary ? 't.id, t.name, t.code, t.category, t.price, t.sample_type' : 't.*'},
              EXISTS(
                SELECT 1 FROM test_bundle_items tbi
                WHERE tbi.bundle_test_id = t.id
@@ -893,6 +933,7 @@ testRouter.get("/", async (req, res, next) => {
       WHERE (t.active = 1 OR (? AND t.name = ? COLLATE NOCASE))
         AND (t.name LIKE ? OR COALESCE(t.code, '') LIKE ? OR COALESCE(t.category, '') LIKE ?
              OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin'))
+             OR (? AND t.name LIKE '%triglyceride%')
              OR (? AND (t.name LIKE '%semen analysis%' OR t.name LIKE '%seminogram%' OR t.code LIKE 'SEMEN001'))
              OR (? AND (t.name LIKE '%preg%' OR t.name LIKE '%hcg%' OR t.name LIKE 'UPT'))
              OR (? AND (t.name LIKE '%anf%' OR t.name LIKE 'ANA%' OR t.name LIKE '%nuclear%' OR t.code LIKE 'ANFQUAL001'))
@@ -902,10 +943,16 @@ testRouter.get("/", async (req, res, next) => {
       `,
       [Number(req.query.resultEntry === '1' && (require('../services/mantoux').matches({ name: searchText })
         || urinePregnancy.isUrinePregnancyTest({ name: searchText }) || widal.matches({ name: searchText }))),
-        searchText, query, query, query, searchText.toLowerCase(), Number(isSemenSearch(searchText)),
+        searchText, query, query, query, searchText.toLowerCase(), Number(isTriglycerideSearch(searchText.toLowerCase())), Number(isSemenSearch(searchText)),
         Number(isUrinePregnancySearch(searchText)), Number(isAnaSearch(searchText)), searchText.toLowerCase()]
     );
-    const tests = searchText ? searchCatalogue(candidates, searchText) : candidates;
+    let tests = searchText ? searchCatalogue(candidates, searchText) : candidates;
+    // A lab's custom ANA may be quantitative. Its fields disambiguate the search shortcut.
+    await loadCatalogueParameters(summary ? tests.filter(test => isAnaSearch(test.name)) : tests);
+    // Check all matches before limiting the dropdown so a duplicate name
+    // outside the first eight rows never triggers the create-test prompt.
+    const hasExactMatch = suggestions ? hasCatalogueMatch(tests, searchText) : undefined;
+    if (suggestions) tests = tests.slice(0, 8);
 
     for (const test of tests) {
       test.billing_only = isBillingOnlyTest(test);
@@ -915,19 +962,12 @@ testRouter.get("/", async (req, res, next) => {
         test.bundle_price = components.reduce((total, item) => total + Number(item.price), 0);
         test.bundle_item_count = components.length;
       }
-      test.parameters = await all(
-        `SELECT p.id, p.parameter_name, p.unit, p.normal_range, p.bold_lower_limit, p.bold_upper_limit, p.reference_value_customized, p.entry_mode, p.calculation_formula, p.calculation_precision, p.display_order,
-                (SELECT d.default_value FROM test_result_defaults d WHERE d.test_id = p.test_id AND d.parameter_name = p.parameter_name COLLATE NOCASE) AS default_result
-         FROM test_parameters p
-         WHERE p.test_id = ?
-         ORDER BY p.display_order ASC, p.id ASC`,
-        [test.id]
-      );
-      if (req.query.resultEntry === "1") test.parameters = orderResultEntryParameters(test);
+      if (summary) continue;
+      if (resultEntry) test.parameters = orderResultEntryParameters(test);
       test.standard_report_description = getStandardReportDescription(test);
     }
 
-    res.json({ tests });
+    res.json({ tests, hasExactMatch });
   } catch (error) {
     next(error);
   }

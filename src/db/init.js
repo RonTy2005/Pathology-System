@@ -10446,6 +10446,55 @@ async function ensureComprehensiveMetabolicPanelTestConfiguration() {
   }
 }
 
+async function addStandaloneTriglycerides() {
+  const { isSerumTriglycerides } = require('../../frontend/scripts/catalogueSearch');
+  const candidates = await all(`SELECT t.id, t.name, t.sample_type, t.report_body,
+      EXISTS (SELECT 1 FROM test_bundle_items WHERE bundle_test_id = t.id) AS is_bundle
+    FROM tests t WHERE lower(t.name) LIKE '%triglyceride%'`);
+  const existing = candidates.filter(isSerumTriglycerides);
+  // Copy the lab's lipid-profile settings once. Later changes to either test
+  // remain independent, including deliberately blank reference intervals.
+  const [field] = getFallbackReportParameters({ name: 'Triglycerides' });
+  const source = await get(`SELECT p.* FROM test_parameters p JOIN tests t ON t.id = p.test_id
+    WHERE t.active = 1 AND t.code = 'LIPID' AND lower(trim(p.parameter_name)) IN ('triglycerides','triglyceride')
+    ORDER BY p.display_order, p.id LIMIT 1`);
+  const settings = [source ? source.unit : field.unit, source ? source.normal_range : field.normalRange,
+    source?.reference_value_customized ?? 0, source?.bold_lower_limit ?? null, source?.bold_upper_limit ?? null];
+  await transaction(async () => {
+    if (!existing.length) {
+      const name = ['Triglycerides', 'Triglycerides (TG)', 'Serum Triglycerides'].find(label =>
+        !candidates.some(test => test.name.toLowerCase() === label.toLowerCase()));
+      if (!name) return;
+      const codes = await all("SELECT upper(code) AS code FROM tests WHERE upper(code) IN ('TG','TRIG')");
+      const code = ['TG', 'TRIG'].find(value => !codes.some(row => row.code === value)) || null;
+      const created = await run(`INSERT INTO tests(name, code, category, sample_type, price, turnaround_hours, active, created_at)
+        VALUES (?, ?, 'Biochemistry', 'Serum', 0, 24, 1, ?)`, [name, code, buildNow()]);
+      existing.push({ id: created.id });
+    }
+    for (const test of existing) {
+      if (String(test.report_body || '').trim()) continue;
+      const rows = await all('SELECT * FROM test_parameters WHERE test_id = ?', [test.id]);
+      if (!rows.length) {
+        await run(`INSERT INTO test_parameters(test_id, parameter_name, unit, normal_range,
+          reference_value_customized, bold_lower_limit, bold_upper_limit, entry_mode, display_order)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'manual', 1)`, [test.id, field.parameterName, ...settings]);
+      } else {
+        // Older batch imports supplied only a placeholder named Result.
+        const [row] = rows;
+        if (rows.length !== 1 || row.parameter_name !== 'Result' || row.unit !== 'N/A' || row.normal_range !== 'N/A'
+            || row.reference_value_customized || row.bold_lower_limit != null || row.bold_upper_limit != null
+            || row.entry_mode !== 'manual') continue;
+        // Reopening an older result matches its saved parameter by name.
+        const used = await get(`SELECT 1 FROM visit_tests vt JOIN results r ON r.visit_test_id = vt.id
+          WHERE vt.test_id = ? AND r.parameter_name = 'Result' COLLATE NOCASE LIMIT 1`, [test.id]);
+        await run(`UPDATE test_parameters SET parameter_name = ?, unit = ?, normal_range = ?,
+          reference_value_customized = ?, bold_lower_limit = ?, bold_upper_limit = ? WHERE id = ?`,
+          [used ? row.parameter_name : field.parameterName, ...settings, row.id]);
+      }
+    }
+  });
+}
+
 async function addSerumNaKClPanel() {
   const name = 'Na, K & Cl (Sodium, Potassium & Chloride)';
   const code = 'NAKCL';
@@ -14341,6 +14390,7 @@ async function initializeDatabase() {
   await applyOneTimeMigration('lipid-profile-calculations-v1', enableLipidProfileCalculations);
   await applyOneTimeMigration('numeric-result-limits-v1', seedNumericBoldLimits);
   await applyOneTimeMigration('serum-na-k-cl-panel-v1', addSerumNaKClPanel);
+  await applyOneTimeMigration('standalone-triglycerides-v1', addStandaloneTriglycerides);
   // Run after restoring lab settings. Explicit urine assays have their own catalogue entries.
   await applyOneTimeMigration('po4-serum-specimen-v1', async () => {
     const rows = await all("SELECT id, name, code FROM tests WHERE lower(trim(sample_type)) LIKE '%urine%'");

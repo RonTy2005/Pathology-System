@@ -221,6 +221,44 @@ function enableDesktopScrollRepaintRecovery() {
 
 enableDesktopScrollRepaintRecovery();
 
+// Search operates on the full catalogue. In lightweight mode, only create
+// cards as the user approaches them in the scrollable list.
+const catalogueObservers = new WeakMap();
+function renderCatalogueList(list, items, renderItem) {
+  catalogueObservers.get(list)?.disconnect();
+  catalogueObservers.delete(list);
+  const chunk = 40;
+  if (!document.documentElement.classList.contains('labshield-lightweight') ||
+      items.length <= chunk || typeof IntersectionObserver === 'undefined') {
+    list.innerHTML = items.map(renderItem).join('');
+    return;
+  }
+  list.replaceChildren();
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'secondary-btn';
+  more.textContent = 'Show more tests';
+  list.append(more);
+  let offset = 0;
+  const append = () => {
+    if (more.parentElement !== list) return;
+    more.insertAdjacentHTML('beforebegin', items.slice(offset, offset + chunk).map(renderItem).join(''));
+    offset += chunk;
+    if (offset >= items.length) {
+      observer.disconnect();
+      catalogueObservers.delete(list);
+      more.remove();
+    }
+  };
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) append();
+  }, { root: list, rootMargin: '0px 0px 300px' });
+  catalogueObservers.set(list, observer);
+  more.addEventListener('click', append);
+  append();
+  observer.observe(more);
+}
+
 function getBusinessName() {
   return currentBusinessName;
 }
@@ -1800,13 +1838,17 @@ function markAdditionalReportDataSaved(form) {
 
 function attachResultAdditionalText(form) {
   const testId = Number(form.dataset.testId);
-  const suggestions = Number.isInteger(testId) && testId > 0 && typeof API?.request === "function"
-    ? API.request(`/api/visits/test-addition-suggestions/${testId}`).catch(() => null) : null;
-  form.querySelectorAll('[data-addition-position]').forEach(panel => attachAdditionPanel(panel, suggestions));
+  // Most reports use no extra fields. Fetch suggestions only on demand,
+  // sharing one request across the text and test rows for this form.
+  let suggestions;
+  const loadSuggestions = Number.isInteger(testId) && testId > 0 && typeof API?.request === "function"
+    ? () => suggestions ??= API.request(`/api/visits/test-addition-suggestions/${testId}`).catch(() => null)
+    : null;
+  form.querySelectorAll('[data-addition-position]').forEach(panel => attachAdditionPanel(panel, loadSuggestions));
   markAdditionalReportDataSaved(form);
 }
 
-function attachAdditionPanel(panel, suggestions) {
+function attachAdditionPanel(panel, loadSuggestions) {
   const button = panel.querySelector('[data-additional-text-toggle]');
   const menu = panel.querySelector('[data-additional-text-holder]');
   const list = panel.querySelector('[data-additional-blocks]');
@@ -1814,21 +1856,24 @@ function attachAdditionPanel(panel, suggestions) {
     menu.hidden = !expanded;
     button.setAttribute('aria-expanded', String(expanded));
   };
-  button.addEventListener('click', () => setExpanded(menu.hidden));
-  list.querySelectorAll('[data-additional-block]').forEach(block => attachAdditionBlock(block, suggestions));
+  button.addEventListener('click', () => {
+    if (menu.hidden) loadSuggestions?.();
+    setExpanded(menu.hidden);
+  });
+  list.querySelectorAll('[data-additional-block]').forEach(block => attachAdditionBlock(block, loadSuggestions));
   menu.addEventListener('click', event => {
     const choice = event.target.closest('[data-additional-mode]');
     if (!choice || choice.disabled || button.disabled) return;
     const block = choice.dataset.additionalMode === 'text' ? {text: ''} : {rows: [{}]};
     list.insertAdjacentHTML('beforeend', renderReportAdditionBlock(block));
     const holder = list.lastElementChild;
-    attachAdditionBlock(holder, suggestions);
+    attachAdditionBlock(holder, loadSuggestions, true);
     setExpanded(false);
     holder.querySelector('[data-additional-rich-editor], [data-additional-investigation]').focus();
   });
 }
 
-function attachAdditionBlock(holder, suggestions) {
+function attachAdditionBlock(holder, loadSuggestions, justAdded = false) {
   holder.querySelector('[data-remove-additional-text]')?.addEventListener('click', () => holder.remove());
   const suggestionState = { text: [], rows: [], activeRow: null };
   const textInput = holder.querySelector("[data-additional-report-text]");
@@ -1942,8 +1987,9 @@ function attachAdditionBlock(holder, suggestions) {
     if (!holder.querySelector('[data-additional-test-row]')) holder.remove();
   });
 
-  if (suggestions) {
-    suggestions.then((data) => {
+  if (!loadSuggestions) return;
+  const populateSuggestions = () => {
+    loadSuggestions().then((data) => {
       suggestionState.text = Array.isArray(data?.textSuggestions) ? data.textSuggestions.filter((value) => typeof value === "string" && value.trim()) : [];
       suggestionState.rows = normalizeAdditionalResultRows(data?.rowSuggestions || []);
       if (textEditor && document.activeElement === textEditor) showTextSuggestions(textEditor.innerText);
@@ -1955,7 +2001,9 @@ function attachAdditionBlock(holder, suggestions) {
       // Suggestions are a convenience only; report entry must remain usable if
       // an older server has not yet received this update.
     });
-  }
+  };
+  if (justAdded) populateSuggestions();
+  else holder.addEventListener('focusin', populateSuggestions, { once: true });
 }
 
 async function savePendingResultAdditionalText(container, saveForm, visitId = null, includeResults = false) {
@@ -2088,6 +2136,30 @@ function renderWidalEntry(parameters, saved = [], disabled = false) {
 }
 
 let resultChoiceId = 0;
+async function loadResultEntryCatalogue(tests) {
+  const ids = [...new Set(tests.map(test => Number(test.test_id)).filter(id => Number.isSafeInteger(id) && id > 0))];
+  const byId = new Map();
+  for (let start = 0; start < ids.length; start += 400) {
+    const batch = ids.slice(start, start + 400);
+    const data = await API.request(`/api/tests?resultEntry=1&testIds=${batch.join(',')}`);
+    for (const item of data.tests) byId.set(Number(item.id), item);
+  }
+
+  // Older visits may refer to a retired format or have only a test name.
+  // Keep the established exact-name fallback and the visit's original order.
+  const catalogue = new Map();
+  for (const test of tests) {
+    const id = Number(test.test_id);
+    let matched = byId.get(id);
+    if (!matched && test.name) {
+      const data = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}&resultEntry=1`);
+      matched = data.tests.find(item => Number(item.id) === id) || data.tests.find(item => item.name === test.name);
+    }
+    catalogue.set(test, matched);
+  }
+  return catalogue;
+}
+
 function renderResultEntryFields(test, saved, dates, visitTest, disabled) {
   const parameters = prepareResultEntryParameters(test, saved);
   if (parameters[0]?.widalRow) return renderWidalEntry(parameters, saved, disabled);
@@ -2646,7 +2718,8 @@ function attachResultEntryKeyboardNavigation(container) {
     if (nextField) {
       nextField.focus({ preventScroll: true });
       nextField.select?.();
-      nextField.scrollIntoView({ block: "center", behavior: "smooth" });
+      const lightweight = document.documentElement.classList.contains("labshield-lightweight");
+      nextField.scrollIntoView({ block: "center", behavior: lightweight ? "auto" : "smooth" });
       return;
     }
 

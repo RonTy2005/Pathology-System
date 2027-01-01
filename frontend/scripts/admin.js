@@ -1574,7 +1574,7 @@ function updateWorkspaceEmptyState() {
   }
 }
 
-function openTaskWindow(hash) {
+function openTaskWindow(hash, { refresh = true } = {}) {
   if (!canOpenWindow(hash)) {
     hash = ["#window-overview", "#window-test-catalog", "#window-employee-management", "#window-associate-setup"].find(canOpenWindow);
     if (!hash) return;
@@ -1598,6 +1598,7 @@ function openTaskWindow(hash) {
   requestAnimationFrame(() => target.scrollIntoView({ behavior: "auto", block: "start" }));
 
   // Auto-refresh data to ensure it's always up-to-date
+  if (!refresh) return;
   if (hash === '#window-overview') loadDashboard().catch(console.error);
   if (hash === '#window-business-settings') loadBusinessSettings().catch(console.error);
   if (hash === '#window-report-doctor-signature') loadReportDoctorSignatureSettings().catch(console.error);
@@ -1607,7 +1608,10 @@ function openTaskWindow(hash) {
   if (hash === '#window-full-financial-report') setDefaultFinancialReportDates();
   if (hash === '#window-vendor-management') loadVendors().catch(console.error);
   if (hash === '#window-associate-setup') loadAssociates().catch(error => showMessage('associateMessage', error.message, true));
-  if (hash === '#window-doctor-setup') loadDoctors().catch(console.error);
+  if (hash === '#window-doctor-setup') {
+    API.request('/api/tests/categories').then(data => { testCategories = data.categories || []; }).catch(console.error);
+    loadDoctors().catch(console.error);
+  }
   if (hash === '#window-test-catalog') loadTests().catch(console.error);
   if (hash === '#window-registration-payments') loadRegistrationFees();
   if (hash === '#window-daily-accounts-log') loadDailyAccountsLog().catch(console.error);
@@ -2554,7 +2558,7 @@ async function loadDoctors() {
       } catch (e) {}
 
       showMessage("doctorMessage", `Editing ${doctor.name}`);
-      openTaskWindow("#window-doctor-setup");
+      openTaskWindow("#window-doctor-setup", { refresh: false });
     });
   });
 
@@ -2808,95 +2812,84 @@ function renderTestList(query = "") {
   const canEditTests = canManageTests();
   const filteredTests = searchCatalogue(testsCache, query);
 
+  renderCatalogueList(testList, filteredTests, test => {
+    const billingOnly = ReportEligibility.isBillingOnlyTest(test);
+    const parameterSummary = !test.is_bundle && isUrinePregnancyTest(test) && !String(test.report_body || '').trim()
+      ? "Result (Positive / Negative)"
+      : (test.parameters || []).length
+      ? test.parameters
+          .map((parameter) => `${parameter.parameter_name}${parameter.unit ? ` (${parameter.unit})` : ""}${parameter.normal_range ? ` - ${parameter.normal_range}` : ""}${parameter.entry_mode === "calculated" ? " • Auto-calculated" : ""}`)
+          .join(", ")
+      : "No parameter details added";
+
+    return `
+      <div class="list-item">
+        <strong>${escapeHtml(catalogueDisplayName(test))}</strong><br />
+        <span>${test.code || "No code"} • ${test.category || "General"} • ${test.sample_type || "Sample type not set"}</span><br />
+        <span>Price: ${currency(test.price)} • Process: ${test.turnaround_hours || 24} hours</span><br />
+        <span>${billingOnly ? 'Billing only - no report format required' : parameterSummary}</span>
+        ${!billingOnly && test.report_body ? '<br /><span class="catalog-report-text-badge">Custom report text included</span>' : ""}
+        <div class="actions-row">
+          ${!billingOnly ? `<button class="secondary-btn" data-preview-test="${test.id}" type="button">Preview Report</button>` : ''}
+          ${canEditTests
+            ? `
+              <button class="secondary-btn" data-edit-test="${test.id}" type="button">Edit test</button>
+              <button class="danger-btn" data-delete-test="${test.id}" type="button">Delete test</button>
+            `
+            : '<button class="secondary-btn" type="button" disabled>Edit locked</button>'}
+        </div>
+      </div>
+    `;
+  });
   if (!filteredTests.length) {
     testList.innerHTML = `<div class="empty-state">No tests found matching "${escapeHtml(query)}".</div>`;
+  }
+}
+
+// One handler also covers cards appended later as the list scrolls.
+testList?.addEventListener("click", async event => {
+  const button = event.target.closest("[data-preview-test], [data-edit-test], [data-delete-test]");
+  if (!button) return;
+  if (button.dataset.previewTest) {
+    const token = localStorage.getItem("labToken");
+    window.open(`/api/tests/${button.dataset.previewTest}/sample-report?token=${token}`, "_blank");
     return;
   }
+  if (!canManageTests()) return;
+  const test = testsCache.find(item => item.id === Number(button.dataset.editTest || button.dataset.deleteTest));
+  if (!test) return;
+  if (button.dataset.editTest) {
+    document.getElementById("editingTestId").value = test.id;
+    document.getElementById("testName").value = test.name || "";
+    document.getElementById("testCode").value = test.code || "";
+    document.getElementById("testCategory").value = test.category || "";
+    document.getElementById("testSampleType").value = test.sample_type || "";
+    document.getElementById("testPrice").value = test.price || 0;
+    document.getElementById("testTurnaroundHours").value = test.turnaround_hours || 24;
+    setTestParameterRows(test.parameters || []);
+    beginReportBodyHistory(test.id, test.report_body || "", test.default_report_body ?? (test.report_body || ""));
+    renderStandardReportDescription(test.standard_report_description);
+    void loadStandardReportDescription(test, true);
+    document.getElementById("saveTestBtn").textContent = "Update test";
+    showMessage("testMessage", `Editing ${test.name}`);
+    openTaskWindow("#window-test-catalog", { refresh: false });
+  } else {
+    if (!confirm(`Permanently delete "${test.name}" from the test catalog? This cannot be undone.`)) {
+      return;
+    }
 
-  testList.innerHTML = filteredTests
-    .map((test) => {
-      const billingOnly = ReportEligibility.isBillingOnlyTest(test);
-      const parameterSummary = !test.is_bundle && isUrinePregnancyTest(test) && !String(test.report_body || '').trim()
-        ? "Result (Positive / Negative)"
-        : (test.parameters || []).length
-        ? test.parameters
-            .map((parameter) => `${parameter.parameter_name}${parameter.unit ? ` (${parameter.unit})` : ""}${parameter.normal_range ? ` - ${parameter.normal_range}` : ""}${parameter.entry_mode === "calculated" ? " • Auto-calculated" : ""}`)
-            .join(", ")
-        : "No parameter details added";
-
-      return `
-        <div class="list-item">
-          <strong>${escapeHtml(catalogueDisplayName(test))}</strong><br />
-          <span>${test.code || "No code"} • ${test.category || "General"} • ${test.sample_type || "Sample type not set"}</span><br />
-          <span>Price: ${currency(test.price)} • Process: ${test.turnaround_hours || 24} hours</span><br />
-          <span>${billingOnly ? 'Billing only - no report format required' : parameterSummary}</span>
-          ${!billingOnly && test.report_body ? '<br /><span class="catalog-report-text-badge">Custom report text included</span>' : ""}
-          <div class="actions-row">
-            ${!billingOnly ? `<button class="secondary-btn" data-preview-test="${test.id}" type="button">Preview Report</button>` : ''}
-            ${canEditTests
-              ? `
-                <button class="secondary-btn" data-edit-test="${test.id}" type="button">Edit test</button>
-                <button class="danger-btn" data-delete-test="${test.id}" type="button">Delete test</button>
-              `
-              : '<button class="secondary-btn" type="button" disabled>Edit locked</button>'}
-          </div>
-        </div>
-      `;
-    })
-    .join("");
-
-  testList.querySelectorAll("[data-edit-test]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const test = filteredTests.find((item) => item.id === Number(button.dataset.editTest));
-      if (!test) return;
-
-      document.getElementById("editingTestId").value = test.id;
-      document.getElementById("testName").value = test.name || "";
-      document.getElementById("testCode").value = test.code || "";
-      document.getElementById("testCategory").value = test.category || "";
-      document.getElementById("testSampleType").value = test.sample_type || "";
-      document.getElementById("testPrice").value = test.price || 0;
-      document.getElementById("testTurnaroundHours").value = test.turnaround_hours || 24;
-      setTestParameterRows(test.parameters || []);
-      beginReportBodyHistory(test.id, test.report_body || "", test.default_report_body ?? (test.report_body || ""));
-      renderStandardReportDescription(test.standard_report_description);
-      void loadStandardReportDescription(test, true);
-      document.getElementById("saveTestBtn").textContent = "Update test";
-      showMessage("testMessage", `Editing ${test.name}`);
-      openTaskWindow("#window-test-catalog");
-    });
-  });
-
-  testList.querySelectorAll("[data-preview-test]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const testId = button.dataset.previewTest;
-      const token = localStorage.getItem("labToken");
-      window.open(`/api/tests/${testId}/sample-report?token=${token}`, "_blank");
-    });
-  });
-
-  testList.querySelectorAll("[data-delete-test]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const test = filteredTests.find((item) => item.id === Number(button.dataset.deleteTest));
-      if (!test) return;
-
-      if (!confirm(`Permanently delete "${test.name}" from the test catalog? This cannot be undone.`)) {
-        return;
+    try {
+      await API.request(`/api/tests/${test.id}?_=${Date.now()}`, { method: "DELETE" });
+      if (document.getElementById("editingTestId").value === String(test.id)) {
+        resetTestForm();
       }
-
-      try {
-        await API.request(`/api/tests/${test.id}?_=${Date.now()}`, { method: "DELETE" });
-        if (document.getElementById("editingTestId").value === String(test.id)) {
-          resetTestForm();
-        }
-        showMessage("testMessage", `Deleted ${test.name} from the catalog.`);
-        await loadTests();
-      } catch (error) {
-        showMessage("testMessage", error.message, true);
-      }
-    });
-  });
-}
+      showMessage("testMessage", `Deleted ${test.name} from the catalog.`);
+      await loadTests();
+    } catch (error) {
+      showMessage("testMessage", error.message, true);
+    }
+  }
+});
 
 document.getElementById("role").addEventListener("change", (event) => {
   applyRoleDefaults(event.target.value);
@@ -4409,36 +4402,6 @@ feeForm?.addEventListener('submit',async event=>{
       });
     }
 
-    // Delegated workspaces load only the selected window in openTaskWindow.
-    if (isCatalogueWorkspaceUser() || isEmbeddedAssociateMode) return;
-    const startupLoads = [
-      ["dashboard", loadDashboard],
-      ["financial report", loadFinancialReport],
-      ["doctors", async () => {
-        const catData = await API.request("/api/tests/categories");
-        testCategories = catData.categories || [];
-        await loadDoctors();
-      }],
-      ["tests", loadTests],
-    ];
-
-    if (isAdminRole()) {
-      startupLoads.push(["users", loadUsers]);
-    }
-
-    const results = await Promise.allSettled(
-      startupLoads.map(async ([label, loader]) => {
-        try {
-          await loader();
-        } catch (error) {
-          throw new Error(`${label}: ${error.message}`);
-        }
-      })
-    );
-
-    results
-      .filter((result) => result.status === "rejected")
-      .forEach((result) => console.error("Admin startup load failed:", result.reason));
   } catch (error) {
     console.error("Admin initialization failed:", error);
   }

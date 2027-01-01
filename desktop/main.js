@@ -14,6 +14,7 @@ const { ensureAutomaticStartup } = require("./automaticStartup");
 const { ensureScheduledStartup } = require("./scheduledStartup");
 const { createServerAvailabilityGuard } = require("./serverAvailability");
 const { getInitialWindowBounds } = require("./windowSizing");
+const { createLightweightMode } = require("./lightweightMode");
 
 // Windows 7 (NT 6.1) graphics drivers commonly lose Chromium composited
 // layers after a long scroll.  Let Chromium use its software renderer there:
@@ -164,7 +165,7 @@ async function checkForDesktopUpdate({ interactive = false } = {}) {
   }
 }
 
-function createApplicationMenu() {
+function createApplicationMenu(lightweightMode) {
   const menu = Menu.buildFromTemplate([
     {
       label: "File",
@@ -184,7 +185,11 @@ function createApplicationMenu() {
     },
     {
       label: "View",
-      submenu: [{ role: "reload" }, { role: "forceReload" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }],
+      submenu: [
+        { role: "reload" }, { role: "forceReload" }, { type: "separator" },
+        lightweightMode.menuItem, { type: "separator" },
+        { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" },
+      ],
     },
     {
       label: "Window",
@@ -508,7 +513,11 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   const startupRegistration = ensureAutomaticStartup({ app, shell, appMode });
   serverAvailabilityGuard.start();
   createMainWindow();
-  createApplicationMenu();
+  const lightweightMode = await createLightweightMode(stableUserDataPath, legacyWindows, enabled => {
+    mainWindow?.webContents.send("lab-lms:lightweight-mode", enabled);
+  });
+  mainWindow.webContents.on("dom-ready", lightweightMode.apply);
+  createApplicationMenu(lightweightMode);
   await mainWindow.loadFile(path.join(__dirname, appMode === "server" ? "server-starting.html" : "connecting.html"));
   // A local startup screen must be visible even if an older graphics driver
   // never delivers Electron's ready-to-show event.

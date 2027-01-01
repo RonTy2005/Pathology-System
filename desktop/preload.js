@@ -1,5 +1,20 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+// Switch the active workspace and embedded admin tabs in place, without
+// reloading a registration or a report that is still being edited.
+let lightweight = false;
+function applyDisplayMode(doc) {
+  doc?.documentElement?.classList.toggle("labshield-lightweight", lightweight);
+}
+ipcRenderer.on("lab-lms:lightweight-mode", (_event, enabled) => {
+  lightweight = enabled;
+  applyDisplayMode(document);
+  document.querySelectorAll("iframe").forEach(frame => applyDisplayMode(frame.contentDocument));
+});
+document.addEventListener("load", event => {
+  if (event.target.tagName === "IFRAME") applyDisplayMode(event.target.contentDocument);
+}, true);
+
 contextBridge.exposeInMainWorld("labLmsConnection", {
   getStatus: () => ipcRenderer.invoke("lab-lms:connection-status"),
   retry: () => ipcRenderer.invoke("lab-lms:retry-connection"),

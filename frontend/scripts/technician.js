@@ -198,8 +198,6 @@ async function loadVisit(visitId) {
   for (const button of [saveAllResultsBtn, finalizeBtn, printBtn, viewReportBtn, nextReportBtn]) button.disabled = true;
   const data = await API.request(`/api/visits/${visitId}`);
   if (request !== assignedVisitRequest) return;
-  const reportData = await API.request(`/api/visits/${visitId}/report`).catch(() => null);
-  if (request !== assignedVisitRequest) return;
   showSelectedResultPatient(document.getElementById('assignedSelectedPatient'), data.visit);
   const user = getUser();
 
@@ -210,7 +208,9 @@ async function loadVisit(visitId) {
     return;
   }
 
-  renderReportDateControls(document.getElementById('assignedReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
+  const catalogue = await loadResultEntryCatalogue(pathologyTests);
+  if (request !== assignedVisitRequest) return;
+  renderReportDateControls(document.getElementById('assignedReportDates'), { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
   visitDetails.innerHTML = pathologyTests
     .map(
@@ -230,9 +230,7 @@ async function loadVisit(visitId) {
     .join("");
 
   for (const test of pathologyTests) {
-    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}&resultEntry=1`);
-    if (request !== assignedVisitRequest) return;
-    const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
+    const matched = catalogue.get(test);
     const holder = document.getElementById(`parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
     holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates, test,
@@ -281,11 +279,11 @@ async function loadVisit(visitId) {
   finalizeBtn.style.display = "";
   finalizeBtn.disabled = !hasPermission("finalize_reports");
   applyFinalReportLock(visitDetails, document.getElementById('assignedReportDates'), saveAllResultsBtn, finalizeBtn,
-    reportData?.report?.finalized || data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
+    data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
 
-  printBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
-  viewReportBtn.disabled = !hasPermission("view_reports") || !reportData?.report;
-  nextReportBtn.disabled = !hasPermission('enter_blood_results') || !reportData?.report?.finalized;
+  printBtn.disabled = !hasPermission("print_reports") || !data.visit.report_finalized;
+  viewReportBtn.disabled = !hasPermission("view_reports") || data.visit.report_finalized == null;
+  nextReportBtn.disabled = !hasPermission('enter_blood_results') || !data.visit.report_finalized;
 }
 
 async function loadPatientVisit(visitId) {
@@ -298,8 +296,6 @@ async function loadPatientVisit(visitId) {
   for (const button of [patientSaveAllResultsBtn, patientFinalizeBtn, patientPrintBtn, patientViewReportBtn, patientNextReportBtn]) button.disabled = true;
   const data = await API.request(`/api/visits/${visitId}`);
   if (request !== patientVisitRequest) return;
-  const reportData = await API.request(`/api/visits/${visitId}/report`).catch(() => null);
-  if (request !== patientVisitRequest) return;
   showSelectedResultPatient(document.getElementById('searchSelectedPatient'), data.visit);
   const user = getUser();
 
@@ -310,7 +306,9 @@ async function loadPatientVisit(visitId) {
     return;
   }
 
-  renderReportDateControls(document.getElementById('searchReportDates'), reportData?.report || { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
+  const catalogue = await loadResultEntryCatalogue(pathologyTests);
+  if (request !== patientVisitRequest) return;
+  renderReportDateControls(document.getElementById('searchReportDates'), { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
 
   patientVisitDetails.innerHTML = pathologyTests
     .map(
@@ -330,9 +328,7 @@ async function loadPatientVisit(visitId) {
     .join("");
 
   for (const test of pathologyTests) {
-    const testCatalog = await API.request(`/api/tests?query=${encodeURIComponent(test.name)}&resultEntry=1`);
-    if (request !== patientVisitRequest) return;
-    const matched = testCatalog.tests.find((item) => Number(item.id) === Number(test.test_id)) || testCatalog.tests.find((item) => item.name === test.name);
+    const matched = catalogue.get(test);
     const holder = document.getElementById(`patient-parameters-${test.id}`);
     if (attachCultureEntry(holder, test, matched, hasPermission("enter_blood_results") && (test.status !== "reported" || hasAccessControl("multiple_report_edit")))) continue;
     holder.innerHTML = renderResultEntryFields(matched, test.results || [], test.sputum_dates, test,
@@ -381,11 +377,11 @@ async function loadPatientVisit(visitId) {
   patientFinalizeBtn.style.display = "";
   patientFinalizeBtn.disabled = !hasPermission("finalize_reports");
   applyFinalReportLock(patientVisitDetails, document.getElementById('searchReportDates'), patientSaveAllResultsBtn, patientFinalizeBtn,
-    reportData?.report?.finalized || data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
+    data.visit.report_finalized || pathologyTests.every(test => test.status === 'reported'));
 
-  patientPrintBtn.disabled = !hasPermission("print_reports") || !reportData?.report?.finalized;
-  patientViewReportBtn.disabled = !hasPermission("view_reports") || !reportData?.report;
-  patientNextReportBtn.disabled = !hasPermission('enter_blood_results') || !reportData?.report?.finalized;
+  patientPrintBtn.disabled = !hasPermission("print_reports") || !data.visit.report_finalized;
+  patientViewReportBtn.disabled = !hasPermission("view_reports") || data.visit.report_finalized == null;
+  patientNextReportBtn.disabled = !hasPermission('enter_blood_results') || !data.visit.report_finalized;
 }
 
 document.getElementById("techVisitSearch").addEventListener("input", (event) => {

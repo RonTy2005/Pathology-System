@@ -179,20 +179,30 @@ async function main() {
         id:126, additional_report_text:'Old note', additional_report_rows_json:JSON.stringify([{investigation:'Old test'}])
       });
       const panel = form.querySelector('[data-addition-position]');
-      attachAdditionPanel(panel, Promise.resolve({
-        textSuggestions:['Saved phrase'],
-        rowSuggestions:[{investigation:'Saved test',result:'42',referenceValue:'10-50',unit:'U'}]
-      }));
+      const request = API.request;
+      const requested = [];
+      API.request = async url => {
+        requested.push(url);
+        return {
+          textSuggestions:['Saved phrase'],
+          rowSuggestions:[{investigation:'Saved test',result:'42',referenceValue:'10-50',unit:'U'}]
+        };
+      };
+      form.dataset.testId = 126;
+      attachResultAdditionalText(form);
+      if (requested.length) throw Error('Fetched templates before opening an additional field');
       for (const mode of ['text','test']) {
         panel.querySelector('[data-additional-text-toggle]').click();
         panel.querySelector('[data-additional-mode="'+mode+'"]').click();
-        await Promise.resolve();
+        await new Promise(resolve => setTimeout(resolve, 0));
         const block = panel.querySelector('[data-additional-blocks]').lastElementChild;
         const suggestion = block.querySelector('[data-additional-template]');
         if (!suggestion) throw new Error('Missing '+mode+' suggestion. Active '+document.activeElement.outerHTML.slice(0,120));
         suggestion.focus();
         suggestion.click();
       }
+      API.request = request;
+      if (requested.join() !== '/api/visits/test-addition-suggestions/126') throw Error('Expected one shared template request');
       const blocks = reportAdditionPayload(form).additionalReportBlocks;
       form.remove();
       return blocks;

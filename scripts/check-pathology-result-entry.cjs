@@ -26,16 +26,19 @@ async function main() {
         { id: 11, test_id: 1, name: 'Hb', category: 'Biochemistry', status: 'pending', technician_name: 'Technician A', results: [] },
         { id: 12, test_id: 2, name: 'FBS & PPBS (Fasting & Postprandial Blood Sugar)', category: 'Biochemistry', status: 'pending', technician_name: 'Technician B', results: [] }
       ];
+      const requests = [];
+      const visit = { report_finalized: 0 };
       API.request = async url => {
-        if (url === '/api/visits/1') return { visit: {}, tests };
-        if (url === '/api/visits/1/report') return { report: { finalized: false } };
-        if (url.startsWith('/api/tests?query=')) {
+        requests.push(url);
+        if (url === '/api/visits/1') return { visit, tests };
+        if (url.startsWith('/api/tests?')) {
           const params = new URL(url, location.href).searchParams;
           if (params.get('resultEntry') !== '1') throw Error('Missing result entry order');
-          const name = params.get('query');
-          const test = tests.find(t => t.name === name);
-          const names = test.test_id === 1 ? ['Hemoglobin (Hb)'] : ['Glucose, Fasting, Plasma', 'Glucose, Post Prandial, 2 Hours, Plasma'];
-          return { tests: [{ id: test.test_id, name, parameters: names.map(parameter_name => ({ parameter_name })) }] };
+          if (params.get('testIds') !== '1,2') throw Error('Expected a single request for both test IDs');
+          return { tests: tests.slice().reverse().map(test => {
+            const names = test.test_id === 1 ? ['Hemoglobin (Hb)'] : ['Glucose, Fasting, Plasma', 'Glucose, Post Prandial, 2 Hours, Plasma'];
+            return { id: test.test_id, name: test.name, parameters: names.map(parameter_name => ({ parameter_name })) };
+          }) };
         }
         return {};
       };
@@ -57,6 +60,9 @@ async function main() {
       }; check();
     })`);
     assert.equal(state.error, undefined);
+    assert.deepEqual(await win.webContents.executeJavaScript('requests'), [
+      '/api/visits/1', '/api/tests?resultEntry=1&testIds=1,2',
+    ]);
     assert.deepEqual(state.cards, [
       { id: '11', fields: ['Hemoglobin (Hb)'] },
       { id: '12', fields: ['Glucose, Fasting, Plasma', 'Glucose, Post Prandial, 2 Hours, Plasma'] },
@@ -86,10 +92,11 @@ async function main() {
     assert.deepEqual(saved,['12']);
     const afterFinalize=await win.webContents.executeJavaScript(`(async()=>{
       const states=[];
+      visit.report_finalized = 1;
       for(const edit of [false,true]){
         hasAccessControl=()=>edit;
         await loadResultsVisit(1);
-        applyFinalReportLock(resultsVisitDetails,resultsReportDates,resultsSaveAllBtn,resultsFinalizeBtn,true);
+        if (resultsPrintBtn.disabled || resultsViewReportBtn.disabled) throw Error('Saved report unavailable');
         states.push([resultsSaveAllBtn.disabled,resultsFinalizeBtn.disabled,
           resultsVisitDetails.querySelector('[data-visit-test-id="12"] input:not([type=checkbox])').disabled]);
       }

@@ -4212,21 +4212,25 @@ body:has(.app-shell) {
   .imaging-report-maker-layout.resizable-split.split-adjusted { grid-template-columns: var(--split-columns) !important; }
 }
 
-/* Windows 7 uses Chromium's software renderer. Avoid expensive translucent
-   layers and large shadows in the interactive workspace, while keeping
-   selection, focus, document contents and print output intact. */
+/* Windows 7 keeps its software-renderer safeguards even if the optional
+   lightweight mode is switched off. These rules never affect printing. */
 @media screen {
-  html.labshield-legacy-windows body { background: #f2f5f4 !important; }
-  html.labshield-legacy-windows .app-shell :is(.panel, .page-header, .metric-card, .result-card, .selection-card, .totals-card, .billing-box, .selected-tests, .list-item, .empty-state) {
+  html:is(.labshield-legacy-windows, .labshield-lightweight) body { background: #f2f5f4 !important; }
+  html:is(.labshield-legacy-windows, .labshield-lightweight) .app-shell :is(.panel, .page-header, .metric-card, .result-card, .selection-card, .totals-card, .billing-box, .selected-tests, .list-item, .empty-state) {
     background: #fff;
     box-shadow: none;
     backdrop-filter: none;
     contain: none;
   }
-  html.labshield-legacy-windows .app-shell .sidebar { background: #123e38; box-shadow: none; backdrop-filter: none; }
-  html.labshield-legacy-windows #visitForm > .inline-grid > .field,
-  html.labshield-legacy-windows #visitForm > .field { background: #fff; box-shadow: none; }
-  html.labshield-legacy-windows .app-shell :is(input, select, textarea, button) { transition: none; }
-  html.labshield-legacy-windows .app-shell :is(input, select, textarea, button):focus-visible { outline: 2px solid #087f73; outline-offset: 1px; }
-  html.labshield-legacy-windows .is-selected-result-visit { background: #e4f6f1 !important; box-shadow: inset 4px 0 #087f73 !important; }
+  html:is(.labshield-legacy-windows, .labshield-lightweight) .app-shell .sidebar { background: #123e38; box-shadow: none; backdrop-filter: none; }
+  html:is(.labshield-legacy-windows, .labshield-lightweight) #visitForm > .inline-grid > .field,
+  html:is(.labshield-legacy-windows, .labshield-lightweight) #visitForm > .field { background: #fff; box-shadow: none; }
+  html:is(.labshield-legacy-windows, .labshield-lightweight) .app-shell :is(input, select, textarea, button) { transition: none; }
+  html:is(.labshield-legacy-windows, .labshield-lightweight) .app-shell :is(input, select, textarea, button):focus-visible { outline: 2px solid #087f73; outline-offset: 1px; }
+  html.labshield-lightweight .app-shell :is(.list-item, .result-card, .sidebar-nav a, .result-btn, input, select, textarea, button) {
+    transition: none;
+    box-shadow: none;
+  }
+  html.labshield-lightweight .app-shell :is(.list-item, .result-card, .sidebar-nav a, .primary-btn, .secondary-btn):hover { transform: none; }
+  html:is(.labshield-legacy-windows, .labshield-lightweight) .is-selected-result-visit { background: #e4f6f1 !important; box-shadow: inset 4px 0 #087f73 !important; }
 }

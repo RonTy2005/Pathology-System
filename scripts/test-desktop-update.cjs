@@ -117,7 +117,7 @@ test("a resumed computer installs an overdue downloaded update immediately", asy
 
 test("the File menu and shortcut invoke the installed Windows updater on the main window", async () => {
   const mainSource = fs.readFileSync(path.resolve(__dirname, "../desktop/main.js"), "utf8");
-  assert.match(mainSource, /createMainWindow\(\);\s*createApplicationMenu\(\);\s*await mainWindow\.loadFile/);
+  assert.match(mainSource, /createMainWindow\(\);[\s\S]*?createApplicationMenu\(lightweightMode\);\s*await mainWindow\.loadFile/);
   const functions = mainSource.slice(mainSource.indexOf("async function showUpdateCheckResult"),
     mainSource.indexOf("function scheduleAutomaticUpdateCheck"));
   let appMenu, windowMenu, autoHide = true, visible = false, checks = 0, prompt;
@@ -127,7 +127,9 @@ test("the File menu and shortcut invoke the installed Windows updater on the mai
     setMenuBarVisibility(value) { visible = value; },
     isDestroyed: () => false,
   };
-  require("node:vm").runInNewContext(functions + "\ncreateApplicationMenu();", {
+  const lightweightMode = { menuItem: { label: "Lightweight mode", type: "checkbox" } };
+  require("node:vm").runInNewContext(functions + "\ncreateApplicationMenu(lightweightMode);", {
+    lightweightMode,
     mainWindow,
     Menu: { buildFromTemplate: items => items, setApplicationMenu(menu) { appMenu = menu; } },
     process: { platform: "win32" },
@@ -138,6 +140,7 @@ test("the File menu and shortcut invoke the installed Windows updater on the mai
     dialog: { showMessageBox(parent, options) { prompt = { parent, options }; } },
   });
   assert.equal(windowMenu, appMenu);
+  assert.ok(windowMenu.find(item => item.label === "View").submenu.includes(lightweightMode.menuItem));
   assert.equal(autoHide, false);
   assert.equal(visible, true);
   const file = windowMenu.find(item => item.label === "File");

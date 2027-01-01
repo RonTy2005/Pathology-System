@@ -964,14 +964,20 @@ async function getVisitDetails(visitId, user = null) {
     tests = tests.filter(test => !test.assigned_to || Number(test.assigned_to) === Number(user.id) || isPathologyTest(test.name, test.category));
   }
 
-  for (const test of tests) {
-    test.results = await all(
-      `SELECT parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report, value_bold, auto_bold, range_direction
-       FROM results
-       WHERE visit_test_id = ?
-       ORDER BY id ASC`,
-      [test.id]
+  // Only fetch results for the already permission-filtered tests. Keep the
+  // original entry order even when several tests share parameter names.
+  const resultsByTest = new Map(tests.map(test => [test.id, []]));
+  for (let start = 0; start < tests.length; start += 400) {
+    const ids = tests.slice(start, start + 400).map(test => test.id);
+    const rows = await all(
+      `SELECT visit_test_id, parameter_name, value, unit, normal_range, reference_value_customized, entry_mode, include_in_report, value_bold, auto_bold, range_direction
+       FROM results WHERE visit_test_id IN (${ids.map(() => '?').join(',')})
+       ORDER BY visit_test_id, id ASC`, ids
     );
+    for (const { visit_test_id, ...result } of rows) resultsByTest.get(visit_test_id).push(result);
+  }
+  for (const test of tests) {
+    test.results = resultsByTest.get(test.id);
     const days = sputumAfbDays(test);
     if (days && !test.is_outside) test.sputum_dates = sputumDates(days, visit.created_at);
     if (urineCulture.matchesCombined(test) && !test.is_outside

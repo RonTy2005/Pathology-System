@@ -5,6 +5,36 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { ensureScheduledStartup } = require('../desktop/scheduledStartup');
 const { ensureAutomaticStartup } = require('../desktop/automaticStartup');
+const { createLightweightMode, defaultLightweightMode } = require('../desktop/lightweightMode');
+
+test('lightweight mode defaults to on for legacy Windows, up to 4 GiB or two logical processors', () => {
+  const GiB = 1024 ** 3;
+  assert.equal(defaultLightweightMode(true, 8 * GiB, 4), true);
+  assert.equal(defaultLightweightMode(false, 4 * GiB, 8), true);
+  assert.equal(defaultLightweightMode(false, 8 * GiB, 2), true);
+  assert.equal(defaultLightweightMode(false, 8 * GiB, 4), false);
+  assert.equal(defaultLightweightMode(false, 0, 0), false);
+});
+
+test('desktop mode switches in place and the last choice survives a restart', async () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'labshield-display-'));
+  const seen = [];
+  try {
+    const mode = await createLightweightMode(dir, true, value => seen.push(value));
+    mode.apply();
+    assert.equal(mode.menuItem.checked, true);
+    await Promise.all([false, true, false].map(checked => mode.menuItem.click({ checked })));
+    mode.apply();
+    assert.deepEqual(seen, [true, false, true, false, false]);
+    const restored = await createLightweightMode(dir, true, value => seen.push(value));
+    assert.equal(restored.menuItem.checked, false);
+    restored.apply();
+    assert.equal(seen.at(-1), false);
+  } finally {
+    fs.rmSync(path.join(dir, 'lightweight-mode.json'), { force: true });
+    fs.rmdirSync(dir);
+  }
+});
 
 test('server and client sign-in tasks use hidden non-blocking registration and safely separated path arguments', async () => {
   for(const appMode of ['server','client']) {
