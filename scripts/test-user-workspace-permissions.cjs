@@ -65,6 +65,10 @@ test("blood result entry is a distinct permission from diagnostic report prepara
     roleHome(ROLES.BLOOD_SAMPLE_TECHNICIAN, { permissions: [PERMISSIONS.VIEW_REPORTS] }),
     "reception.html#reports",
   );
+  assert.equal(
+    roleHome(ROLES.BLOOD_SAMPLE_TECHNICIAN, { permissions: [] }),
+    "reception.html#technician-overview",
+  );
 });
 
 test("permission edits refresh an active user session instead of invalidating it", () => {

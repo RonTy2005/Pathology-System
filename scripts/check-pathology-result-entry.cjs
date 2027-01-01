@@ -9,6 +9,8 @@ async function main() {
   const root = path.resolve(__dirname, '../frontend/scripts');
   const reception = fs.readFileSync(path.join(root, 'reception.js'), 'utf8');
   const entry = reception.slice(reception.indexOf('async function loadResultsVisit('), reception.indexOf('\nasync function saveResultsForm('));
+  const output = reception.slice(reception.indexOf('function openResultsVisitReport('), reception.indexOf('resultsNextReportBtn.addEventListener('));
+  const reports = reception.slice(reception.indexOf('async function loadReportVisits('), reception.indexOf('document.getElementById("cancelPaymentBtn").addEventListener'));
   const saveAll = reception.slice(reception.indexOf('resultsSaveAllBtn.addEventListener("click"'), reception.indexOf('// Removed duplicate setDefaultResultsDateRange'));
   const server = http.createServer((req, res) => {
     if (req.url === '/common.js' || req.url === '/reportEligibility.js') {
@@ -44,6 +46,12 @@ async function main() {
       };
       const savedIds=[];
       const saveResultsForm=async form=>savedIds.push(form.dataset.visitTestId);
+      const reportsList = document.body.appendChild(document.createElement('div'));
+      const escapeHtml = escapeResultFieldHtml;
+      const resultsMessage = document.body.appendChild(document.createElement('p'));
+      resultsMessage.id = 'resultsMessage';
+      ${output}
+      ${reports}
       ${entry}
       ${saveAll}
       loadResultsVisit(1).then(() => { window.entryReady = true; }).catch(error => { window.entryError = String(error); });
@@ -103,6 +111,61 @@ async function main() {
       return states;
     })()`);
     assert.deepEqual(afterFinalize,[[true,true,true],[false,false,false]]);
+    const selection = await win.webContents.executeJavaScript(`(async () => {
+      hasAccessControl = () => false;
+      hasPermission = permission => permission !== 'print_reports';
+      await loadResultsVisit(1);
+      if (!resultsPrintBtn.disabled || resultsViewReportBtn.disabled) throw Error('Print permission not respected');
+      hasPermission = () => true;
+      await loadResultsVisit(1);
+      const boxes = resultsVisitDetails.querySelectorAll('[data-report-body-visit]');
+      if (boxes.length !== 2 || ![...boxes].every(box => box.checked && !box.disabled)) throw Error('Report choices should be enabled after finalization');
+      const calls = [];
+      const preview = document.body.appendChild(document.createElement('iframe'));
+      window.open = () => preview.contentWindow;
+      window.fetch = async url => {
+        calls.push(url);
+        return new Response('<html><body>Selected report</body></html>');
+      };
+      API.request = async url => {
+        if (url.includes('reportBodies=1')) return {visits: [
+          {id: 1, status: 'reported', reportBodies: tests},
+          {id: 2, status: 'reported', reportBodies: [{id: 13, name: 'Hb'}]}
+        ]};
+        calls.push(url);
+      };
+      printHtmlInHiddenFrame = frame => { calls.push('printed'); frame.remove(); };
+      const settle = () => new Promise(resolve => setTimeout(resolve, 30));
+      boxes[0].click();
+      if (!resultsVisitDetails.querySelector('[data-include-in-report]').checked) throw Error('Parameter selection changed');
+      resultsViewReportBtn.click();
+      await settle();
+      if (!preview.contentDocument.querySelector('.lab-preview-print')) throw Error('Missing preview print button');
+      await loadReportVisits();
+      const choices = reportsList.querySelectorAll('[data-report-body-visit]');
+      if (choices.length !== 3 || choices[0].checked || !choices[1].checked || !choices[2].checked) throw Error('Selections did not stay with their visit');
+      reportsList.querySelector('[data-print-report]').click();
+      await settle();
+      choices[1].click();
+      resultsPrintBtn.click();
+      resultsViewReportBtn.click();
+      await settle();
+      if (!resultsMessage.textContent.includes('Select at least one')) throw Error('Missing empty selection warning');
+      boxes[0].click();
+      resultsPrintBtn.click();
+      await settle();
+      boxes[1].click();
+      reportsList.querySelector('[data-view-report]').click();
+      await settle();
+      return {calls, savedIds};
+    })()`);
+    assert.deepEqual(selection, {calls: [
+      '/api/visits/1/report?format=html&visitTestIds=12',
+      '/api/visits/1/report?format=html&print=1&visitTestIds=12', '/api/visits/1/print', 'printed',
+      '/api/visits/1/report?format=html&print=1&visitTestIds=11', '/api/visits/1/print', 'printed',
+      '/api/visits/1/report?format=html',
+    ], savedIds: ['12']});
+    console.log('Finalized report selection works across entry, preview and print without editing results.');
     console.log('Reception result entry shows Hb and both fasting/PP fields together.');
   } finally { win.destroy(); server.close(); app.quit(); }
 }

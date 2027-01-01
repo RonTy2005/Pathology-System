@@ -1677,13 +1677,29 @@ async function loadTechnicianDepartmentOverview() {
     eeg_technician: { label: "EEG", department: "eeg" },
     endoscopy_technician: { label: "Endoscopy", department: "endoscopy" },
   };
-  const department = departmentByRole[getUser()?.role];
-  if (!department) return;
-
+  const role = getUser()?.role;
   const setText = (id, value) => {
     const element = document.getElementById(id);
     if (element) element.textContent = String(value);
   };
+  if (role === "blood_sample_technician") {
+    setText("technicianOverviewTitle", "Blood sample overview");
+    setText("technicianOverviewDescription", "Pathology visits registered today");
+    const counts = ["summaryTodaySamples", "summaryPendingReports", "summaryTotalReported"];
+    counts.forEach(id => setText(id, "…"));
+    try {
+      const data = await API.request("/api/visits/technician-summary");
+      setText("summaryTodaySamples", data.todaySamples);
+      setText("summaryPendingReports", data.pendingReports);
+      setText("summaryTotalReported", data.totalReported);
+    } catch (error) {
+      counts.forEach(id => setText(id, "–"));
+      setText("technicianOverviewDescription", "Unable to load today's activity. Open Overview again to retry.");
+    }
+    return;
+  }
+  const department = departmentByRole[role];
+  if (!department) return;
   setText("technicianOverviewTitle", "Overview");
   setText("technicianOverviewDescription", department.department === "all"
     ? "Activity across your assigned modalities from the last 48 hours"
@@ -1718,9 +1734,12 @@ function initializeNavigation() {
     "uroflowmetry_technician", "eeg_technician", "endoscopy_technician", "diagnostic_technician",
   ];
   const isTechnician = technicianRoles.includes(user?.role);
-  // Blood technicians continue using the established result-entry workflow.
-  // Other departmental technicians have their own departmental overview.
-  const isDiagnosticTechnician = isTechnician && user?.role !== "blood_sample_technician";
+  const isBloodTechnician = user?.role === "blood_sample_technician";
+  if (isBloodTechnician) {
+    document.getElementById("navOverview").href = "#technician-overview";
+    document.getElementById("technicianStatsGrid").hidden = false;
+    document.querySelector("#technician-overview .technician-department-stats").hidden = true;
+  }
   const canEditPatients = hasAccessControl("edit_patient_details");
   const canManagePatientVisits = canEditPatientVisitEntries();
   const patientManagementDescription = document.getElementById("patientManagementDescription");
@@ -1733,15 +1752,8 @@ function initializeNavigation() {
           ? "Search and edit patient tests"
           : "Search patients and access previous bills";
   }
-  const hasRegistrationOnlyAccess = isTechnician
-    && hasPermission("manage_patients")
-    && !hasPermission("manage_billing")
-    && !hasPermission("enter_blood_results")
-    && !hasPermission("view_reports")
-    && !hasPermission("print_reports")
-    && !hasPermission("download_reports");
   const technicianFallbackSection = () => {
-    if (isDiagnosticTechnician) return "#technician-overview";
+    if (isTechnician) return "#technician-overview";
     if (hasPermission("manage_patients")) return "#new-visit";
     if (hasPermission("edit_patient_entries")) return "#patient-management";
     if (hasPermission("manage_billing")) return "#billing";
@@ -1806,9 +1818,7 @@ function initializeNavigation() {
     if (href === "#technician-overview") return isTechnician;
     // Technicians with billing access can view bill history, not edit patient records.
     if (href === "#patient-management" && isTechnician && !hasPermission("manage_billing") && !hasPermission("edit_patient_entries") && !canEditPatients) return false;
-    // Reception Overview is for reception staff. Technicians keep their own
-    // department overview and should land on the first workspace they were
-    // explicitly permitted to use.
+    // Only the department overview is available to technicians.
     if (href === "#reception-summary" && isTechnician) return false;
 
     const permissions = sectionPermissions[href] || [];
@@ -1935,9 +1945,6 @@ function initializeNavigation() {
     const href = normalizeHref(link.getAttribute("href"));
     if (!href.startsWith("#")) return;
     if (!canOpenSection(href)) {
-      link.style.display = "none";
-    }
-    if (href === "#reception-summary" && isTechnician) {
       link.style.display = "none";
     }
   });
@@ -2648,12 +2655,12 @@ async function loadResultsVisit(visitId) {
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">
           <div style="display: flex; justify-content: space-between; align-items: flex-start;">
             <div>
-              <strong>${test.name}</strong><br />
+              ${renderReportEntryHeading(visitId, test)}
               <span>Status: ${test.status} • Assigned to: ${test.technician_name || "Unassigned"}</span>
             </div>
             ${test.is_outside ? `<div class="pill" style="background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); font-size: 0.75rem; font-weight: bold;">OUTSIDE REPORT: ${escapeHtml(test.external_lab_name || "Serum")}</div>` : ""}
           </div>
-          ${test.status === "reported" ? `<div class="inline-note">Already included in finalized report.</div>` : ""}
+          ${test.status === "reported" ? `<div class="inline-note">Saved in the finalized report.</div>` : ""}
           <div class="stack" id="results-parameters-${test.id}"></div>
           ${renderResultAdditionalText(test, !canEditResult(test))}
           <button class="secondary-btn" type="submit" ${!canEditResult(test) ? "disabled" : ""}>
@@ -2793,31 +2800,14 @@ resultsFinalizeBtn.addEventListener("click", async () => {
   } finally { if (String(activeResultsVisitId) === String(visitId)) resultsFinalizeBtn.disabled = resultsFinalizeBtn.dataset.reportLocked === 'true' || !hasPermission('finalize_reports'); }
 });
 
-async function printResultsVisit(visitId = activeResultsVisitId) {
-  if (!visitId || !hasPermission("print_reports")) return;
-  try {
-    await savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId);
-    await API.request(`/api/visits/${visitId}/print`, { method: "POST" });
-    openHtmlReport(visitId, true);
-    showMessage("resultsMessage", "Report opened for printing");
-  } catch (error) {
-    showMessage("resultsMessage", error.message, true);
-  }
+function openResultsVisitReport(shouldPrint) {
+  const visitId = activeResultsVisitId;
+  openPathologyReport(visitId, shouldPrint, "resultsMessage",
+    () => savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId),
+    () => { if (String(activeResultsVisitId) === String(visitId) && !resultsNextReportBtn.disabled) resultsNextReportBtn.focus(); });
 }
-resultsPrintBtn.addEventListener("click", () => printResultsVisit());
-
-resultsViewReportBtn.addEventListener("click", () => {
-  if (activeResultsVisitId && hasPermission("view_reports")) {
-    const visitId = activeResultsVisitId;
-    openHtmlReport(visitId, false, null, {
-      beforeLoad: () => savePendingResultAdditionalText(resultsVisitDetails, saveResultsForm, visitId),
-      preparePreviewPrint: hasPermission('print_reports') ? async () => {
-        await API.request(`/api/visits/${visitId}/print`, { method: 'POST' });
-      } : null,
-      afterPreviewPrint: () => { if (String(activeResultsVisitId) === String(visitId) && !resultsNextReportBtn.disabled) resultsNextReportBtn.focus(); },
-    });
-  }
-});
+resultsPrintBtn.addEventListener("click", () => openResultsVisitReport(true));
+resultsViewReportBtn.addEventListener("click", () => openResultsVisitReport(false));
 
 resultsNextReportBtn.addEventListener('click', async () => {
   const next = findNextPendingResultVisit(resultsSearchResults, activeResultsVisitId);
@@ -3096,26 +3086,13 @@ async function loadVendorsForExpenses() {
 }
 
 async function loadReceptionSummary() {
-  const user = getUser();
-  if (user?.role === "na") return;
+  if (!["receptionist", "admin", "superadmin", "manager"].includes(getUser()?.role)) return;
   try {
-    if (["blood_sample_technician", "usg_technician", "mri_technician", "ct_technician"].includes(user?.role)) {
-      document.getElementById("receptionistStatsGrid").style.display = "none";
-      document.getElementById("technicianStatsGrid").style.display = "grid";
-      
-      const data = await API.request("/api/visits/technician-summary");
-      document.getElementById("summaryPendingReports").textContent = data.pendingReports || 0;
-      document.getElementById("summaryTodaySamples").textContent = data.todaySamples || 0;
-      document.getElementById("summaryTotalReported").textContent = data.totalReported || 0;
-    } else {
-      document.getElementById("technicianStatsGrid").style.display = "none";
-      document.getElementById("receptionistStatsGrid").style.display = "grid";
-      
-      const data = await API.request("/api/visits/reception-summary");
-      document.getElementById("summaryLabBills").textContent = data.labBills || 0;
-      document.getElementById("summaryTotalSales").textContent = currency(data.totalSales || 0);
-      document.getElementById("summaryTotalMoney").textContent = currency(data.totalDuesCleared ?? data.totalMoney ?? 0);
-    }
+    document.getElementById("receptionistStatsGrid").style.display = "grid";
+    const data = await API.request("/api/visits/reception-summary");
+    document.getElementById("summaryLabBills").textContent = data.labBills || 0;
+    document.getElementById("summaryTotalSales").textContent = currency(data.totalSales || 0);
+    document.getElementById("summaryTotalMoney").textContent = currency(data.totalDuesCleared ?? data.totalMoney ?? 0);
   } catch (error) {
     console.error("Error loading summary:", error);
   }
@@ -3242,7 +3219,7 @@ const reportsDateTo = document.getElementById("reportsDateTo");
 const reportsList = document.getElementById("reportsList");
 
 async function loadReportVisits(search = "", dateFrom = "", dateTo = "") {
-  let url = `/api/visits?all=1&status=reported&query=${encodeURIComponent(search)}`;
+  let url = `/api/visits?all=1&status=reported&reportBodies=1&query=${encodeURIComponent(search)}`;
   if (dateFrom) url += `&dateFrom=${encodeURIComponent(dateFrom)}`;
   if (dateTo) url += `&dateTo=${encodeURIComponent(dateTo)}`;
 
@@ -3260,7 +3237,11 @@ async function loadReportVisits(search = "", dateFrom = "", dateTo = "") {
       <div style="position: absolute; top: 18px; right: 18px; width: 12px; height: 12px; border-radius: 50%; background-color: var(--primary); box-shadow: 0 0 8px 1px var(--primary);" title="Report Ready"></div>
       <div style="padding-right: 20px;">
         <strong>${escapeHtml(visit.bill_no)} &bull; ${escapeHtml(visit.patient_name)}</strong><br />
-        <span>${escapeHtml(visit.tests || "No tests")} &bull; Finalized report ready</span>
+        ${visit.reportBodies?.length ? `
+          <fieldset class="report-body-options" data-report-options>
+            <legend>Include in view and print</legend>
+            ${visit.reportBodies.map(test => renderReportBodyChoice(visit.id, test, true)).join("")}
+          </fieldset>` : `<span>${escapeHtml(visit.tests || "No tests")} &bull; Finalized report ready</span>`}
       </div>
       <div class="actions-row">
         ${canViewReports ? `<button class="primary-btn" data-view-report="${visit.id}" type="button">View Report</button>` : ""}
@@ -3270,17 +3251,10 @@ async function loadReportVisits(search = "", dateFrom = "", dateTo = "") {
   `).join("");
 
   reportsList.querySelectorAll("[data-view-report]").forEach((button) => {
-    button.addEventListener("click", () => openHtmlReport(button.dataset.viewReport, false));
+    button.addEventListener("click", () => openPathologyReport(button.dataset.viewReport, false, "reportsMessage"));
   });
   reportsList.querySelectorAll("[data-print-report]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      try {
-        await API.request(`/api/visits/${button.dataset.printReport}/print`, { method: "POST" });
-        openHtmlReport(button.dataset.printReport, true);
-      } catch (error) {
-        showMessage("reportsMessage", error.message, true);
-      }
-    });
+    button.addEventListener("click", () => openPathologyReport(button.dataset.printReport, true, "reportsMessage"));
   });
 }
 
@@ -3621,7 +3595,7 @@ function copyQuoteToClipboard() {
         "pft_technician", "cardiology_technician", "uroflowmetry_technician", "eeg_technician", "endoscopy_technician",
         "diagnostic_technician",
       ];
-      window.location.hash = diagnosticRoles.includes(role)
+      window.location.hash = role === "blood_sample_technician" || diagnosticRoles.includes(role)
         ? "#technician-overview"
         : role === "na" && hasPermission("manage_billing")
         ? "#billing"

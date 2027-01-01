@@ -217,10 +217,10 @@ async function loadVisit(visitId) {
       (test) => `
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">
           <div>
-            <strong>${test.name}</strong><br />
+            ${renderReportEntryHeading(visitId, test)}
             <span>Status: ${test.status} • Technician: ${test.technician_name || "Unassigned"}</span>
           </div>
-          ${test.status === "reported" ? `<div class="inline-note">Already included in finalized report.</div>` : ""}
+          ${test.status === "reported" ? `<div class="inline-note">Saved in the finalized report.</div>` : ""}
           <div class="stack" id="parameters-${test.id}"></div>
           ${renderResultAdditionalText(test, !hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit")))}
           <button class="secondary-btn" type="submit" ${test.status === "reported" && !hasAccessControl("multiple_report_edit") ? "disabled" : ""}>Save results</button>
@@ -315,10 +315,10 @@ async function loadPatientVisit(visitId) {
       (test) => `
         <form class="result-card" data-result-form data-visit-id="${visitId}" data-visit-test-id="${test.id}" data-test-id="${Number(test.test_id) || ""}">
           <div>
-            <strong>${test.name}</strong><br />
+            ${renderReportEntryHeading(visitId, test)}
             <span>Status: ${test.status} • Technician: ${test.technician_name || "Unassigned"}</span>
           </div>
-          ${test.status === "reported" ? `<div class="inline-note">Already included in finalized report.</div>` : ""}
+          ${test.status === "reported" ? `<div class="inline-note">Saved in the finalized report.</div>` : ""}
           <div class="stack" id="patient-parameters-${test.id}"></div>
           ${renderResultAdditionalText(test, !hasPermission("enter_blood_results") || (test.status === "reported" && !hasAccessControl("multiple_report_edit")))}
           <button class="secondary-btn" type="submit" ${test.status === "reported" && !hasAccessControl("multiple_report_edit") ? "disabled" : ""}>Save results</button>
@@ -429,29 +429,14 @@ finalizeBtn.addEventListener("click", async () => {
   } finally { if (activeVisitId === visitId) finalizeBtn.disabled = finalizeBtn.dataset.reportLocked === 'true' || !hasPermission('finalize_reports'); }
 });
 
-async function printTechnicianVisit(visitId = activeVisitId) {
-  if (!visitId || !hasPermission("print_reports")) return;
-  try {
-    await savePendingResultAdditionalText(visitDetails, saveResultForm, visitId);
-    await API.request(`/api/visits/${visitId}/print`, { method: "POST" });
-    openHtmlReport(visitId, true);
-    showMessage("techMessage", "Report opened for printing");
-  } catch (error) {
-    showMessage("techMessage", error.message, true);
-  }
+function openTechnicianVisitReport(shouldPrint) {
+  const visitId = activeVisitId;
+  openPathologyReport(visitId, shouldPrint, "techMessage",
+    () => savePendingResultAdditionalText(visitDetails, saveResultForm, visitId),
+    () => { if (String(activeVisitId) === String(visitId) && !nextReportBtn.disabled) nextReportBtn.focus(); });
 }
-printBtn.addEventListener("click", () => printTechnicianVisit());
-
-viewReportBtn.addEventListener("click", () => {
-  if (activeVisitId && hasPermission("view_reports")) {
-    const visitId = activeVisitId;
-    openHtmlReport(visitId, false, null, {
-      beforeLoad: () => savePendingResultAdditionalText(visitDetails, saveResultForm, visitId),
-      preparePreviewPrint: hasPermission('print_reports') ? () => API.request(`/api/visits/${visitId}/print`, { method: 'POST' }) : null,
-      afterPreviewPrint: () => { if (String(activeVisitId) === String(visitId) && !nextReportBtn.disabled) nextReportBtn.focus(); },
-    });
-  }
-});
+printBtn.addEventListener("click", () => openTechnicianVisitReport(true));
+viewReportBtn.addEventListener("click", () => openTechnicianVisitReport(false));
 
 patientFinalizeBtn.addEventListener("click", async () => {
   if (!activePatientVisitId) return;
@@ -479,29 +464,14 @@ patientFinalizeBtn.addEventListener("click", async () => {
   } finally { if (activePatientVisitId === visitId) patientFinalizeBtn.disabled = patientFinalizeBtn.dataset.reportLocked === 'true' || !hasPermission('finalize_reports'); }
 });
 
-async function printPatientTechnicianVisit(visitId = activePatientVisitId) {
-  if (!visitId || !hasPermission("print_reports")) return;
-  try {
-    await savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId);
-    await API.request(`/api/visits/${visitId}/print`, { method: "POST" });
-    openHtmlReport(visitId, true);
-    showMessage("patientTechMessage", "Report opened for printing");
-  } catch (error) {
-    showMessage("patientTechMessage", error.message, true);
-  }
+function openPatientTechnicianVisitReport(shouldPrint) {
+  const visitId = activePatientVisitId;
+  openPathologyReport(visitId, shouldPrint, "patientTechMessage",
+    () => savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId),
+    () => { if (String(activePatientVisitId) === String(visitId) && !patientNextReportBtn.disabled) patientNextReportBtn.focus(); });
 }
-patientPrintBtn.addEventListener("click", () => printPatientTechnicianVisit());
-
-patientViewReportBtn.addEventListener("click", () => {
-  if (activePatientVisitId && hasPermission("view_reports")) {
-    const visitId = activePatientVisitId;
-    openHtmlReport(visitId, false, null, {
-      beforeLoad: () => savePendingResultAdditionalText(patientVisitDetails, saveResultForm, visitId),
-      preparePreviewPrint: hasPermission('print_reports') ? () => API.request(`/api/visits/${visitId}/print`, { method: 'POST' }) : null,
-      afterPreviewPrint: () => { if (String(activePatientVisitId) === String(visitId) && !patientNextReportBtn.disabled) patientNextReportBtn.focus(); },
-    });
-  }
-});
+patientPrintBtn.addEventListener("click", () => openPatientTechnicianVisitReport(true));
+patientViewReportBtn.addEventListener("click", () => openPatientTechnicianVisitReport(false));
 
 function attachNextTechnicianReport(button, list, getVisitId, load, details, messageId) {
   button.addEventListener('click', async () => {

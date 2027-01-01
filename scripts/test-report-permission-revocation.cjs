@@ -70,10 +70,10 @@ test("all staff report routes reject a user with report access revoked", () => {
 test("result-entry pages do not re-enable report printing after finalization without permission", () => {
   const reception = fs.readFileSync(path.join(__dirname, "../frontend/scripts/reception.js"), "utf8");
   const technician = fs.readFileSync(path.join(__dirname, "../frontend/scripts/technician.js"), "utf8");
-  assert.match(reception, /resultsPrintBtn\.disabled = !hasPermission\("print_reports"\) \|\| !reportData\?\.report\?\.finalized/);
+  assert.match(reception, /resultsPrintBtn\.disabled = !hasPermission\("print_reports"\) \|\| !data\.visit\.report_finalized/);
   assert.match(reception, /resultsPrintBtn\.disabled = !hasPermission\("print_reports"\);/);
-  assert.match(technician, /printBtn\.disabled = !hasPermission\("print_reports"\) \|\| !reportData\?\.report\?\.finalized/);
-  assert.match(technician, /patientPrintBtn\.disabled = !hasPermission\("print_reports"\) \|\| !reportData\?\.report\?\.finalized/);
+  assert.match(technician, /printBtn\.disabled = !hasPermission\("print_reports"\) \|\| !data\.visit\.report_finalized/);
+  assert.match(technician, /patientPrintBtn\.disabled = !hasPermission\("print_reports"\) \|\| !data\.visit\.report_finalized/);
   assert.match(technician, /printBtn\.disabled = !hasPermission\("print_reports"\);/);
   assert.match(technician, /patientPrintBtn\.disabled = !hasPermission\("print_reports"\);/);
 });

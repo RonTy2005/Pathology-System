@@ -19,6 +19,7 @@ async function main() {
       }
       let data = {};
       if (pathname === '/api/auth/me') data = { user };
+      else if (pathname === '/api/visits/technician-summary') data = { todaySamples: 5, pendingReports: 2, totalReported: 3 };
       else if (pathname === '/api/visits') data = { visits: [] };
       else if (pathname === '/api/dashboard/overview') data = { overview: {}, logs: [] };
       else if (pathname === '/api/users') data = { users: [] };
@@ -42,6 +43,27 @@ async function main() {
   const win = new BrowserWindow({ show: false, width: 1200, height: 800 });
   try {
     await win.loadURL(`http://127.0.0.1:${server.address().port}/reception.html#patient-management`);
+    const overview = await win.webContents.executeJavaScript(`(async () => {
+      const nav = document.querySelector('.sidebar-nav');
+      const visible = node => node.getClientRects().length > 0;
+      const items = Array.from(nav.children).filter(visible).slice(0, 2);
+      const link = nav.querySelector('a[href="#technician-overview"]');
+      link.click();
+      for (let attempt = 0; attempt < 50 && document.getElementById('summaryTodaySamples').textContent !== '5'; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      const state = {
+        tabs: items.map(node => (node.querySelector('summary') || node).textContent.trim()),
+        active: link.classList.contains('active') && location.hash === '#technician-overview',
+        counts: Array.from(document.querySelectorAll('#technicianStatsGrid .stat-value')).filter(visible).map(node => node.textContent),
+        financial: visible(document.getElementById('receptionistStatsGrid')),
+        studies: visible(document.querySelector('.technician-department-stats')),
+      };
+      nav.querySelector('a[href="#patient-management"]').click();
+      return state;
+    })()`);
+    assert.deepEqual(overview, { tabs: ['Overview', 'Patients'], active: true, counts: ['5', '2', '3'], financial: false, studies: false });
+    console.log('Blood technician Overview precedes Patients and shows only pathology counts.');
     const state = await win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
       try { selectPatientForEdit({ id: 1, name: 'Sample', age: 30, gender: 'Female', phone: '', created_at: '2026-01-01' }); } catch (error) { return reject(error); }
       let attempts = 0;

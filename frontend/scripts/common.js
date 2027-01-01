@@ -1021,7 +1021,7 @@ function getRoleHome(role, user) {
       if (hasPermission("manage_users")) return "admin.html#window-employee-management";
       if (hasPermission("assign_collection_cases")) return "collection-requests.html";
       if (hasPermission("manage_associates")) return "admin.html#window-associate-setup";
-      return "profile.html";
+      return "reception.html#technician-overview";
     case "ct_technician": return "ct_technician.html";
     case "mri_technician": return "mri_technician.html";
     case "usg_technician": return "usg_technician.html";
@@ -1124,7 +1124,56 @@ function printHtmlInHiddenFrame(frame, html) {
     .catch(cleanup);
 }
 
+function renderReportBodyChoice(visitId, test, showName = false) {
+  const selected = reportBodySelections.get(String(visitId));
+  const checked = !selected || selected.includes(String(test.id));
+  const name = escapeResultFieldHtml(test.name);
+  return `<label class="report-body-choice">
+    <input type="checkbox" data-report-body-visit="${Number(visitId)}" value="${Number(test.id)}" ${checked ? "checked" : ""}
+      aria-label="Include ${name} in view and print">
+    <span>${showName ? name : "View &amp; print"}</span>
+  </label>`;
+}
+
+function renderReportEntryHeading(visitId, test) {
+  const choice = hasPermission("view_reports") || hasPermission("print_reports")
+    ? renderReportBodyChoice(visitId, test) : "";
+  return `<div class="report-entry-heading"><strong>${escapeResultFieldHtml(test.name)}</strong>${choice}</div>`;
+}
+
+document.addEventListener("change", event => {
+  const box = event.target;
+  const visitId = box.dataset?.reportBodyVisit;
+  if (!visitId) return;
+  const group = box.closest("[data-report-options]") || box.closest("[data-result-form]").parentElement;
+  const selector = `input[data-report-body-visit="${visitId}"]`;
+  const choices = Array.from(group.querySelectorAll(selector));
+  const selected = choices.filter(choice => choice.checked).map(choice => choice.value);
+  if (selected.length === choices.length) reportBodySelections.delete(visitId);
+  else reportBodySelections.set(visitId, selected);
+  // Enter Results and Reports can both be mounted for this visit.
+  document.querySelectorAll(selector).forEach(choice => {
+    choice.checked = !reportBodySelections.has(visitId) || selected.includes(choice.value);
+  });
+});
+
+function openPathologyReport(visitId, shouldPrint, messageId, beforeLoad, afterPreviewPrint) {
+  if (!visitId || !hasPermission(shouldPrint ? "print_reports" : "view_reports")) return;
+  openHtmlReport(visitId, shouldPrint, null, {
+    beforeLoad,
+    preparePreviewPrint: hasPermission("print_reports")
+      ? () => API.request(`/api/visits/${visitId}/print`, { method: "POST" }) : null,
+    afterPreviewPrint,
+    onPrintReady: () => showMessage(messageId, "Report opened for printing"),
+    onError: message => showMessage(messageId, message, true),
+  });
+}
+
 function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null, options = {}) {
+  const selected = reportBodySelections.get(String(visitId));
+  const fail = options.onError || alert;
+  if (selected?.length === 0) return fail("Select at least one report to view or print.");
+  const selectionQuery = selected ? `&visitTestIds=${selected.join(",")}` : "";
   const token = localStorage.getItem("labToken");
   const printFrame = shouldPrint ? createHiddenPrintFrame() : null;
   const popup = shouldPrint ? null : window.open("", "_blank", "width=900,height=700");
@@ -1133,13 +1182,20 @@ function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null, 
   if (popup) popup.document.write("<html><body><p>Loading report...</p></body></html>");
   const letterheadQuery = includeLetterhead === false ? "&letterhead=0" : includeLetterhead === true ? "&letterhead=1" : "";
   const printModeQuery = shouldPrint ? "&print=1" : "";
-  Promise.resolve().then(() => options.beforeLoad?.()).then(() => fetch(`/api/visits/${visitId}/report?format=html${letterheadQuery}${printModeQuery}`, {
+  Promise.resolve().then(() => options.beforeLoad?.()).then(() => fetch(`/api/visits/${visitId}/report?format=html${letterheadQuery}${printModeQuery}${selectionQuery}`, {
     headers: { Authorization: `Bearer ${token}` },
   }))
-    .then(r => r.ok ? r.text() : Promise.reject("Failed"))
-    .then(html => {
+    .then(async response => {
+      if (response.ok) return response.text();
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || "Unable to open report");
+    })
+    .then(async html => {
       if (printFrame) {
+        // A rejected selection must not consume a user's print allowance.
+        await API.request(`/api/visits/${visitId}/print`, { method: "POST" });
         printHtmlInHiddenFrame(printFrame, html);
+        options.onPrintReady?.();
         return;
       }
       popup.document.open();
@@ -1194,8 +1250,12 @@ function openHtmlReport(visitId, shouldPrint = false, includeLetterhead = null, 
         }, true);
       }
     })
-    .catch(error => { printFrame?.remove(); popup?.close(); alert(error?.message || "Unable to open report"); });
+    .catch(error => { printFrame?.remove(); popup?.close(); fail(error?.message || "Unable to open report"); });
 }
+
+// Only partial selections live here, keyed by visit for the current workspace.
+// They never change the saved report, patient portal or parameter checkboxes.
+const reportBodySelections = new Map();
 
 function findNextPendingResultVisit(list, currentVisitId) {
   const visits = Array.from(list?.querySelectorAll('[data-visit-id]') || []);
@@ -1505,7 +1565,7 @@ async function saveBrowserReportPdf(iframeDoc, options) {
   pdf.save(options.filename);
 }
 
-async function shareAndDownloadReport(visitId, includeLetterhead = null, shareViaWhatsApp = true, patientPhoneInput = "") {
+async function shareAndDownloadReport(visitId, includeLetterhead = null, shareViaWhatsApp = true, patientPhoneInput = "", visitTestIds = "") {
   try {
     const user = getUser();
     if (!user) throw new Error("Please log in first");
@@ -1565,7 +1625,8 @@ async function shareAndDownloadReport(visitId, includeLetterhead = null, shareVi
 
     const letterheadQuery = includeLetterhead === false ? "&letterhead=0" : includeLetterhead === true ? "&letterhead=1" : "";
     const whatsappQuery = shareViaWhatsApp ? "&whatsapp=1" : "";
-    const reportHtml = await API.request(`/api/visits/${visitId}/report?format=html&pdf=1${whatsappQuery}${letterheadQuery}&actions=0`);
+    const selectionQuery = visitTestIds ? `&visitTestIds=${encodeURIComponent(visitTestIds)}` : "";
+    const reportHtml = await API.request(`/api/visits/${visitId}/report?format=html&pdf=1${whatsappQuery}${letterheadQuery}&actions=0${selectionQuery}`);
     const pdfFileName = `Report_${billNo}_${patientName.replace(/\s+/g, '_')}.pdf`;
 
     if (window.labLmsDesktop?.saveReportPdf) {
@@ -1641,8 +1702,8 @@ async function shareAndDownloadReport(visitId, includeLetterhead = null, shareVi
   }
 }
 
-function downloadReportPdf(visitId, includeLetterhead = null) {
-  return shareAndDownloadReport(visitId, includeLetterhead, false);
+function downloadReportPdf(visitId, includeLetterhead = null, visitTestIds = "") {
+  return shareAndDownloadReport(visitId, includeLetterhead, false, "", visitTestIds);
 }
 
 window.addEventListener("message", (event) => {
@@ -1659,7 +1720,7 @@ window.addEventListener("message", (event) => {
   }
 
   if (action === "download") {
-    downloadReportPdf(visitId).catch((error) => {
+    downloadReportPdf(visitId, null, event.data.visitTestIds).catch((error) => {
       alert(error.message || "Unable to download the report PDF.");
     });
   }
@@ -2767,7 +2828,7 @@ function applyFinalReportLock(container, dates, saveAll, finalize, finalized) {
   finalize.dataset.reportLocked = String(locked);
   if (!locked) return;
   for (const area of [container, dates]) {
-    area.querySelectorAll('input, textarea, select, button').forEach(field => { field.disabled = true; });
+    area.querySelectorAll('input:not([data-report-body-visit]), textarea, select, button').forEach(field => { field.disabled = true; });
     area.querySelectorAll('[contenteditable="true"]').forEach(field => { field.contentEditable = 'false'; });
   }
   saveAll.disabled = true;

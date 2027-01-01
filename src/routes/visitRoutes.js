@@ -990,7 +990,17 @@ async function getVisitDetails(visitId, user = null) {
   return { visit, tests };
 }
 
-async function getReportBundle(visitId, reader = null) {
+function parseReportSelection(value) {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || !/^[1-9]\d*(,[1-9]\d*)*$/.test(value)) {
+    throw httpError("Select at least one valid report to view or print.", 400);
+  }
+  const ids = value.split(",").map(Number);
+  if (!ids.every(Number.isSafeInteger)) throw httpError("Invalid report selection.", 400);
+  return new Set(ids);
+}
+
+async function getReportBundle(visitId, reader = null, selectedIds = null) {
   const { get, all } = reader || require('../db/helpers');
   const report = await get("SELECT * FROM reports WHERE visit_id = ?", [visitId]);
   if (!report) {
@@ -1029,7 +1039,11 @@ async function getReportBundle(visitId, reader = null) {
     [visitId]
   );
 
-  const tests = all_tests.filter(vt => isPathologyTest(vt.name, vt.category));
+  // Select whole visit tests before expanding bundles or building report pages.
+  const tests = all_tests.filter(vt => (!selectedIds || selectedIds.has(vt.visit_test_id)) && isPathologyTest(vt.name, vt.category));
+  if (selectedIds && tests.length !== selectedIds.size) {
+    throw httpError("The selected reports are unavailable. Refresh the visit and select again.", 400);
+  }
 
   for (const test of tests) {
     test.parameters = await all(
@@ -1157,6 +1171,21 @@ visitRouter.get("/", async (req, res, next) => {
     sql += " GROUP BY v.id ORDER BY datetime(v.created_at) DESC, v.id DESC LIMIT 100";
 
     const visits = await all(sql, params);
+    if (status === "reported" && req.query.reportBodies === "1" && visits.length &&
+        (hasPermission(req.user, PERMISSIONS.VIEW_REPORTS) || hasPermission(req.user, PERMISSIONS.PRINT_REPORTS))) {
+      // Load the checkboxes in one query, without loading results for the list.
+      const byVisit = new Map(visits.map(visit => [visit.id, []]));
+      const rows = await all(
+        `SELECT vt.visit_id, vt.id, COALESCE(vt.custom_test_name, t.name) AS name, t.category
+         FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id
+         WHERE vt.visit_id IN (${visits.map(() => "?").join(",")}) ORDER BY vt.id`,
+        [...byVisit.keys()]
+      );
+      for (const { visit_id, id, name, category } of rows) {
+        if (isPathologyTest(name, category)) byVisit.get(visit_id).push({ id, name });
+      }
+      for (const visit of visits) visit.reportBodies = byVisit.get(visit.id);
+    }
     res.json({ visits });
   } catch (error) {
     next(error);
@@ -1203,6 +1232,27 @@ visitRouter.get("/reception-summary", allowRoles(ROLES.ADMIN, ROLES.MANAGER, ROL
 
 visitRouter.get("/technician-summary", allowRoles(ROLES.ADMIN, ...TECHNICIAN_ROLES), async (req, res, next) => {
   try {
+    if (req.user.role === ROLES.BLOOD_SAMPLE_TECHNICIAN) {
+      // A visit may contain several pathology tests and separate imaging studies.
+      const tests = await all(
+        `SELECT v.id, COALESCE(vt.custom_test_name, t.name) AS name, t.category,
+                COALESCE(r.finalized, v.status = 'reported') AS finalized
+         FROM visits v
+         JOIN visit_tests vt ON vt.visit_id = v.id
+         LEFT JOIN tests t ON t.id = vt.test_id
+         LEFT JOIN reports r ON r.visit_id = v.id
+         WHERE DATE(v.created_at, 'localtime') = DATE('now', 'localtime')`
+      );
+      const visits = new Set();
+      let totalReported = 0;
+      for (const test of tests) {
+        if (visits.has(test.id) || !isPathologyTest(test.name, test.category)) continue;
+        visits.add(test.id);
+        if (test.finalized) totalReported++;
+      }
+      return res.json({ todaySamples: visits.size, pendingReports: visits.size - totalReported, totalReported });
+    }
+
     const pending = await get(
       `SELECT COUNT(*) AS count FROM visits 
        WHERE status != 'reported' 
@@ -1583,7 +1633,8 @@ visitRouter.get(
   },
   async (req, res, next) => {
     try {
-      const report = await getReportBundle(req.params.id);
+      const selectedIds = parseReportSelection(req.query.visitTestIds);
+      const report = await getReportBundle(req.params.id, null, selectedIds);
       if (!report) {
         return res.status(404).json({ message: "Report not found" });
       }
@@ -1607,7 +1658,8 @@ visitRouter.get(
         const printMode = req.query.print === "1";
         const pdfMode = req.query.pdf === "1";
         const canDownloadReportPdf = hasPermission(req.user, PERMISSIONS.DOWNLOAD_REPORTS);
-        const canShareWhatsAppPdf = hasPermission(req.user, PERMISSIONS.SHARE_WHATSAPP_PDF);
+        // The WhatsApp link opens the full portal visit. Never offer it for a partial preview.
+        const canShareWhatsAppPdf = !selectedIds && hasPermission(req.user, PERMISSIONS.SHARE_WHATSAPP_PDF);
         const reportTests = report.tests.map((test) => ({
           ...test,
           digital_report_url: getPatientPortalReportUrl(
@@ -1643,6 +1695,7 @@ visitRouter.get(
           readOnlyView: !printMode && !pdfMode,
           showReportActions: !printMode && req.query.actions !== "0" && (canDownloadReportPdf || canShareWhatsAppPdf),
           reportActionVisitId: req.params.id,
+          reportActionVisitTestIds: selectedIds ? [...selectedIds].join(",") : "",
           reportActionPatientPhone: report.patient.phone,
           canDownloadReportPdf,
           canShareWhatsAppPdf,

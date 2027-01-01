@@ -70,6 +70,16 @@ test('technician registration survives a denied finalization and remains searcha
     const ordered=await request(secondToken,'POST','/api/patients',{name:'Order Fixture',age:30,gender:'Male',phone:'',createVisit:true,tests:[{id:extra.id},{id:testRow.id}],paymentMode:'cash'});
     assert.equal(ordered.status,201);
     const orderedVisit=(await ordered.json()).visit;
+    const imaging = await run("INSERT INTO tests(name,category,price,active) VALUES ('Example CT scan','Radiology',50,1)");
+    const scan = await request(secondToken, 'POST', '/api/patients', {
+      name: 'Imaging Fixture', age: 35, gender: 'Female', createVisit: true, tests: [{id: imaging.id}], paymentMode: 'cash',
+    });
+    assert.equal(scan.status, 201);
+    const summary = await request(firstToken, 'GET', '/api/visits/technician-summary');
+    assert.equal(summary.status, 200);
+    assert.deepEqual(await summary.json(), { todaySamples: 2, pendingReports: 1, totalReported: 1 },
+      'blood overview counts each pathology visit once and excludes imaging-only visits');
+    assert.equal((await request(firstToken, 'GET', '/api/visits/reception-summary')).status, 403);
     const list=await (await request(firstToken,'GET','/api/visits?query=Order%20Fixture')).json();
     assert.equal(list.visits[0].tests,'Zeta Test, Blood Group');
     const details=await (await request(firstToken,'GET','/api/visits/'+orderedVisit.id)).json();

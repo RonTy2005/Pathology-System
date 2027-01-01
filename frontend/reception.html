@@ -14,7 +14,7 @@
         <div class="sidebar-subtitle">Reception Workflow</div>
       </div>
       <nav class="sidebar-nav">
-        <a href="#reception-summary" class="active">Overview</a>
+        <a href="#reception-summary" id="navOverview" class="active">Overview</a>
         <details class="admin-nav-group" data-sidebar-group data-diagnostic-group hidden><summary data-short="D" title="Diagnostic studies">Diagnostic studies</summary><div class="admin-nav-group-links"></div></details>
         <details class="admin-nav-group" data-sidebar-group><summary data-short="P" title="Patients">Patients</summary><div class="admin-nav-group-links">
           <a href="#new-visit" id="navNewVisit">New Patient</a>
@@ -72,21 +72,6 @@
             <div class="helper" style="margin-top: 6px; font-size: 0.85rem;">Collected from previous due bills</div>
           </div>
         </div>
-
-        <div class="stats-grid" id="technicianStatsGrid" style="grid-template-columns: repeat(3, minmax(0, 1fr)); display: none;">
-          <div class="metric-card">
-            <h3>Pending Reports</h3>
-            <div class="stat-value" id="summaryPendingReports" style="font-size: 2.2rem; font-weight: 800; margin-top: 12px; color: var(--accent);">0</div>
-          </div>
-          <div class="metric-card">
-            <h3>Today's Workload</h3>
-            <div class="stat-value" id="summaryTodaySamples" style="font-size: 2.2rem; font-weight: 800; margin-top: 12px; color: var(--primary);">0</div>
-          </div>
-          <div class="metric-card">
-            <h3>Today's Reported</h3>
-            <div class="stat-value" id="summaryTotalReported" style="font-size: 2.2rem; font-weight: 800; margin-top: 12px; color: var(--primary);">0</div>
-          </div>
-        </div>
       </section>
 
       <section id="technician-overview" class="panel" hidden>
@@ -94,6 +79,20 @@
           <div>
             <h2 id="technicianOverviewTitle">Overview</h2>
             <span id="technicianOverviewDescription">Department activity from the last 48 hours</span>
+          </div>
+        </div>
+        <div class="stats-grid" id="technicianStatsGrid" hidden>
+          <div class="metric-card">
+            <h3>Today's workload</h3>
+            <div class="stat-value" id="summaryTodaySamples">0</div>
+          </div>
+          <div class="metric-card">
+            <h3>Pending reports</h3>
+            <div class="stat-value" id="summaryPendingReports" style="color: var(--accent);">0</div>
+          </div>
+          <div class="metric-card">
+            <h3>Finalized reports</h3>
+            <div class="stat-value" id="summaryTotalReported">0</div>
           </div>
         </div>
         <div class="stats-grid technician-department-stats">

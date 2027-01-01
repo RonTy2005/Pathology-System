@@ -22551,6 +22551,7 @@ function buildReportHtml(reportData) {
   const reportActionControls = buildReportActionControls({
     show: reportData.showReportActions === true && readOnlyView,
     visitId: reportData.reportActionVisitId,
+    visitTestIds: reportData.reportActionVisitTestIds,
     patientPhone: reportData.reportActionPatientPhone,
     canDownload: reportData.canDownloadReportPdf === true,
     canShareWhatsApp: reportData.canShareWhatsAppPdf === true,
@@ -24873,7 +24874,7 @@ function buildQuickPrintControls({ showPrintControls, reportPrintEndpoint = "" }
       `;
 }
 
-function buildReportActionControls({ show, visitId, patientPhone = "", canDownload, canShareWhatsApp, sharePaymentPending = false }) {
+function buildReportActionControls({ show, visitId, visitTestIds = "", patientPhone = "", canDownload, canShareWhatsApp, sharePaymentPending = false }) {
   const normalizedVisitId = Number.parseInt(visitId, 10);
   if (!show || !Number.isInteger(normalizedVisitId) || normalizedVisitId <= 0 || (!canDownload && !canShareWhatsApp)) {
     return "";
@@ -24882,7 +24883,7 @@ function buildReportActionControls({ show, visitId, patientPhone = "", canDownlo
   const storedPhone = escapeHtml(String(patientPhone || "").trim());
 
   return `
-    <div class="report-view-controls" data-report-visit-id="${normalizedVisitId}" data-patient-phone="${storedPhone}">
+    <div class="report-view-controls" data-report-visit-id="${normalizedVisitId}" data-patient-phone="${storedPhone}" data-visit-test-ids="${escapeHtml(visitTestIds)}">
       <span>Report actions</span>
       ${canDownload ? `<button type="button" data-report-action="download">Download PDF</button>` : ""}
       ${canShareWhatsApp ? `<button type="button" data-report-action="whatsapp" ${sharePaymentPending ? 'disabled title="Clear the outstanding bill before sharing"' : ''}>Share on WhatsApp</button>` : ""}
@@ -24914,6 +24915,7 @@ function buildReportActionControls({ show, visitId, patientPhone = "", canDownlo
               type: "lab-lms-report-action",
               action: button.dataset.reportAction,
               visitId,
+              visitTestIds: controls.dataset.visitTestIds,
               patientPhone,
             }, window.location.origin);
           });
@@ -24945,6 +24947,7 @@ function buildMultiTestReportHtml(reportData, tests) {
   const reportActionControls = buildReportActionControls({
     show: reportData.showReportActions === true && readOnlyView,
     visitId: reportData.reportActionVisitId,
+    visitTestIds: reportData.reportActionVisitTestIds,
     patientPhone: reportData.reportActionPatientPhone,
     canDownload: reportData.canDownloadReportPdf === true,
     canShareWhatsApp: reportData.canShareWhatsAppPdf === true,
