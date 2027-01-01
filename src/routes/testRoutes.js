@@ -19,7 +19,7 @@ const { stoolObt } = require('../services/routineExaminations');
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 const { searchCatalogue, hasCatalogueMatch, isSemenSearch, isUrinePregnancySearch, isAnaSearch, isAnfQualitativeTest,
-  isSerumTriglycerides, isTriglycerideSearch } = require('../../frontend/scripts/catalogueSearch');
+  isSerumTriglycerides, isTriglycerideSearch, isSodiumPotassiumSearch, isSerumSodiumPotassium } = require('../../frontend/scripts/catalogueSearch');
 const urinePregnancy = require('../services/urinePregnancy');
 const { sanitizeRichReportBody } = require("../utils/richReportBody");
 
@@ -644,7 +644,7 @@ testRouter.get("/:id/sample-report", allowPermissions(PERMISSIONS.MANAGE_TESTS),
                 creatinine: "1.00",
               };
               value = cmpSampleValues[parameterName] || "Normal";
-            } else if (test.code === "NAKCL" || testName === "electrolyte profile" || testName === "electrolytes" || testName === "serum electrolytes") {
+            } else if (isSerumSodiumPotassium(test) || test.code === "NAKCL" || testName === "electrolyte profile" || testName === "electrolytes" || testName === "serum electrolytes") {
               const electrolyteSampleValues = {
                 sodium: "140.00",
                 potassium: "4.00",
@@ -934,6 +934,7 @@ testRouter.get("/", async (req, res, next) => {
         AND (t.name LIKE ? OR COALESCE(t.code, '') LIKE ? OR COALESCE(t.category, '') LIKE ?
              OR (? = 'hb' AND LOWER(TRIM(t.name)) IN ('haemoglobin', 'hemoglobin'))
              OR (? AND t.name LIKE '%triglyceride%')
+             OR (? AND (t.name LIKE '%sodium%' OR t.name LIKE 'Na%'))
              OR (? AND (t.name LIKE '%semen analysis%' OR t.name LIKE '%seminogram%' OR t.code LIKE 'SEMEN001'))
              OR (? AND (t.name LIKE '%preg%' OR t.name LIKE '%hcg%' OR t.name LIKE 'UPT'))
              OR (? AND (t.name LIKE '%anf%' OR t.name LIKE 'ANA%' OR t.name LIKE '%nuclear%' OR t.code LIKE 'ANFQUAL001'))
@@ -943,7 +944,8 @@ testRouter.get("/", async (req, res, next) => {
       `,
       [Number(req.query.resultEntry === '1' && (require('../services/mantoux').matches({ name: searchText })
         || urinePregnancy.isUrinePregnancyTest({ name: searchText }) || widal.matches({ name: searchText }))),
-        searchText, query, query, query, searchText.toLowerCase(), Number(isTriglycerideSearch(searchText.toLowerCase())), Number(isSemenSearch(searchText)),
+        searchText, query, query, query, searchText.toLowerCase(), Number(isTriglycerideSearch(searchText.toLowerCase())),
+        Number(isSodiumPotassiumSearch(searchText)), Number(isSemenSearch(searchText)),
         Number(isUrinePregnancySearch(searchText)), Number(isAnaSearch(searchText)), searchText.toLowerCase()]
     );
     let tests = searchText ? searchCatalogue(candidates, searchText) : candidates;

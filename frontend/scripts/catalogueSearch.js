@@ -8,6 +8,14 @@
   const serumPhosphorusNames = new Set(["phosphorus (serum)", "inorganic phosphorus (serum)"]);
 
   const compact = value => normalize(value).replace(/[^a-z0-9]/g, '');
+  const sodiumPotassiumNames = ['Sodium & Potassium (Na & K)', 'Na & K (Sodium & Potassium)',
+    'Sodium & Potassium', 'Sodium and Potassium', 'Na & K', 'Na and K', 'Serum Sodium & Potassium'];
+  const sodiumPotassiumKeys = new Set(sodiumPotassiumNames.map(compact));
+  const isSodiumPotassiumSearch = query => sodiumPotassiumKeys.has(compact(query).replace('ptassium', 'potassium'));
+  function isSerumSodiumPotassium(test) {
+    return !test?.is_bundle && sodiumPotassiumKeys.has(compact(test?.name))
+      && /^(serum|plasma|blood|$)/.test(compact(test.sample_type || test.sampleType));
+  }
   // TG is a search shortcut, not an assay identity. A lab may already use
   // that code for a different test, such as thyroglobulin.
   const triglycerideNames = ['Triglycerides', 'Triglyceride', 'Triglycerides (TG)', 'TG (Triglycerides)',
@@ -80,6 +88,7 @@
     const pregnancySearch = isUrinePregnancySearch(term);
     const anaSearch = isAnaSearch(term);
     const triglycerideSearch = isTriglycerideSearch(term);
+    const sodiumPotassiumSearch = isSodiumPotassiumSearch(term);
     for (const test of tests) {
       const name = normalize(test.name);
       const code = normalize(test.code);
@@ -91,7 +100,7 @@
       const urinePregnancy = pregnancySearch && !test.is_bundle && isUrinePregnancyTest(test);
       const exactMatch = name === term || code === term;
       if (standaloneHb || (semenAnalysis && code === "semen001") || (anaSearch && isAnfQualitativeTest(test))
-        || (urinePregnancy && exactMatch)) groups[0].push(test);
+        || (sodiumPotassiumSearch && isSerumSodiumPotassium(test)) || (urinePregnancy && exactMatch)) groups[0].push(test);
       else if (exactMatch || urinePregnancy || (triglycerideSearch && isSerumTriglycerides(test))) groups[1].push(test);
       else if (semenAnalysis || serumPhosphate
         || name.startsWith(term) || code.startsWith(term)) groups[2].push(test);
@@ -103,12 +112,14 @@
   function hasCatalogueMatch(tests, name) {
     const term = normalize(name).replace(/\s+/g, " ");
     return tests.some(test => normalize(test.name).replace(/\s+/g, " ") === term)
+      || (isSodiumPotassiumSearch(term) && tests.some(isSerumSodiumPotassium))
       || (isTriglycerideSearch(term) && tests.some(isSerumTriglycerides))
       || (isAnaSearch(term) && tests.some(isAnfQualitativeTest));
   }
 
   const catalogue = { searchCatalogue, hasCatalogueMatch, catalogueDisplayName, isAnfQualitativeTest, isAnaSearch, isUrinePregnancyTest };
   if (typeof module !== "undefined" && module.exports) module.exports = {
+    sodiumPotassiumNames, isSodiumPotassiumSearch, isSerumSodiumPotassium,
     ...catalogue, isSemenSearch, isUrinePregnancySearch, triglycerideNames, isSerumTriglycerides, isTriglycerideSearch,
   };
   else Object.assign(root, catalogue);

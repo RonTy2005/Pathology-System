@@ -1,4 +1,5 @@
 const express = require("express");
+const PatientAge = require("../../frontend/scripts/patient-age");
 const { all, get, run, transaction } = require("../db/helpers");
 const { nextDailyPatientCode, nextDailySequenceId } = require("../db/sequences");
 const { allowPermissions, allowRoles, hasPermission } = require("../middleware/auth");
@@ -103,7 +104,7 @@ async function createRegistrationVisit({ patientId, tests: testConfigs, user, am
 patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIAN_ROLES), allowPermissions(PERMISSIONS.MANAGE_PATIENTS), async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
-    const age = req.body.age === "" || req.body.age == null ? null : Number(req.body.age);
+    const age = PatientAge.parse(req.body.age);
     const gender = req.body.gender || null;
     const phone = String(req.body.phone || "").trim();
     const testConfigs = Array.isArray(req.body.tests) ? req.body.tests : (req.body.testIds || []).map(id => ({ id }));
@@ -114,7 +115,7 @@ patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIA
       return res.status(400).json({ message: "Patient name is required" });
     }
 
-    if (age !== null && (!Number.isFinite(age) || age < 0)) {
+    if (age === undefined) {
       return res.status(400).json({ message: "Enter a valid patient age" });
     }
 
@@ -342,10 +343,10 @@ patientRouter.patch("/:id", async (req, res, next) => {
 
     if (!hasVisitFields && canEditDetails) {
       const name = String(req.body.name || "").trim();
-      const age = Number(req.body.age);
+      const age = PatientAge.parse(req.body.age);
       const gender = String(req.body.gender || "");
       const phone = String(req.body.phone || "").trim();
-      if (!name || !Number.isFinite(age) || age < 0 || !gender) {
+      if (!name || age == null || !gender) {
         return res.status(400).json({ message: "Enter a valid patient name, age and gender" });
       }
       const patient = await transaction(async () => {
@@ -396,11 +397,15 @@ patientRouter.patch("/:id", async (req, res, next) => {
 
     const { id } = req.params;
     const {
-      name, age, gender, phone,
+      name, gender, phone,
       discount = 0, amountPaid = 0, paymentMode = "cash",
       doctorId, associateId, associateName, sampleSource,
     } = req.body;
 
+    const age = PatientAge.parse(req.body.age);
+    if (canEditDetails && name !== undefined && age === undefined) {
+      return res.status(400).json({ message: "Enter a valid patient age" });
+    }
     if ((testConfigs.length || editsCharges) && !PAYMENT_MODES.includes(paymentMode)) {
       return res.status(400).json({ message: "Invalid payment mode" });
     }

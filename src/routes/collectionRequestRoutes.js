@@ -1,4 +1,5 @@
 const express=require('express');
+const PatientAge=require('../../frontend/scripts/patient-age');
 const {all,get,run,transaction}=require('../db/helpers');
 const {nextDailyPatientCode}=require('../db/sequences');
 const {allowPermissions}=require('../middleware/auth');
@@ -26,10 +27,10 @@ collectionRequestRouter.get('/',async(_req,res,next)=>{try{res.json({requests:aw
 collectionRequestRouter.post('/',async(req,res,next)=>{
   try {
     const p=req.body?.patient, username=req.body?.assigneeUsername,requestId=req.body?.requestId;
-    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId||'') || !p || typeof p!=='object' || Array.isArray(p) || typeof p.name!=='string' || !p.name.trim() || p.name.length>150 || typeof p.phone!=='string' || p.phone.length>40 || typeof p.address!=='string' || p.address.length>300 || !(p.age===null || (Number.isInteger(p.age) && p.age>=0 && p.age<=150)) || !['male','female','other','unknown'].includes(p.gender) || typeof username!=='string')return res.status(400).json({message:'Enter valid patient and collection details.'});
+    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId||'') || !p || typeof p!=='object' || Array.isArray(p) || typeof p.name!=='string' || !p.name.trim() || p.name.length>150 || typeof p.phone!=='string' || p.phone.length>40 || typeof p.address!=='string' || p.address.length>300 || !PatientAge.validOnline(p.age) || !['male','female','other','unknown'].includes(p.gender) || typeof username!=='string')return res.status(400).json({message:'Enter valid patient and collection details.'});
     const target=await get(availableAssignees+' AND r.username=? COLLATE NOCASE',[username]);
     if(!target)return res.status(400).json({message:'Select an available online collector or associate.'});
-    const patient={name:p.name.trim(),phone:p.phone.trim(),address:p.address.trim(),age:p.age,gender:p.gender};
+    const patient={name:p.name.trim(),phone:p.phone.trim(),address:p.address.trim(),age:PatientAge.parse(p.age),gender:p.gender};
     const result=await transaction(async()=>{
       const existing=await get('SELECT c.patient_json,c.assignee_username,c.created_by,c.sync_status,p.patient_code FROM collection_requests c JOIN patients p ON p.id=c.patient_id WHERE c.request_id=?',[requestId]);
       if(existing) {

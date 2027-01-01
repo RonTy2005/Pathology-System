@@ -1,5 +1,6 @@
 const { getPatientPortalQrUrl } = require("./patientPortal");
 const { formatBusinessTime } = require("../services/publicPortalAvailabilityService");
+const PatientAge = require("../../frontend/scripts/patient-age");
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -89,7 +90,7 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
     : "Collected at facility";
   const payment = paymentSummary(billData.visit);
   const patientCode = escapeHtml(billData.patient.patient_code || `P-${billData.patient.id || "-"}`);
-  const patientAge = escapeHtml(billData.patient.age ?? "-");
+  const patientAge = escapeHtml(PatientAge.format(billData.patient.age, "years"));
   const patientGender = escapeHtml(billData.patient.gender || "-");
   const patientPhone = escapeHtml(billData.patient.phone || "-");
   const paymentMode = escapeHtml(String(billData.visit.payment_mode || "Not recorded").replace(/\b\w/g, (letter) => letter.toUpperCase()));
@@ -128,7 +129,7 @@ function buildBillHtml(billData, { sharedLinkView = false } = {}) {
           <div class="details-column">
             <p><b>Patient ID</b><span>${patientCode}</span></p>
             <p><b>Patient name</b><span>${escapeHtml(billData.patient.name)}</span></p>
-            <p><b>Age / gender</b><span>${patientAge} years / ${patientGender}</span></p>
+            <p><b>Age / gender</b><span>${patientAge} / ${patientGender}</span></p>
             <p><b>Phone no.</b><span>${patientPhone}</span></p>
           </div>
           <div class="details-column">

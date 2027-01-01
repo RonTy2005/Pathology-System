@@ -1,3 +1,5 @@
+const PatientAge = require('../../frontend/scripts/patient-age');
+
 // Collection requests are unbilled. Stable request IDs and committed inbox
 // records make retries safe even when a connection drops after a response.
 function createCloudCollectionRequests({run,get,all,transaction,transport,readAssignees,nextPatientCode,logAction}) {
@@ -23,7 +25,7 @@ function createCloudCollectionRequests({run,get,all,transaction,transport,readAs
         if(!data || !Object.prototype.hasOwnProperty.call(data,'request'))throw new Error('Invalid collection request response');
         if(!data.request)break;
         const item=data.request;
-        if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(item.requestId||'') || !['assigned','accepted','billed'].includes(item.status) || !['agent','associate'].includes(item.assigneeRole) || typeof item.assigneeUsername!=='string' || !item.patient || typeof item.patient.name!=='string')throw new Error('Invalid collection request');
+        if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(item.requestId||'') || !['assigned','accepted','billed'].includes(item.status) || !['agent','associate'].includes(item.assigneeRole) || typeof item.assigneeUsername!=='string' || !item.patient || !PatientAge.validOnline(item.patient.age) || typeof item.patient.name!=='string')throw new Error('Invalid collection request');
         const patientCode=await transaction(async()=>{
           const existing=await get('SELECT c.patient_id,c.patient_json,p.patient_code FROM collection_requests c JOIN patients p ON p.id=c.patient_id WHERE c.request_id=?',[item.requestId]);
           if(existing) {

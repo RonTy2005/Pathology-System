@@ -1,7 +1,7 @@
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.ImagingReportContent = factory();
-})(typeof globalThis === "object" ? globalThis : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./patient-age"));
+  else root.ImagingReportContent = factory(root.PatientAge);
+})(typeof globalThis === "object" ? globalThis : this, function (PatientAge) {
   const RICH_PREFIX = "[[LABSHIELD_RICH]]";
   const MAX_LENGTH = 30000;
   const MAX_IMAGE_DATA = 2 * 1024 * 1024;
@@ -354,7 +354,7 @@
     return '<table class="imaging-blood-patient-header" role="presentation">'
       + '<tbody><tr><td style="width:39%"><div class="imaging-patient-overview"><div class="imaging-patient-meta">'
       + '<div class="imaging-patient-name">' + escape(study.patient_name) + '</div>'
-      + '<div class="imaging-patient-info">Age : ' + escape(study.age ?? "-") + ' Years</div>'
+      + '<div class="imaging-patient-info">Age : ' + escape(PatientAge.format(study.age)) + '</div>'
       + '<div class="imaging-patient-info">Sex : ' + escape(study.gender || "-") + '</div>'
       + '<div class="imaging-patient-info">PID : ' + escape(patientId) + '</div></div>'
       + (qrCodeDataUrl ? '<div class="imaging-header-qr"><img src="' + escape(qrCodeDataUrl) + '" alt="Scan to open this report"></div>' : '')

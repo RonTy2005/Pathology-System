@@ -167,6 +167,7 @@ async function main() {
       const original = API.request;
       API.request = async (url, options) => {
         if (url === '/api/visits' && options?.method === 'POST') {
+          result.age = JSON.parse(options.body).patient.age;
           result.tests = JSON.parse(options.body).tests;
           result.fee = JSON.parse(options.body).collectionFee;
           return {visit:{id:42,bill_no:'TEST-42'}};
@@ -174,7 +175,7 @@ async function main() {
         return original(url, options);
       };
       el('patientName').value='Sample';
-      el('patientAge').value='30';
+      el('patientAge').value='5 years 6 months';
       el('visitForm').requestSubmit();
       await new Promise(resolve => setTimeout(resolve, 50));
       result.nextPatientFee = el('collectionFee').value;
@@ -189,6 +190,7 @@ async function main() {
     assert.equal(billing.due, 'Rs. 105.50');
     assert.deepEqual(billing.withFee, ['Rs. 130.75', 'Rs. 156.25', 'Rs. 151.25', 'Rs. 131.00']);
     assert.equal(billing.afterClearing, billing.due);
+    assert.equal(billing.age, '5 years 6 months');
     assert.equal(billing.fee, 25.50);
     assert.equal(billing.nextPatientFee, '');
     assert.equal(billing.tests[0].visitPrice, 30.75);

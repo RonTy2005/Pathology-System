@@ -5,7 +5,7 @@ const { isBillingOnlyTest } = require('../../frontend/scripts/reportEligibility'
 const { sputumAfbDays, dailyFields } = require('../config/sputumAfb');
 const { routineProfile, stoolObt } = require('./routineExaminations');
 const urinePregnancy = require('./urinePregnancy');
-const { isAnfQualitativeTest, isSerumTriglycerides } = require('../../frontend/scripts/catalogueSearch');
+const { isAnfQualitativeTest, isSerumTriglycerides, isSerumSodiumPotassium } = require('../../frontend/scripts/catalogueSearch');
 
 function normalizeSchemaName(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -43,12 +43,14 @@ function getFallbackReportParameters(test = {}) {
   const normalizedName = normalizeSchemaName(test.name);
   const normalizedCode = normalizeSchemaName(test.code);
 
-  if (normalizedCode === 'nakcl' || ['nakcl', 'nakclsodiumpotassiumchloride', 'sodiumpotassiumchloride'].includes(normalizedName)) {
-    return [
+  const sodiumPotassium = isSerumSodiumPotassium(test) || (!normalizedName && normalizedCode === 'nak');
+  if (sodiumPotassium || normalizedCode === 'nakcl' || ['nakcl', 'nakclsodiumpotassiumchloride', 'sodiumpotassiumchloride'].includes(normalizedName)) {
+    const fields = [
       createParameter('Sodium', { unit: 'mEq/L', normalRange: '136.00 - 145.00' }),
       createParameter('Potassium', { unit: 'mEq/L', normalRange: '3.50 - 5.10' }),
-      createParameter('Chloride', { unit: 'mEq/L', normalRange: '98.00 - 107.00' }),
     ];
+    if (!sodiumPotassium) fields.push(createParameter('Chloride', { unit: 'mEq/L', normalRange: '98.00 - 107.00' }));
+    return fields;
   }
   if (normalizedCode === 'amylaselipase' || ['amylaseandlipase', 'lipaseandamylase', 'amylaselipase', 'lipaseamylase'].includes(normalizedName)) {
     return [createParameter('Amylase', { unit: 'U/L' }), createParameter('Lipase', { unit: 'U/L' })];

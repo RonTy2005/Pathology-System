@@ -11,6 +11,8 @@ test('real SQLite rejects stale uploads after an authenticated revocation', asyn
   try {
     await run('CREATE TABLE portal_labs (lab_id TEXT PRIMARY KEY, credential_hash TEXT NOT NULL)');
     await run('CREATE TABLE portal_revocations (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL)');
+    // A missing visit can still be a pending online bill.
+    await run('CREATE TABLE management_collector_bookings (lab_id TEXT, bill_no TEXT, data_json TEXT, created_at INTEGER, expires_at INTEGER)');
     await run('CREATE TABLE portal_visits (token_hash TEXT PRIMARY KEY, lab_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot_hash TEXT NOT NULL, object_key TEXT NOT NULL, expires_at INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
     const env = {
       ENROLL_RATE_LIMITER: { limit: async () => ({ success: true }) },
@@ -27,6 +29,14 @@ test('real SQLite rejects stale uploads after an authenticated revocation', asyn
     const lab = `lab_${'a'.repeat(32)}`;
     const credential = 'b'.repeat(64);
     const token = 'T'.repeat(43);
+    const pendingToken = 'P'.repeat(43);
+    const pending = { patientPortalToken: pendingToken, patient: { age: '7 days' } };
+    await run('INSERT INTO management_collector_bookings VALUES (?,?,?,?,?)',
+      [lab, 'TEST', JSON.stringify(pending), Date.now(), Date.now() + 60000]);
+    const bill = await worker.fetch(new Request('https://test.example/api/patient-reports/' + pendingToken + '/bill'),
+      { ...env, MANAGEMENT_ENABLED: '1' });
+    assert.equal(bill.status, 200);
+    assert.match(await bill.text(), /7 days ·/);
     const call = (pathname, method, body) => worker.fetch(new Request(`https://test.example${pathname}`, { method, headers: { authorization: `Bearer ${credential}` }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
     assert.equal((await call(`/internal/labs/${lab}`, 'PUT')).status, 200);
     const snapshot = { token, revision: 1, paymentComplete: true, billHtml: 'test', reports: [] };

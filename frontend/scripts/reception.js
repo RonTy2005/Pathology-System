@@ -946,7 +946,7 @@ async function loadRecentVisits(search = "", dateFrom = "", dateTo = "") {
         <div class="list-item">
           <div style="display: flex; justify-content: space-between; align-items: flex-start;">
             <div>
-              <strong style="font-size: 1.1rem; color: var(--primary-dark);">${visit.bill_no} • ${visit.patient_name} (${visit.age || "?"}${visit.gender ? `/${visit.gender[0].toUpperCase()}` : ""})</strong><br />
+              <strong style="font-size: 1.1rem; color: var(--primary-dark);">${visit.bill_no} • ${visit.patient_name} (${escapeHtml(String(visit.age ?? "?"))}${visit.gender ? `/${visit.gender[0].toUpperCase()}` : ""})</strong><br />
               <div style="margin-top: 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
                 <span class="pill" style="padding: 2px 8px; font-size: 0.75rem; background: ${visit.status === 'reported' ? '#0f766e' : '#fef2f2'}; color: ${visit.status === 'reported' ? 'white' : '#b91c1c'}; font-weight: 700; text-transform: uppercase;">${visit.status}</span>
                 <span style="font-size: 0.9rem; font-weight: 600; color: var(--text);">${visit.tests || "No tests"}</span>
@@ -1118,7 +1118,7 @@ function patientFromVisit(visit) {
     id: Number(visit.patient_id),
     name: visit.patient_name || "",
     phone: visit.phone || "",
-    age: visit.age || "",
+    age: visit.age ?? "",
     gender: visit.gender || "",
     patient_code: visit.patient_code || "",
     created_at: visit.patient_created_at || visit.created_at || "",
@@ -1411,7 +1411,7 @@ async function searchPatientsForNewVisit(query) {
         (p) => `
         <div class="autocomplete-item" data-patient-id="${p.id}">
           <strong>${p.name}</strong><br />
-          <small>${p.phone || "No phone"} • ${p.age || "-"} • ${p.gender || "-"}</small>
+          <small>${p.phone || "No phone"} • ${escapeHtml(String(p.age ?? "-"))} • ${p.gender || "-"}</small>
         </div>
       `
       )
@@ -1423,7 +1423,7 @@ async function searchPatientsForNewVisit(query) {
         if (p) {
           patientNameInput.value = p.name;
           patientPhoneInput.value = p.phone || "";
-          patientAgeInput.value = p.age || "";
+          patientAgeInput.value = p.age ?? "";
           patientGenderInput.value = p.gender || "Male";
           patientNameResults.innerHTML = "";
           loadNewPatientBillingHistory(p);
@@ -1474,6 +1474,7 @@ async function refreshAfterRegistration() {
 
 document.getElementById("visitForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!patientAgeInput.value.trim()) return showMessage("visitMessage", "Enter patient age", true);
 
   if (!selectedTests.length) {
     showMessage("visitMessage", "Select at least one test", true);
@@ -1515,7 +1516,7 @@ document.getElementById("visitForm").addEventListener("submit", async (event) =>
     const payload = {
       patient: {
         name: document.getElementById("patientName").value.trim(),
-        age: Number(document.getElementById("patientAge").value),
+        age: patientAgeInput.value.trim(),
         gender: document.getElementById("patientGender").value,
         phone: document.getElementById("patientPhone").value.trim(),
       },
@@ -1568,7 +1569,7 @@ document.getElementById("savePatientDetailsBtn").addEventListener("click", async
     return;
   }
 
-  if (!document.getElementById("patientAge").value) {
+  if (!patientAgeInput.value.trim()) {
     showMessage("visitMessage", "Enter patient age", true);
     return;
   }
@@ -1605,7 +1606,7 @@ document.getElementById("savePatientDetailsBtn").addEventListener("click", async
 
     const payload = {
       name: document.getElementById("patientName").value.trim(),
-      age: Number(document.getElementById("patientAge").value),
+      age: patientAgeInput.value.trim(),
       gender: document.getElementById("patientGender").value,
       phone: document.getElementById("patientPhone").value.trim(),
       registrationTime: document.getElementById("registrationTime").value,
@@ -1978,7 +1979,7 @@ function renderPatientSearchResults(patients) {
           ${dotHTML}
           <div style="padding-right: 20px;">
             <strong>${escapeHtml(patient.name || '')}</strong><br />
-            <span>${escapeHtml(patient.patient_code || '')} • Age: ${escapeHtml(String(patient.age || '-'))} • ${escapeHtml(patient.gender || '-')} • ${escapeHtml(patient.phone || 'No phone')}</span><br />
+            <span>${escapeHtml(patient.patient_code || '')} • Age: ${escapeHtml(String(patient.age ?? '-'))} • ${escapeHtml(patient.gender || '-')} • ${escapeHtml(patient.phone || 'No phone')}</span><br />
             <span>${patient.tests ? `Tests: ${escapeHtml(patient.tests)}` : "No tests registered yet"}</span>
           </div>
         </button>
@@ -2046,7 +2047,7 @@ function selectPatientForEdit(patient, preferredVisitId = null) {
 
   editPatientName.value = patient.name;
   editPatientPhone.value = patient.phone || "";
-  editPatientAge.value = patient.age;
+  editPatientAge.value = patient.age ?? "";
   editPatientGender.value = patient.gender;
   editPatientDate.disabled = true;
   editPatientDate.value = reportDateInputValue(patient.created_at);
@@ -2222,7 +2223,7 @@ function visitEditPayload(doctorId) {
   return {
     name: editPatientName.value.trim(),
     phone: editPatientPhone.value.trim(),
-    age: Number(editPatientAge.value),
+    age: editPatientAge.value.trim(),
     gender: editPatientGender.value,
     visitId: activeEditVisitId,
     priceChanges: changedVisitPrices(),
@@ -2241,6 +2242,7 @@ function visitEditPayload(doctorId) {
 async function savePatientEdits(event) {
   event.preventDefault();
   if (!selectedPatient || document.getElementById("savePatientEditBtn").disabled || patientEditForm.dataset.saving || !patientEditForm.reportValidity()) return;
+  if (!editPatientAge.disabled && !editPatientAge.value.trim()) return showMessage("patientEditMessage", "Enter patient age", true);
   const action = event.currentTarget.id;
   const previewBill = action === "generateEditedBillBtn";
   const printBill = action === "printEditedBillBtn";
@@ -2256,7 +2258,7 @@ async function savePatientEdits(event) {
         body: JSON.stringify({
           name: editPatientName.value.trim(),
           phone: editPatientPhone.value.trim(),
-          age: Number(editPatientAge.value),
+          age: editPatientAge.value.trim(),
           gender: editPatientGender.value,
         }),
       });
@@ -2292,11 +2294,11 @@ async function savePatientEdits(event) {
     try {
       const details = {
         name: editPatientName.value.trim(), phone: editPatientPhone.value.trim(),
-        age: Number(editPatientAge.value), gender: editPatientGender.value,
+        age: editPatientAge.value.trim(), gender: editPatientGender.value,
       };
       const detailsChanged = details.name !== String(selectedPatient.name || "").trim()
         || details.phone !== String(selectedPatient.phone || "").trim()
-        || details.age !== Number(selectedPatient.age)
+        || details.age !== String(selectedPatient.age ?? "").trim()
         || details.gender !== selectedPatient.gender;
       if (hasAccessControl("edit_patient_details") && detailsChanged) {
         await API.request(`/api/patients/${patientId}`, {

@@ -1,4 +1,5 @@
 const express = require("express");
+const PatientAge = require("../../frontend/scripts/patient-age");
 const { all, get, run, transaction } = require("../db/helpers");
 const { nextDailyPatientCode, nextDailySequenceId } = require("../db/sequences");
 const { allowAnyPermission, allowPermissions, allowRoles, hasPermission } = require("../middleware/auth");
@@ -1771,6 +1772,8 @@ visitRouter.post(
       return res.status(400).json({ message: "Invalid payment mode" });
     }
 
+    const age = PatientAge.parse(patient?.age);
+    if (age === undefined) return res.status(400).json({ message: "Enter a valid patient age" });
     const collectionFee = parseCollectionFee(req.body.collectionFee);
     const requestedTestConfigs = Array.isArray(req.body.tests) ? req.body.tests : (testIds || []).map(id => ({ id }));
 
@@ -1788,7 +1791,7 @@ visitRouter.post(
     const visit = await transaction(async () => {
     const { tests, createdTests } = await resolveRegistrationTests(requestedTestConfigs);
     if (!tests.length) throw httpError("Select at least one test", 400);
-    const patientId = await createPatientIfNeeded(patient, registrationTime);
+    const patientId = await createPatientIfNeeded({ ...patient, age }, registrationTime);
     const subtotal = billAmount(tests.reduce((sum, test) => sum + test.price, 0));
     const total = Math.max(0, billAmount(subtotal + collectionFee - Number(discount || 0)));
     const due = Math.max(0, billAmount(total - Number(amountPaid || 0)));

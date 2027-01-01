@@ -57,7 +57,7 @@
 .imaging-patient-overview { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .imaging-patient-meta { flex: 1 1 auto; min-width: 0; }
 .imaging-patient-name { margin-bottom: 5px; font-size: 18px; font-weight: 700; line-height: 1.1; text-transform: uppercase; }
-.imaging-patient-info { margin-bottom: 3px; font-size: 12px; line-height: 1.2; }
+.imaging-patient-info { margin-bottom: 3px; font-size: 12px; line-height: 1.2; overflow-wrap: anywhere; }
 .imaging-header-qr {
   flex: 0 0 81px;
   width: 81px;

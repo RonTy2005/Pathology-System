@@ -1,6 +1,10 @@
 ; The server installer is elevated. Keep the shared service private to the
 ; clinic LAN; clients only need outbound network access.
 !macro customInstall
+  ${If} ${IsWin7}
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\resources\app\desktop\refreshShortcutIcons.ps1" -ExecutablePath "$appExe" -DesktopLink "$newDesktopLink" -MenuLink "$newStartMenuLink"'
+    Pop $0
+  ${EndIf}
   ; Register and start the headless background service task (runs at boot as
   ; SYSTEM so client PCs can connect whenever the server PC is powered on, even
   ; before anyone signs into Windows or opens the LabShield Server window).

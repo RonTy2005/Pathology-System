@@ -1,3 +1,4 @@
+import PatientAge from '../frontend/scripts/patient-age.js';
 import { handlePushSubscription, notifyOwnersPush } from './web-push.mjs';
 import { readRegistrationBilling, submitTransfer } from './registration-billing.mjs';
 import { checkInstallation } from './licensing.mjs';
@@ -94,7 +95,7 @@ th.num,td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
   <div class="grid">
     <div class="field"><span>Patient name</span><strong>${escapeHtml(patient.name || 'Patient')}</strong></div>
     <div class="field"><span>Phone</span><strong>${escapeHtml(patient.phone || '—')}</strong></div>
-    <div class="field"><span>Age / Gender</span><strong>${patient.age != null ? `${escapeHtml(patient.age)} yrs` : '—'} · ${escapeHtml(patient.gender || 'unknown')}</strong></div>
+    <div class="field"><span>Age / Gender</span><strong>${escapeHtml(PatientAge.format(patient.age, 'yrs', '—'))} · ${escapeHtml(patient.gender || 'unknown')}</strong></div>
     <div class="field"><span>Payment mode</span><strong style="text-transform:uppercase">${escapeHtml(booking.paymentMode || 'cash')}</strong></div>
     ${patient.address ? `<div class="field" style="grid-column:1/-1"><span>Address</span><strong>${escapeHtml(patient.address)}</strong></div>` : ''}
   </div>

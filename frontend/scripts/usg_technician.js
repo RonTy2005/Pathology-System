@@ -71,7 +71,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           <div class="scan-row-info">
             <div class="bill-no">${s.bill_no}</div>
             <h3>${s.patient_name}</h3>
-            <div class="meta">${s.age} yrs &bull; ${s.gender} &bull; Registered: ${new Date(s.created_at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
+            <div class="meta">${escapeImagingReportText(PatientAge.format(s.age, "yrs"))} &bull; ${s.gender} &bull; Registered: ${new Date(s.created_at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
             <div class="test-name">${s.test_name}</div>
           </div>
           <div class="scan-row-actions">

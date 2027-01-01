@@ -10495,19 +10495,27 @@ async function addStandaloneTriglycerides() {
   });
 }
 
-async function addSerumNaKClPanel() {
-  const name = 'Na, K & Cl (Sodium, Potassium & Chloride)';
-  const code = 'NAKCL';
-  const existing = await all("SELECT name, code FROM tests");
+async function addSerumElectrolytePanel(code) {
+  const { sodiumPotassiumNames, isSerumSodiumPotassium } = require('../../frontend/scripts/catalogueSearch');
+  const pair = code === 'NAK';
+  const existing = await all(`SELECT name, code, sample_type,
+    EXISTS (SELECT 1 FROM test_bundle_items WHERE bundle_test_id = tests.id) AS is_bundle FROM tests`);
   const compact = text => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (existing.some(test => compact(test.code) === 'nakcl' ||
-    ['nakcl', compact(name), 'sodiumpotassiumchloride'].includes(compact(test.name)))) return;
+  let name = 'Na, K & Cl (Sodium, Potassium & Chloride)';
+  if (pair) {
+    if (existing.some(isSerumSodiumPotassium)) return;
+    name = sodiumPotassiumNames.find(label => !existing.some(test => compact(test.name) === compact(label)));
+    if (!name) return;
+    // A local code can already belong to a different assay. Never add fields to it.
+    if (existing.some(test => compact(test.code) === 'nak')) code = null;
+  } else if (existing.some(test => compact(test.code) === 'nakcl' ||
+      ['nakcl', compact(name), 'sodiumpotassiumchloride'].includes(compact(test.name)))) return;
 
-  // Copy lab settings only on creation. The two panels can then be edited independently.
-  const source = await all(`SELECT p.* FROM test_parameters p WHERE test_id = (
-    SELECT id FROM tests WHERE active=1 AND lower(name) IN ('electrolytes','serum electrolytes','electrolyte profile')
-    ORDER BY id LIMIT 1
-  ) ORDER BY display_order,id`);
+  // Prefer the lab's Na/K/Cl settings for the pair. Each panel stays independently editable.
+  const source = await all(`SELECT p.* FROM test_parameters p JOIN tests t ON t.id = p.test_id
+    WHERE t.active = 1 AND (lower(t.name) IN ('electrolytes','serum electrolytes','electrolyte profile')
+      OR (? AND upper(t.code) = 'NAKCL' AND lower(t.sample_type) IN ('serum','plasma','blood')))
+    ORDER BY CASE WHEN upper(t.code) = 'NAKCL' THEN 0 ELSE 1 END, t.id, p.display_order, p.id`, [Number(pair)]);
   await transaction(async () => {
     const created = await run(`INSERT INTO tests(name,code,category,sample_type,price,turnaround_hours,active,created_at)
       VALUES (?,?,'Biochemistry','Serum',0,24,1,?)`, [name, code, buildNow()]);
@@ -14389,7 +14397,8 @@ async function initializeDatabase() {
   });
   await applyOneTimeMigration('lipid-profile-calculations-v1', enableLipidProfileCalculations);
   await applyOneTimeMigration('numeric-result-limits-v1', seedNumericBoldLimits);
-  await applyOneTimeMigration('serum-na-k-cl-panel-v1', addSerumNaKClPanel);
+  await applyOneTimeMigration('serum-na-k-cl-panel-v1', () => addSerumElectrolytePanel('NAKCL'));
+  await applyOneTimeMigration('serum-na-k-panel-v1', () => addSerumElectrolytePanel('NAK'));
   await applyOneTimeMigration('standalone-triglycerides-v1', addStandaloneTriglycerides);
   // Run after restoring lab settings. Explicit urine assays have their own catalogue entries.
   await applyOneTimeMigration('po4-serum-specimen-v1', async () => {

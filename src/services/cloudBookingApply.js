@@ -1,3 +1,4 @@
+const PatientAge = require('../../frontend/scripts/patient-age');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const MONEY_MAX = 100000000000;
 const money = value => Number.isSafeInteger(value) && value >= 0 && value <= MONEY_MAX;
@@ -11,7 +12,7 @@ function createCloudBookingApplier({ run, get, nextPatientCode, createToken, ass
       || !Number.isSafeInteger(data.createdAt) || !Number.isFinite(new Date(data.createdAt).getTime())
       || !data.patient || typeof data.patient.name !== 'string' || !data.patient.name.trim() || data.patient.name.length > 150
       || typeof data.patient.phone !== 'string' || data.patient.phone.length > 40 || typeof data.patient.address !== 'string' || data.patient.address.length > 300
-      || !(data.patient.age === null || (Number.isInteger(data.patient.age) && data.patient.age >= 0 && data.patient.age <= 150))
+      || !PatientAge.validOnline(data.patient.age)
       || !['male','female','other','unknown'].includes(data.patient.gender)
       || typeof data.associateKey !== 'string' || data.associateKey.length > 100
       || !Array.isArray(data.lines) || !data.lines.length || data.lines.length > 100

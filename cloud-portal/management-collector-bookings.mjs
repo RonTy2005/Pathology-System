@@ -1,3 +1,4 @@
+import PatientAge from '../frontend/scripts/patient-age.js';
 import { accountForRequest, readSmallJson, sameOrigin } from './management-auth.mjs';
 import { chooseCollectionFee, priceCollectorBooking } from './collector-pricing.mjs';
 import { RETENTION_MS } from './retention.mjs';
@@ -82,7 +83,7 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
       || Object.keys(patient).some(k => !['name','phone','address','age','gender'].includes(k))
       || typeof patient.name !== 'string' || !patient.name.trim() || patient.name.length > 150
       || typeof patient.phone !== 'string' || patient.phone.length > 40 || typeof patient.address !== 'string' || patient.address.length > 300
-      || !(patient.age === null || (Number.isInteger(patient.age) && patient.age >= 0 && patient.age <= 150))
+      || !PatientAge.validOnline(patient.age)
       || !['male','female','other','unknown'].includes(patient.gender)
       || !Number.isSafeInteger(input.collectionFeePaise) || input.collectionFeePaise < 0
       || (actor.role==='associate' && input.collectionFeePaise!==0)
@@ -97,7 +98,7 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     const catalogue = await env.DB.prepare(`SELECT c.revision,c.items_json,c.collection_fee_paise,l.display_name FROM management_catalogue_state c
       JOIN management_labs l ON l.lab_id=c.lab_id AND l.active=1 WHERE c.lab_id=?`).bind(actor.lab_id).first();
     if (!catalogue) return reply(503, { message:'The lab catalogue has not synchronized yet' });
-    const normalizedPatient = { name:patient.name.trim(), phone:patient.phone.trim(), address:patient.address.trim(), age:patient.age, gender:patient.gender };
+    const normalizedPatient = { name:patient.name.trim(), phone:patient.phone.trim(), address:patient.address.trim(), age:PatientAge.parse(patient.age), gender:patient.gender };
     if (existing.collectionRequestId && JSON.stringify(existing.patient) !== JSON.stringify(normalizedPatient)) {
       return reply(409, { message:'Patient details must match the assigned collection request' });
     }
@@ -140,14 +141,14 @@ export async function handleCollectorBookings(request, env, now = Date.now()) {
     || Object.keys(patient).some(k => !['name','phone','address','age','gender'].includes(k))
     || typeof patient.name !== 'string' || !patient.name.trim() || patient.name.length > 150
     || typeof patient.phone !== 'string' || patient.phone.length > 40 || typeof patient.address !== 'string' || patient.address.length > 300
-    || !(patient.age === null || (Number.isInteger(patient.age) && patient.age >= 0 && patient.age <= 150))
+    || !PatientAge.validOnline(patient.age)
     || !['male','female','other','unknown'].includes(patient.gender)
     || !Number.isSafeInteger(input.collectionFeePaise) || input.collectionFeePaise < 0
     || (input.collectionRequestId !== undefined && !UUID.test(input.collectionRequestId || ''))
     || (actor.role==='associate' && input.collectionFeePaise!==0)
     || Object.keys(input).some(k => !['bookingId','catalogueRevision','patient','items','collectionFeePaise','amountPaidPaise','paymentMode','collectionRequestId'].includes(k))) return reply(400,{message:'Invalid booking details'});
   const canonical = { bookingId:input.bookingId.toLowerCase(), catalogueRevision:input.catalogueRevision,
-    patient:{name:patient.name.trim(),phone:patient.phone.trim(),address:patient.address.trim(),age:patient.age,gender:patient.gender},
+    patient:{name:patient.name.trim(),phone:patient.phone.trim(),address:patient.address.trim(),age:PatientAge.parse(patient.age),gender:patient.gender},
     items:input.items, collectionFeePaise:input.collectionFeePaise ?? null, amountPaidPaise:input.amountPaidPaise, paymentMode:input.paymentMode,
     ...(input.collectionRequestId ? {collectionRequestId:input.collectionRequestId.toLowerCase()} : {}) };
   const requestHash = await hash(JSON.stringify(canonical));

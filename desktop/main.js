@@ -39,6 +39,10 @@ const commandLineMode = process.argv.includes("--server")
   : (process.argv.includes("--client") ? "client" : null);
 const appMode = commandLineMode || packageMetadata.labLmsMode || "client";
 const desktopProductName = appMode === "server" ? "LabShield Server" : "LabShield";
+if (legacyWindows && app.isPackaged && packageMetadata.labLmsAppId) {
+  // Group running windows with the matching installer shortcut on the taskbar.
+  app.setAppUserModelId(packageMetadata.labLmsAppId);
+}
 const stableUserDataPath = configureStableUserDataPath(app, appMode);
 const serverAvailabilityGuard = createServerAvailabilityGuard({ appMode, powerSaveBlocker });
 
@@ -445,6 +449,7 @@ function createMainWindow() {
   const windowBounds = getInitialWindowBounds(primaryWorkArea);
   mainWindow = new BrowserWindow({
     ...windowBounds,
+    icon: path.join(__dirname, "assets", "labshield-icon.ico"),
     show: false,
     backgroundColor: "#f4f8f7",
     webPreferences: {

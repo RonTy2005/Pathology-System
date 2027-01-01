@@ -5,6 +5,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# An elevated installer cannot reach another user's pinned taskbar shortcuts.
+# Reuse this background process so icon repair never delays the first window.
+if ($Mode -eq 'Register' -and [Environment]::OSVersion.Version.ToString() -like '6.1.*') {
+    try {
+        $iconScript = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'refreshShortcutIcons.ps1'
+        & $iconScript -ExecutablePath $ExecutablePath -CurrentUser
+    } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+}
 # Windows 7 can ship PowerShell 2, which has no ConvertTo-Json cmdlet.
 function Write-StartupResult($value) {
     Add-Type -AssemblyName System.Web.Extensions

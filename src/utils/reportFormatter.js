@@ -1,6 +1,7 @@
 const { getCbcHeading, getCbcParameters, getCbcVariant } = require("../config/cbc");
 const { supplementReportHtml } = require("../services/reportContentService");
 const urineCulture = require("../../frontend/scripts/urineCulture");
+const PatientAge = require("../../frontend/scripts/patient-age");
 const { routineProfile, routineRows, stoolObt } = require('../services/routineExaminations');
 const urinePregnancy = require('../services/urinePregnancy');
 const { isUrinePregnancyTest } = urinePregnancy;
@@ -22593,7 +22594,7 @@ function buildReportHtml(reportData) {
   const reportFooterSpaceMm = Math.min(requestedFooterSpaceMm, 240 - reportHeaderSpaceMm);
   const patientName = escapeHtml(reportData.patient.name);
   const billNo = escapeHtml(reportData.visit.bill_no);
-  const age = escapeHtml(reportData.patient.age);
+  const age = escapeHtml(PatientAge.format(reportData.patient.age));
   const sex = escapeHtml(reportData.patient.gender);
   const doctorName = escapeHtml(reportData.doctor?.name || "Self");
   const billNoStr = String(reportData.visit.bill_no || "");
@@ -23623,7 +23624,7 @@ function buildReportHtml(reportData) {
         }
         .patient-meta { min-width: 0; flex: 1 1 auto; }
         .patient-name { font-size: 18px; font-weight: 700; margin-bottom: 5px; text-transform: uppercase; line-height: 1.1; }
-        .info-row { margin-bottom: 3px; font-size: 12px; line-height: 1.2; }
+        .info-row { margin-bottom: 3px; font-size: 12px; line-height: 1.2; overflow-wrap: anywhere; }
         
         .qr-frame {
           /* Preserve the previous 81px outside size (72 + padding + border),
@@ -24559,7 +24560,7 @@ function buildReportHtml(reportData) {
               <div class="patient-overview">
                 <div class="patient-meta">
                   <div class="patient-name">${patientName}</div>
-                  <div class="info-row">Age : ${age} Years</div>
+                  <div class="info-row">Age : ${age}</div>
                   <div class="info-row">Sex : ${sex}</div>
                   <div class="info-row">PID : ${patientId}</div>
                 </div>

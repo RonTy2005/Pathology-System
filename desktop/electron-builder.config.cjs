@@ -1,5 +1,6 @@
 const mode = process.env.LAB_LMS_BUILD_MODE === "server" ? "server" : "client";
 const isServer = mode === "server";
+const appId = `xyz.nexorawebstudios.labshield.${mode}`;
 const windowsFamily = process.env.LAB_LMS_WINDOWS_FAMILY === "win7" ? "win7" : "win10";
 const isWindows7Build = windowsFamily === "win7";
 const buildArch = process.env.LAB_LMS_BUILD_ARCH === "ia32" ? "ia32" : "x64";
@@ -10,7 +11,7 @@ const updaterChannel = isWindows7Build
 const packageVersion = require("../package.json").version;
 
 module.exports = {
-  appId: isServer ? "xyz.nexorawebstudios.labshield.server" : "xyz.nexorawebstudios.labshield.client",
+  appId,
   productName: isServer ? "LabShield Server" : "LabShield",
   asar: false,
   ...(isWindows7Build ? { electronVersion: "22.3.27" } : {}),
@@ -32,6 +33,7 @@ module.exports = {
     name: isServer ? "labshield-server" : "labshield-client",
     main: "desktop/main.js",
     labLmsMode: mode,
+    labLmsAppId: appId,
   },
   publish: [{
     provider: "github",

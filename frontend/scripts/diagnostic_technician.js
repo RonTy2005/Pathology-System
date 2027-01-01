@@ -37,7 +37,7 @@ document.addEventListener("DOMContentLoaded", () => {
           <div class="scan-row-info">
             <div class="bill-no">${escape(study.bill_no)}</div>
             <h3>${escape(study.patient_name)}</h3>
-            <div class="meta">${escape(labels.get(study.modality))} &bull; ${escape(study.age ?? "-")} yrs &bull; ${escape(study.gender || "-")}</div>
+            <div class="meta">${escape(labels.get(study.modality))} &bull; ${escape(PatientAge.format(study.age, "yrs"))} &bull; ${escape(study.gender || "-")}</div>
             <div class="test-name">${escape(study.test_name)}</div>
           </div>
           <div class="scan-row-actions">

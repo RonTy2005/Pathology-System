@@ -1,3 +1,4 @@
+import PatientAge from '../frontend/scripts/patient-age.js';
 import {accountForRequest,readSmallJson,sameOrigin} from './management-auth.mjs';
 import {RETENTION_MS} from './retention.mjs';
 
@@ -10,7 +11,7 @@ function validatePatient(p) {
   return p && typeof p==='object' && !Array.isArray(p) && Object.keys(p).every(k=>['name','phone','address','age','gender'].includes(k))
     && typeof p.name==='string' && !!p.name.trim() && p.name.length<=150
     && typeof p.phone==='string' && p.phone.length<=40 && typeof p.address==='string' && p.address.length<=300
-    && (p.age===null || (Number.isInteger(p.age) && p.age>=0 && p.age<=150))
+    && PatientAge.validOnline(p.age)
     && ['male','female','other','unknown'].includes(p.gender);
 }
 const responseRow=row=>({requestId:row.request_id,assigneeId:row.assignee_id,patient:JSON.parse(row.patient_json),status:row.status,
@@ -54,7 +55,7 @@ export async function handleCollectionRequests(request,env,now=Date.now()) {
   }
   if(!manager)return reply(403,{message:'Assignment permission required'});
   if(Object.keys(input).some(k=>!['requestId','assigneeId','patient'].includes(k)) || !UUID.test(input.requestId||'') || !Number.isSafeInteger(input.assigneeId) || input.assigneeId<1 || !validatePatient(input.patient))return reply(400,{message:'Invalid collection request'});
-  const patient={name:input.patient.name.trim(),phone:input.patient.phone.trim(),address:input.patient.address.trim(),age:input.patient.age,gender:input.patient.gender};
+  const patient={name:input.patient.name.trim(),phone:input.patient.phone.trim(),address:input.patient.address.trim(),age:PatientAge.parse(input.patient.age),gender:input.patient.gender};
   const fingerprint=await sha(JSON.stringify({labId,assigneeId:input.assigneeId,patient}));
   const target=await env.DB.prepare("SELECT id FROM management_accounts WHERE id=? AND lab_id=? AND active=1 AND role IN ('agent','associate')").bind(input.assigneeId,labId).first();
   if(!target)return reply(404,{message:'Collector or associate is unavailable'});
@@ -102,7 +103,7 @@ export async function handleCollectionRequestSync(request,env,labId,now=Date.now
   if(Object.keys(input).some(k=>!['requestId','assigneeUsername','patient','patientCode'].includes(k)) || !UUID.test(input.requestId||'') || !/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(input.assigneeUsername||'') || !/^[A-Za-z0-9_-]{1,80}$/.test(input.patientCode||'') || !validatePatient(input.patient))return reply(400,{message:'Invalid collection request'});
   const target=await env.DB.prepare("SELECT id FROM management_accounts WHERE username=? COLLATE NOCASE AND lab_id=? AND active=1 AND role IN ('agent','associate')").bind(input.assigneeUsername,labId).first();
   if(!target)return reply(404,{message:'Collector or associate is unavailable'});
-  const patient={name:input.patient.name.trim(),phone:input.patient.phone.trim(),address:input.patient.address.trim(),age:input.patient.age,gender:input.patient.gender};
+  const patient={name:input.patient.name.trim(),phone:input.patient.phone.trim(),address:input.patient.address.trim(),age:PatientAge.parse(input.patient.age),gender:input.patient.gender};
   const fingerprint=await sha(JSON.stringify({labId,assigneeId:target.id,patient}));
   const inserted=await env.DB.prepare(`INSERT OR IGNORE INTO management_collection_requests(request_id,lab_id,assignee_id,patient_json,request_hash,local_patient_code,local_sync_status,created_at,expires_at)
     VALUES (?,?,?,?,?,?,'applied',?,?)`).bind(input.requestId,labId,target.id,JSON.stringify(patient),fingerprint,input.patientCode,now,now+RETENTION_MS).run();

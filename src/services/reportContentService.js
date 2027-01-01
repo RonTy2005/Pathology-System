@@ -1,7 +1,7 @@
 // CONTENT only: reuse the formatter's existing CSS and preserve bespoke notes.
 // Numeric intervals are lab-owned parameter data, never website defaults.
 const { CELL_REPORT_DEFINITIONS } = require('./cellReportService');
-const { triglycerideNames } = require('../../frontend/scripts/catalogueSearch');
+const { triglycerideNames, sodiumPotassiumNames } = require('../../frontend/scripts/catalogueSearch');
 const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const medline = slug => `https://medlineplus.gov/lab-tests/${slug}/`;
 const rangeNote = 'Compare with the laboratory interval and unit alongside each result. Intervals depend on the assay and patient population; adult intervals may not apply to children or pregnancy. An out-of-range result is not, by itself, a diagnosis.';
@@ -16,6 +16,13 @@ const REPORT_CONTENT = [
     use: 'This test measures triglycerides, a type of fat in the blood.',
     note: 'Recent meals can affect triglyceride levels. Interpret the result with the fasting status and the laboratory reference interval.',
     sources: [medline('triglycerides-test')],
+  },
+  {
+    key: 'serum-na-k',
+    names: sodiumPotassiumNames, specimens: ['serum', 'plasma', 'blood'], allowMissingSpecimen: true,
+    use: 'This panel measures sodium and potassium in the blood.',
+    note: 'Interpret each result with the laboratory reference interval, clinical findings and current medications.',
+    sources: [medline('electrolyte-panel')],
   },
   {
     key: 'serum-na-k-cl',

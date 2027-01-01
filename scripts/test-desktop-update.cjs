@@ -287,12 +287,14 @@ test("packaged Windows server and client apps enforce visible automatic startup"
     const config = loadBuilderConfig({ mode });
     const includePath = path.resolve(__dirname, "..", config.nsis.include);
     const installerScript = fs.readFileSync(includePath, "utf8");
-    assert.match(installerScript, /Windows\\CurrentVersion\\Run/);
-    assert.match(installerScript, /WriteRegStr HKCU/);
+    assert.equal(config.extraMetadata.labLmsAppId, config.appId);
     assert.match(installerScript, /DeleteRegValue HKCU/);
     if (mode === "server") {
-      assert.match(installerScript, /"LabShield Server" '\"\$INSTDIR\\LabShield Server\.exe\" --autostart'/);
+      assert.match(installerScript, /serviceManager\.ps1" -Mode Install -ExecutablePath "\$INSTDIR\\LabShield Server\.exe"/);
+      assert.match(installerScript, /serviceManager\.ps1" -Mode Uninstall -ExecutablePath "\$INSTDIR\\LabShield Server\.exe"/);
     } else {
+      assert.match(installerScript, /Windows\\CurrentVersion\\Run/);
+      assert.match(installerScript, /WriteRegStr HKCU/);
       assert.match(installerScript, /"LabShield" '\"\$INSTDIR\\LabShield\.exe\" --autostart'/);
       assert.doesNotMatch(installerScript, /LabShield Server\.exe/);
     }

@@ -96,8 +96,12 @@ test('startup task is interactive, per-user and independent of batteries, networ
   assert.match(main,/startup-status\.json/);
   for(const file of ['client-startup.nsh','server-firewall.nsh']){
     const installer=fs.readFileSync(path.resolve(__dirname,'../desktop/installer',file),'utf8');
-    assert.match(installer,/CreateShortCut "\$SMSTARTUP\\LabShield/);assert.match(installer,/-Mode Remove -ExecutablePath/);
+    if (file === 'client-startup.nsh') assert.match(installer,/CreateShortCut "\$SMSTARTUP\\LabShield/);
+    else assert.match(installer,/serviceManager\.ps1" -Mode Install -ExecutablePath/);
+    assert.match(installer,/-Mode Remove -ExecutablePath/);
+    assert.match(installer,/\$\{IsWin7\}[\s\S]*?refreshShortcutIcons\.ps1" -ExecutablePath "\$appExe" -DesktopLink "\$newDesktopLink" -MenuLink "\$newStartMenuLink"/);
   }
+  assert.match(script,/\$Mode -eq 'Register'[\s\S]*?refreshShortcutIcons\.ps1'[\s\S]*?-CurrentUser/);
 });
 
 test('desktop CSS avoids paint containment for the installed app', () => {
