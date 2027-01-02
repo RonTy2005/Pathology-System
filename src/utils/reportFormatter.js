@@ -161,7 +161,9 @@ function getCbcStatus(value, normalRange, parameter) {
 function removeInlineRangeStatusLabels(html) {
   return String(html || "").replace(/\s*<span\b[^>]*\bclass="[^"]*status[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, (match, content) => {
     const label = String(content).replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").trim().toLowerCase();
-    return /^(?:(?:very|borderline)\s+)?(?:high|low)$/.test(label) || label === "normal" ? "" : match;
+    return /^(?:(?:very|borderline)\s+)?(?:high|low)$/.test(label)
+      || /^(?:normal|pre-?diabet(?:es|ic)|diabet(?:es|ic))$/.test(label)
+      ? "" : match;
   });
 }
 
