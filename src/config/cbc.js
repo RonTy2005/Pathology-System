@@ -16,13 +16,13 @@ const CBC_COMMON_PARAMETERS = [
 ];
 
 const CBC_ESR_PARAMETER = {
-  parameterName: "1st Hr. (Westegren Method)",
+  parameterName: "1st Hr. (Westergren Method)",
   label: "ESR",
-  aliases: ["esr", "erythrocyte sedimentation rate", "1st hr", "westegren"],
+  aliases: ["esr", "erythrocyte sedimentation rate", "1st hr", "westegren", "westergren"],
   unit: "mm/hr",
   normalRange: "0 - 15",
   section: "ESR",
-  method: "Capillary photometry",
+  method: "1st Hr. (Westergren Method)",
 };
 
 // Standard CBC layouts can include an explicitly entered Westergren ESR.

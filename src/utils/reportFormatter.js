@@ -4707,7 +4707,7 @@ function buildEsrReportBody(test) {
       </thead>
       <tbody>
         <tr>
-          <td><strong>ESR</strong><div class="esr-method">Capillary photometry</div></td>
+          <td><strong>ESR</strong><div class="esr-method">1st Hr. (Westergren Method)</div></td>
           <td>${escapeHtml(value)}</td>
           <td>${escapeHtml(normalRange)}</td>
           <td>${escapeHtml(unit)}</td>
@@ -22570,7 +22570,13 @@ function buildSelectedParameterReportBody(tests) {
       if (parameter === mp) return buildMalariaParasiteRow(test, parameter, true);
       const { isAbnormal, colorClass } = checkResultRange(parameter.value, parameter.normal_range, parameter);
       const value = escapeHtml(parameter.value || '-').replace(/\r?\n/g, '<br />');
-      return `${headings.sectionBefore(parameter)}<tr><td${headings.labelAttribute(parameter)}>${escapeHtml(parameter.parameter_name || '')}</td><td>${isAbnormal ? `<span class="${colorClass}">${value}</span>` : value}</td><td>${escapeHtml(reportReference(parameter, '-'))}</td><td>${escapeHtml(parameter.unit || '')}</td></tr>`;
+      const rawParamName = String(parameter.parameter_name || '');
+      const paramKey = normalizeParameterName(rawParamName);
+      const isPlainEsr = ['esr', 'erythrocytesedimentationrate', 'esrerythrocytesedimentationrate', 'sedimentationrate'].includes(paramKey);
+      const labelHtml = isPlainEsr
+        ? `${escapeHtml(rawParamName)}<div class="esr-method">1st Hr. (Westergren Method)</div>`
+        : escapeHtml(rawParamName);
+      return `${headings.sectionBefore(parameter)}<tr><td${headings.labelAttribute(parameter)}>${labelHtml}</td><td>${isAbnormal ? `<span class="${colorClass}">${value}</span>` : value}</td><td>${escapeHtml(reportReference(parameter, '-'))}</td><td>${escapeHtml(parameter.unit || '')}</td></tr>`;
     });
   }).join('');
   const content = tests.length === 1 && tcDcEsr.matches(tests[0])
