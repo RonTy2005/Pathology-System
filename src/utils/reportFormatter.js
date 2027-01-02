@@ -3886,6 +3886,52 @@ function isHbTcDcCombination(test) {
   return /^hbtl?cdl?c(?:mp|pcv)?$/.test(normalizeParameterName(test?.name).replace(/and/g, ""));
 }
 
+const tcDcLegacyNotes = new Set([
+  "Immature / Abnormal Cells, if seen",
+  "Absolute Differential Counts, if reported",
+  "Method / Analyzer, if recorded",
+  "Peripheral Smear Correlation, if performed",
+  "Laboratory Interpretation / Comments",
+  "Plasmodium Species, if detected",
+  "Parasite Stage / Forms, if detected",
+  "Parasite Density / Grading, if reported",
+  "Blood Film / Stain Method, if recorded",
+]);
+
+function isStandardTcDcPanel(test) {
+  if (!test || String(test.report_body || test.reportBody || "").trim()) return false;
+  const name = normalizeParameterName(test?.name).replace(/and/g, "");
+  return ["tcdc", "totalcountdifferentialcount", "tlcdlc", "tcdcmp", "totalcountdifferentialcountmp", "tlcdlcmp", "totalcountdifferentialcountmalarialparasite"].includes(name);
+}
+
+function isStandardTcDcMpPanel(test) {
+  if (!isStandardTcDcPanel(test)) return false;
+  const name = normalizeParameterName(test?.name).replace(/and/g, "");
+  return ["tcdcmp", "totalcountdifferentialcountmp", "tlcdlcmp", "totalcountdifferentialcountmalarialparasite"].includes(name);
+}
+
+function isMalariaParasiteLabel(name) {
+  const key = normalizeParameterName(name);
+  return ["malariaparasite", "malarialparasite", "mp", "malariaparasiteonperipheralsmear", "parasitedetected"].includes(key);
+}
+
+function orderTcDcParameters(parameters) {
+  const rank = p => {
+    const raw = String(p?.parameter_name || "");
+    const key = normalizeParameterName(raw);
+    if (tcDcEsr.isDcLabel(key)) return 1;
+    if (["tc", "tlc", "totalcount", "wbc", "wbccount", "totalleukocytecount", "totalleucocytecount", "totalleukocytecounttlc", "totalleukocytecounttlctc"].includes(key)) return 0;
+    if (/neutrophil/.test(key)) return 2;
+    if (/lymphocyte/.test(key)) return 3;
+    if (/monocyte/.test(key)) return 4;
+    if (/eosinophil/.test(key)) return 5;
+    if (/basophil/.test(key)) return 6;
+    if (isMalariaParasiteLabel(raw)) return 7;
+    return 8;
+  };
+  return [...parameters].sort((a, b) => rank(a) - rank(b));
+}
+
 const pcvHeadings = new Set([
   "HCT / PCV", "PCV / HCT", "PCV", "HCT", "Hematocrit", "Haematocrit",
   "Packed Cell Volume", "Packed Cell Volume (PCV)", "PCV (Packed Cell Volume)",
@@ -3905,7 +3951,8 @@ function isDifferentialCellCount(parameter) {
 
 function bloodCountHeadings(test, parameters) {
   const tcDcEsrPanel = tcDcEsr.matches(test);
-  const dcPanel = isHbTcDcCombination(test) || tcDcEsrPanel;
+  const tcDcPanel = isStandardTcDcPanel(test);
+  const dcPanel = isHbTcDcCombination(test) || tcDcEsrPanel || tcDcPanel;
   const pcvPanel = dcPanel && normalizeParameterName(test.name).endsWith("pcv");
   const emphasize = dcPanel || isHbEsrCombination(test);
   const { isDcLabel } = tcDcEsr;
@@ -3921,9 +3968,9 @@ function bloodCountHeadings(test, parameters) {
     labelAttribute(parameter) {
       if (!emphasize) return '';
       const name = normalizeParameterName(parameter.parameter_name);
-      const count = tcDcEsrPanel && tcDcEsr.fieldFor(name);
+      const count = (tcDcEsrPanel || tcDcPanel) && tcDcEsr.fieldFor(name);
       const bold = hbTcEsrHeadings.has(name) || (count && count.section !== 'DIFFERENTIAL COUNT')
-        || (dcPanel && isDcLabel(name)) || (pcvPanel && pcvHeadings.has(name));
+        || (dcPanel && isDcLabel(name)) || (tcDcPanel && isMalariaParasiteLabel(name)) || (pcvPanel && pcvHeadings.has(name));
       return bold ? ' class="blood-count-heading"' : '';
     },
   };
@@ -3931,7 +3978,7 @@ function bloodCountHeadings(test, parameters) {
 
 function isTlcCountTest(test) {
   // A TLC component must not turn an explicitly named panel into a TLC-only report.
-  if (getCombinationDefinition(test) || isHbEsrCombination(test) || isHbTcDcCombination(test) || tcDcEsr.matches(test)) return false;
+  if (getCombinationDefinition(test) || isHbEsrCombination(test) || isHbTcDcCombination(test) || tcDcEsr.matches(test) || isStandardTcDcPanel(test)) return false;
   const name = normalizeParameterName(test?.name);
   const code = String(test?.code || "").toLowerCase();
   const hasTlcParameter = (test?.parameters || []).some(parameter => {
@@ -6736,6 +6783,28 @@ function buildAdditionalProfileReportBody(test) {
         </ul>
       </div>`;
   }
+  if (kind === 'total-differential-count') {
+    return buildSelectedParameterReportBody([test]) + `
+      <div class="single-analyte-notes report-template-notes">
+        <div class="report-note-heading">Interpretation note :</div>
+        <ul>
+          <li>The total leukocyte count measures all white blood cells, while the differential reports the relative distribution of leukocyte types. Differential percentages and absolute counts are not interchangeable.</li>
+          <li>Reference intervals vary with age, methodology, and the performing laboratory. Interpret results alongside clinical symptoms and complete blood count findings.</li>
+          <li>Abnormal or immature cells, when suspected or flagged, require confirmation using the laboratory's validated peripheral-smear and hematopathology workflow.</li>
+        </ul>
+      </div>`;
+  }
+  if (kind === 'total-differential-count-malaria-parasite') {
+    return buildSelectedParameterReportBody([test]) + `
+      <div class="single-analyte-notes report-template-notes">
+        <div class="report-note-heading">Interpretation note :</div>
+        <ul>
+          <li>The total leukocyte count measures all white blood cells, while the differential reports the relative distribution of leukocyte types. Differential percentages and absolute counts are not interchangeable.</li>
+          <li>Malaria microscopy examines a stained peripheral blood film. A negative result reflects the examined specimen and method; repeat testing may be considered when clinical suspicion persists.</li>
+          <li>Abnormal or immature cells, when suspected or flagged, require confirmation using the laboratory's validated peripheral-smear and hematopathology workflow.</li>
+        </ul>
+      </div>`;
+  }
   const field = aliases => findReportParameter(test, aliases) || {};
   const value = parameter => String(parameter?.value ?? "").trim() || "-";
   const configurations = {
@@ -8765,6 +8834,15 @@ function orderResultEntryParameters(test) {
     return parameters.map(p => {
       if (p === first) return { ...p, cbcSection: 'Differential Count (DC)' };
       if (tcDcEsr.legacyNotes.has(p.parameter_name)) return { ...p, showIfSaved: true };
+      return p;
+    });
+  }
+  if (isStandardTcDcPanel(test)) {
+    const parameters = orderTcDcParameters(test.parameters || []);
+    const first = !parameters.some(p => tcDcEsr.isDcLabel(p.parameter_name)) && parameters.find(isDifferentialCellCount);
+    return parameters.map(p => {
+      if (p === first) return { ...p, cbcSection: 'Differential Count (DC)' };
+      if (tcDcLegacyNotes.has(p.parameter_name)) return { ...p, showIfSaved: true };
       return p;
     });
   }
@@ -22483,9 +22561,11 @@ function buildSelectedParameterReportBody(tests) {
     let visible = (test.parameters || []).filter(parameter => parameter.include_in_report !== 0 && parameter.include_in_report !== false);
     if (tcDcEsr.matches(test)) {
       visible = tcDcEsr.ordered(visible.filter(p => !tcDcEsr.legacyNotes.has(p.parameter_name) || String(p.value ?? '').trim()));
+    } else if (isStandardTcDcPanel(test)) {
+      visible = orderTcDcParameters(visible.filter(p => !tcDcLegacyNotes.has(p.parameter_name) || String(p.value ?? '').trim()));
     }
     const headings = bloodCountHeadings(test, visible);
-    const mp = combinedMpResult(test);
+    const mp = combinedMpResult(test) || (isStandardTcDcMpPanel(test) ? visible.find(p => isMalariaParasiteLabel(p.parameter_name)) : null);
     return visible.map(parameter => {
       if (parameter === mp) return buildMalariaParasiteRow(test, parameter, true);
       const { isAbnormal, colorClass } = checkResultRange(parameter.value, parameter.normal_range, parameter);
@@ -22493,7 +22573,13 @@ function buildSelectedParameterReportBody(tests) {
       return `${headings.sectionBefore(parameter)}<tr><td${headings.labelAttribute(parameter)}>${escapeHtml(parameter.parameter_name || '')}</td><td>${isAbnormal ? `<span class="${colorClass}">${value}</span>` : value}</td><td>${escapeHtml(reportReference(parameter, '-'))}</td><td>${escapeHtml(parameter.unit || '')}</td></tr>`;
     });
   }).join('');
-  const content = tests.length === 1 && tcDcEsr.matches(tests[0]) ? ' data-report-content="total-differential-count-esr"' : '';
+  const content = tests.length === 1 && tcDcEsr.matches(tests[0])
+    ? ' data-report-content="total-differential-count-esr"'
+    : tests.length === 1 && isStandardTcDcMpPanel(tests[0])
+      ? ' data-report-content="total-differential-count-malaria-parasite"'
+      : tests.length === 1 && isStandardTcDcPanel(tests[0])
+        ? ' data-report-content="total-differential-count"'
+        : '';
   return `<table class="results-table"${content}><thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 

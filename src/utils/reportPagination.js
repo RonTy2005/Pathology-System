@@ -184,6 +184,22 @@ const REPORT_PAGINATION_SCRIPT = String.raw`
       if (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) return;
       if (tryWholeNode(node, wrappers)) return;
 
+      // Split tables directly on the current page instead of leaving the page
+      // blank after a title or header when a table exceeds one full page.
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.tagName === "TABLE") {
+          placeTable(node, wrappers);
+          return;
+        }
+        const children = Array.from(node.childNodes).filter((child) => (
+          child.nodeType !== Node.TEXT_NODE || child.textContent.trim()
+        ));
+        if (children.length && (node.querySelector("table") || node.classList?.contains("custom-report-body"))) {
+          children.forEach((child) => placeNode(child, [...wrappers, node]));
+          return;
+        }
+      }
+
       if (pageHasContent()) {
         createPage();
         if (tryWholeNode(node, wrappers)) return;
@@ -194,10 +210,6 @@ const REPORT_PAGINATION_SCRIPT = String.raw`
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
-      if (node.tagName === "TABLE") {
-        placeTable(node, wrappers);
-        return;
-      }
 
       const children = Array.from(node.childNodes).filter((child) => (
         child.nodeType !== Node.TEXT_NODE || child.textContent.trim()
