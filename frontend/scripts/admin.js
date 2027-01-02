@@ -347,6 +347,10 @@ function canOpenWindow(hash) {
   if (hash === "#window-employee-management") return hasPermission('manage_users');
   if (isCatalogueWorkspaceUser()) return false;
   if (hash === "#window-new-visit") return isAdminRole() && hasPermission("manage_patients");
+  if (hash === "#window-results-entry") return isAdminRole() && (hasPermission("enter_blood_results") || hasPermission("finalize_reports"));
+  if (hash === "#window-reports") return isAdminRole() && (hasPermission("view_reports") || hasPermission("print_reports") || hasPermission("download_reports"));
+  if (hash === "#window-billing") return isAdminRole() && hasPermission("manage_billing");
+  if (hash === "#window-due-collection") return isAdminRole() && (hasPermission("collect_due_payments") || hasPermission("manage_billing"));
   if (hash === "#window-patient-management") {
     return hasAccessControl("edit_patient_details")
       || hasPermission("manage_patients")
@@ -377,6 +381,14 @@ function configureSectionAccess() {
   if (newPatientLink) newPatientLink.hidden = !canOpenWindow("#window-new-visit");
   const patientManagementLink = document.getElementById("adminPatientManagementLink");
   if (patientManagementLink) patientManagementLink.hidden = !canOpenWindow("#window-patient-management");
+  const resultsEntryLink = document.getElementById("adminResultsEntryLink");
+  if (resultsEntryLink) resultsEntryLink.hidden = !canOpenWindow("#window-results-entry");
+  const reportsLink = document.getElementById("adminReportsLink");
+  if (reportsLink) reportsLink.hidden = !canOpenWindow("#window-reports");
+  const billingLink = document.getElementById("adminBillingLink");
+  if (billingLink) billingLink.hidden = !canOpenWindow("#window-billing");
+  const dueCollectionLink = document.getElementById("adminDueCollectionLink");
+  if (dueCollectionLink) dueCollectionLink.hidden = !canOpenWindow("#window-due-collection");
   const testCatalogLink = document.getElementById("adminTestCatalogLink");
   if (testCatalogLink) testCatalogLink.hidden = !canManageTests();
   const userLink = document.querySelector('.sidebar-nav a[href="#window-employee-management"]');

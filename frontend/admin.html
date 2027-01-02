@@ -22,6 +22,14 @@
           <a href="#window-track-patient" hidden>Track Patient</a>
           <a href="#window-patient-data-download">Patient Data Download</a>
         </div></details>
+        <details class="admin-nav-group"><summary data-short="R" title="Reports">Reports</summary><div class="admin-nav-group-links">
+          <a href="#window-results-entry" id="adminResultsEntryLink" hidden>Enter Results</a>
+          <a href="#window-reports" id="adminReportsLink" hidden>Reports</a>
+        </div></details>
+        <details class="admin-nav-group"><summary data-short="B" title="Billing">Billing</summary><div class="admin-nav-group-links">
+          <a href="#window-billing" id="adminBillingLink" hidden>Billing</a>
+          <a href="#window-due-collection" id="adminDueCollectionLink" hidden>Due Collection</a>
+        </div></details>
         <details class="admin-nav-group"><summary data-short="T" title="Team">Team</summary><div class="admin-nav-group-links">
           <a href="#window-employee-management">User Management</a>
           <a href="#window-track-user" hidden>Track User</a>
@@ -1185,6 +1193,50 @@
               <button class="ghost-btn window-close" data-close-window="#window-patient-management" type="button">Close</button>
             </div>
             <iframe id="adminPatientManagementFrame" class="patient-management-frame" title="Patient Management" data-src="reception.html?workspace=patient-management#patient-management"></iframe>
+          </section>
+
+          <section class="panel task-window" id="window-results-entry" hidden>
+            <div class="window-header">
+              <div>
+                <div class="eyebrow">Reports</div>
+                <h2>Enter Results</h2>
+              </div>
+              <button class="ghost-btn window-close" data-close-window="#window-results-entry" type="button">Close</button>
+            </div>
+            <iframe id="adminResultsEntryFrame" class="patient-management-frame" title="Enter Results" data-src="reception.html?workspace=results-entry#results-entry"></iframe>
+          </section>
+
+          <section class="panel task-window" id="window-reports" hidden>
+            <div class="window-header">
+              <div>
+                <div class="eyebrow">Reports</div>
+                <h2>Reports</h2>
+              </div>
+              <button class="ghost-btn window-close" data-close-window="#window-reports" type="button">Close</button>
+            </div>
+            <iframe id="adminReportsFrame" class="patient-management-frame" title="Reports" data-src="reception.html?workspace=reports#reports"></iframe>
+          </section>
+
+          <section class="panel task-window" id="window-billing" hidden>
+            <div class="window-header">
+              <div>
+                <div class="eyebrow">Billing</div>
+                <h2>Billing</h2>
+              </div>
+              <button class="ghost-btn window-close" data-close-window="#window-billing" type="button">Close</button>
+            </div>
+            <iframe id="adminBillingFrame" class="patient-management-frame" title="Billing" data-src="reception.html?workspace=billing#billing"></iframe>
+          </section>
+
+          <section class="panel task-window" id="window-due-collection" hidden>
+            <div class="window-header">
+              <div>
+                <div class="eyebrow">Billing</div>
+                <h2>Due Collection</h2>
+              </div>
+              <button class="ghost-btn window-close" data-close-window="#window-due-collection" type="button">Close</button>
+            </div>
+            <iframe id="adminDueCollectionFrame" class="patient-management-frame" title="Due Collection" data-src="reception.html?workspace=due-collection#due-collection"></iframe>
           </section>
 
           <section class="panel task-window" id="window-patient-data-download" hidden>

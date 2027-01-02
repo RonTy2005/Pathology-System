@@ -5,7 +5,7 @@ protectPage([
 ]);
 
 const requestedWorkspace = new URLSearchParams(window.location.search).get("workspace");
-const embeddedSection = ["patient-management", "new-visit"].includes(requestedWorkspace)
+const embeddedSection = ["patient-management", "new-visit", "results-entry", "reports", "billing", "due-collection", "price-inquiry"].includes(requestedWorkspace)
   && ["admin", "superadmin", "manager"].includes(getUser()?.role) ? "#" + requestedWorkspace : null;
 if (embeddedSection) document.documentElement.classList.add("patient-management-embed");
 
