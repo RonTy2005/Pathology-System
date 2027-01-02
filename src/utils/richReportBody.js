@@ -1,5 +1,6 @@
 const MAX_REPORT_BODY_LENGTH = 8000;
 const RICH_REPORT_BODY_PREFIX = "[[LABSHIELD_RICH]]";
+const HIDDEN_REPORT_BODY_MARKER = "[[LABSHIELD_HIDDEN]]";
 
 const ALLOWED_TAGS = new Set([
   "p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li",
@@ -7,6 +8,10 @@ const ALLOWED_TAGS = new Set([
 ]);
 const VOID_TAGS = new Set(["br"]);
 const RICH_TAG_PATTERN = /<\/?(?:p|br|strong|b|em|i|u|ul|ol|li|table|thead|tbody|tr|th|td)\b[^>]*>/i;
+
+function isHiddenReportBody(value) {
+  return String(value || "").trim() === HIDDEN_REPORT_BODY_MARKER;
+}
 
 function isRichReportBody(value) {
   const body = String(value || "");
@@ -19,6 +24,7 @@ function isRichReportBody(value) {
 // external media, links, event handlers, or arbitrary document styling.
 function sanitizeRichReportBody(value) {
   const raw = String(value || "").trim().slice(0, MAX_REPORT_BODY_LENGTH);
+  if (raw === HIDDEN_REPORT_BODY_MARKER) return HIDDEN_REPORT_BODY_MARKER;
   if (!raw || !raw.startsWith(RICH_REPORT_BODY_PREFIX)) return raw;
   const source = raw.slice(RICH_REPORT_BODY_PREFIX.length).trim();
   if (!source || !RICH_TAG_PATTERN.test(source)) return "";
@@ -59,6 +65,8 @@ function sanitizeRichReportBody(value) {
 module.exports = {
   MAX_REPORT_BODY_LENGTH,
   RICH_REPORT_BODY_PREFIX,
+  HIDDEN_REPORT_BODY_MARKER,
+  isHiddenReportBody,
   isRichReportBody,
   sanitizeRichReportBody,
 };

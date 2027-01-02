@@ -19,7 +19,7 @@ const bwipjs = require("bwip-js");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 const { REPORT_PAGINATION_SCRIPT } = require("./reportPagination");
 const { parseAdditionalReportDoctors } = require("../services/reportDoctorService");
-const { isRichReportBody, sanitizeRichReportBody, RICH_REPORT_BODY_PREFIX } = require("./richReportBody");
+const { isRichReportBody, isHiddenReportBody, sanitizeRichReportBody, RICH_REPORT_BODY_PREFIX } = require("./richReportBody");
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -22521,7 +22521,7 @@ function buildCustomReportNarratives(tests) {
   return activeTests
     .map((test) => {
       const body = String(test.report_body || "").trim();
-      if (!body) return "";
+      if (!body || isHiddenReportBody(body)) return "";
 
       let paragraphs = isRichReportBody(body)
         ? sanitizeRichReportBody(body).slice(RICH_REPORT_BODY_PREFIX.length)
@@ -22592,6 +22592,50 @@ function buildSelectedParameterReportBody(tests) {
 // Apply the saved whole-result emphasis to the rendered result cell. Work only
 // inside result rows so identical words in notes or the patient header cannot
 // be changed. Prefer the parameter label when values are repeated.
+function stripBuiltInNotesWhenCustomized(html, tests) {
+  const activeTests = Array.isArray(tests) ? tests : [];
+  if (activeTests.length !== 1) return html;
+  const customBody = String(activeTests[0]?.report_body || "").trim();
+  if (!customBody) return html;
+
+  const marker = "<!-- supplemental-report-content -->";
+  const markerIndex = html.indexOf(marker);
+  if (markerIndex < 0) return html;
+  const beforeMarker = html.slice(0, markerIndex);
+  const afterMarker = html.slice(markerIndex);
+
+  const resultsMatch = /<table\b[^>]*class="[^"]*\bresults-table\b[^"]*"[^>]*>[\s\S]*?<\/table>/i.exec(beforeMarker);
+  if (!resultsMatch) return html;
+  const splitPoint = resultsMatch.index + resultsMatch[0].length;
+  const prefix = beforeMarker.slice(0, splitPoint);
+  const middle = beforeMarker.slice(splitPoint);
+
+  // Strip balanced <div class="...notes/interpretation..."> blocks that sit
+  // between the results table and supplemental custom notes so editing or
+  // clearing a test's report body replaces the built-in notes and tables.
+  const openNoteDiv = /<div\b[^>]*class="[^"]*(?:\b[\w-]*notes?\b|\b[\w-]*interpretation[\w-]*\b)[^"]*"[^>]*>/gi;
+  let cleaned = "";
+  let cursor = 0;
+  let match;
+  while ((match = openNoteDiv.exec(middle))) {
+    if (match.index < cursor) continue;
+    cleaned += middle.slice(cursor, match.index);
+    let depth = 1;
+    let pos = match.index + match[0].length;
+    const divTag = /<\/?div\b[^>]*>/gi;
+    divTag.lastIndex = pos;
+    let inner;
+    while (depth > 0 && (inner = divTag.exec(middle))) {
+      depth += inner[0].startsWith("</") ? -1 : 1;
+      pos = inner.index + inner[0].length;
+    }
+    cursor = pos;
+    openNoteDiv.lastIndex = pos;
+  }
+  cleaned += middle.slice(cursor);
+  return `${prefix}${cleaned}${afterMarker}`;
+}
+
 function applyManualResultBold(html, tests) {
   if (html.includes('data-report-content="semen-timed"') || html.includes('class="results-table widal-grid"')) return html;
   const parameters = (tests || []).flatMap(test => test.parameters || [])
@@ -23604,7 +23648,7 @@ function buildReportHtml(reportData) {
       }).filter((v, i, a) => a.indexOf(v) === i).join(", ")
     : "LABORATORY REPORT";
 
-  return supplementReportHtml(applyManualResultBold(removeInlineRangeStatusLabels(appendAdditionalReportText(`
+  return stripBuiltInNotesWhenCustomized(supplementReportHtml(applyManualResultBold(removeInlineRangeStatusLabels(appendAdditionalReportText(`
     <!DOCTYPE html>
     <html lang="en">
     <head>
@@ -25003,7 +25047,7 @@ function buildReportHtml(reportData) {
       <script data-report-pagination="true">${REPORT_PAGINATION_SCRIPT}</script>
     </body>
     </html>
-  `, [singleTest])), reportData.tests), singleTest);
+  `, [singleTest])), reportData.tests), singleTest), reportData.tests);
 }
 
 function buildQuickPrintControls({ showPrintControls, reportPrintEndpoint = "" }) {

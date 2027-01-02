@@ -183,10 +183,22 @@ function getFormatterReportDescription(test) {
     if (!/class="[^"]*(?:\b[\w-]*notes?\b|\b[\w-]*interpretation[\w-]*\b)/i.test(explanation)) return null;
     const note = decodeReportDescriptionText(explanation);
     if (note.length < 40) return null;
+    // Preserve tables, headings, and lists cleanly so the Test Catalogue editor
+    // shows and copies the real table instead of flattening it into plain text.
+    const rawRich = explanation
+      .replace(/<\/?(?:div|section|article|header|footer|h[1-6])\b[^>]*>/gi, (tag) => (
+        tag.startsWith("</") ? "</p>" : "<p>"
+      ))
+      .replace(/<p>\s*<\/p>/gi, "");
+    const sanitized = sanitizeRichReportBody(`[[LABSHIELD_RICH]]${rawRich}`);
+    const richHtml = sanitized && sanitized.startsWith("[[LABSHIELD_RICH]]")
+      ? sanitized.slice("[[LABSHIELD_RICH]]".length).trim()
+      : "";
     return {
       title: "Standard generated report description",
       purpose: "This is the explanatory text currently generated below this test’s results.",
       note,
+      richHtml,
     };
   } catch (_error) {
     return null;

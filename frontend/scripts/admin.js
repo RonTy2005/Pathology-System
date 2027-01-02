@@ -1123,15 +1123,23 @@ function getReportBodyEditor() {
   return document.getElementById("testReportBody");
 }
 
+const RICH_REPORT_BODY_PREFIX = "[[LABSHIELD_RICH]]";
+const HIDDEN_REPORT_BODY_MARKER = "[[LABSHIELD_HIDDEN]]";
+
 function setReportBodyEditorValue(value = "") {
   const editor = getReportBodyEditor();
   if (!editor) return;
   const body = String(value || "").trim();
+  if (body === HIDDEN_REPORT_BODY_MARKER) {
+    editor.innerHTML = "";
+    editor.dataset.hiddenDefaultNotes = "true";
+    return;
+  }
+  delete editor.dataset.hiddenDefaultNotes;
   // Values returned by the API have already been allow-list sanitized. Legacy notes
   // stay as plain text so their existing line breaks keep the same meaning.
-  const richPrefix = "[[LABSHIELD_RICH]]";
-  if (body.startsWith(richPrefix)) {
-    editor.innerHTML = body.slice(richPrefix.length);
+  if (body.startsWith(RICH_REPORT_BODY_PREFIX)) {
+    editor.innerHTML = body.slice(RICH_REPORT_BODY_PREFIX.length);
   } else {
     editor.textContent = body;
   }
@@ -1141,9 +1149,17 @@ function getReportBodyEditorValue() {
   const editor = getReportBodyEditor();
   if (!editor) return "";
   const text = (editor.innerText || "").trim();
-  if (!text) return "";
+  if (!text) {
+    // If the user explicitly cleared a custom note or emptied a test that has
+    // built-in interpretation notes, persist the hidden marker so those notes
+    // and tables are actually removed from the printed report.
+    return editor.dataset.hiddenDefaultNotes === "true" || Boolean(activeStandardReportDescription)
+      ? HIDDEN_REPORT_BODY_MARKER
+      : "";
+  }
+  delete editor.dataset.hiddenDefaultNotes;
   const hasFormatting = editor.querySelector("strong, b, em, i, u, ul, ol, li, table, thead, tbody, tr, th, td");
-  return hasFormatting ? `[[LABSHIELD_RICH]]${editor.innerHTML.trim()}` : text;
+  return hasFormatting ? `${RICH_REPORT_BODY_PREFIX}${editor.innerHTML.trim()}` : text;
 }
 
 const reportBodyHistories = new Map();
@@ -1228,6 +1244,7 @@ function restoreDefaultReportBody() {
 let activeStandardReportDescription = null;
 
 function buildStandardReportDescriptionMarkup(description = {}) {
+  if (description.richHtml) return description.richHtml;
   const blocks = [];
   if (description.purpose) blocks.push(`<p><strong>Purpose:</strong> ${escapeHtml(description.purpose)}</p>`);
   const rows = Array.isArray(description.rows) ? description.rows : [];
@@ -1240,7 +1257,7 @@ function buildStandardReportDescriptionMarkup(description = {}) {
 }
 
 function renderStandardReportDescription(description = null) {
-  activeStandardReportDescription = description && (description.purpose || description.note || description.referenceNote || description.rows?.length)
+  activeStandardReportDescription = description && (description.richHtml || description.purpose || description.note || description.referenceNote || description.rows?.length)
     ? description
     : null;
   const section = document.getElementById("testStandardReportDescriptionSection");
