@@ -2100,7 +2100,10 @@ async function savePendingResultAdditionalText(container, saveForm, visitId = nu
 }
 
 function prepareResultEntryParameters(test, savedResults = []) {
-  const parameters = Array.isArray(test?.parameters) ? test.parameters : [];
+  const parameters = Array.isArray(test?.parameters) ? test.parameters.filter(p =>
+    !p.showIfSaved || savedResults.some(r => normalizeCalculationParameterName(r.parameter_name)
+      === normalizeCalculationParameterName(p.parameter_name) && String(r.value ?? '').trim())
+  ) : [];
   const cbcName = normalizeCalculationParameterName(test?.name);
   if (['cbc', 'completebloodcount', 'cbccompletebloodcount', 'completebloodcountcbc'].includes(cbcName) && !String(test?.report_body || '').trim()) {
     const groups = [
@@ -2499,7 +2502,7 @@ function attachUrineResultSuggestions(holder, test, canEdit) {
     holder.querySelectorAll('[data-parameter-row]').forEach(row => {
       const values = suggestions[normalizeCalculationParameterName(row.dataset.parameterName)];
       const input = row.querySelector('input:not([type=checkbox]), textarea');
-      if (!input || input.disabled || !Array.isArray(values) || !values.length) return;
+      if (!input || input.disabled || input.hasAttribute('list') || !Array.isArray(values) || !values.length) return;
       const menu = document.createElement('div');
       menu.className = 'urine-result-suggestions';
       menu.hidden = true;
@@ -2847,7 +2850,7 @@ function applyFinalReportLock(container, dates, saveAll, finalize, finalized) {
 
 function renderReportDateControls(container, report, canEdit = true, visit = {}) {
   if (!container) return;
-  container.innerHTML = `<div class="inline-grid"><label class="field"><span>Received on</span><input type="datetime-local" data-report-received></label><label class="field"><span>Reported on</span><input type="datetime-local" data-report-reported></label></div><p class="helper">Defaults to the registration and reporting times. Changes are saved when the report is finalized.</p>`;
+  container.innerHTML = `<div class="inline-grid"><label class="field"><span>Received on</span><input type="datetime-local" data-report-received></label><label class="field"><span>Reported on</span><input type="datetime-local" data-report-reported></label></div><p class="helper">These dates are saved with the results and do not change the registration time.</p>`;
   container.querySelector('[data-report-received]').value = reportDateInputValue(report?.display_received_at || visit.created_at);
   container.querySelector('[data-report-received]').dataset.fallbackValue = reportDateInputValue(visit.created_at);
   container.querySelector('[data-report-reported]').value = reportDateInputValue(report?.display_reported_at || report?.finalized_at || visit.report_actual_finalized_at || new Date());
@@ -2875,6 +2878,19 @@ function getReportDisplayDateValues(container) {
     if (input && input.value !== input.dataset.initialValue) dates[key] = input.value ? new Date(input.value).toISOString() : null;
   }
   return dates;
+}
+
+async function saveResultsWithReportDates(form, visitId, payload) {
+  const panel = form.closest('article');
+  const dates = getReportDisplayDateValues(panel);
+  const fields = Array.from(panel.querySelectorAll('[data-report-received], [data-report-reported]'),
+    input => [input, input.value]);
+  await API.request(`/api/visits/${visitId}/results`, {
+    method: 'POST',
+    body: JSON.stringify({ ...payload, ...dates }),
+  });
+  // A user may have changed a date or selected another visit during the save.
+  for (const [input, value] of fields) input.dataset.initialValue = value;
 }
 
 function markResultFormKeyboardSaved(form) {

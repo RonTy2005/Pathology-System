@@ -1,4 +1,5 @@
 const { getCbcHeading, getCbcParameters, getCbcVariant } = require("../config/cbc");
+const tcDcEsr = require("../services/tcDcEsr");
 const { supplementReportHtml } = require("../services/reportContentService");
 const urineCulture = require("../../frontend/scripts/urineCulture");
 const PatientAge = require("../../frontend/scripts/patient-age");
@@ -711,7 +712,7 @@ function getAdditionalProfileReportKind(test) {
   if (["tbigm", "tuberculosisigm", "mycobacteriumtuberculosisigm"].includes(name)) return "tb-igm";
   if (["tbgthyroxinebindingglobulin", "thyroxinebindingglobulin", "tbg"].includes(name)) return "thyroxine-binding-globulin";
   if (["tcdc", "totalcountdifferentialcount", "tlcdlc"].includes(name)) return "total-differential-count";
-  if (["tcdcesr", "totalcountdifferentialcountesr", "tlcdlcesr"].includes(name)) return "total-differential-count-esr";
+  if (tcDcEsr.matches(test)) return "total-differential-count-esr";
   if (["tcdcmp", "totalcountdifferentialcountmp", "tlcdlcmp", "totalcountdifferentialcountmalarialparasite"].includes(name)) return "total-differential-count-malaria-parasite";
   if (["taeniaechinococcus", "taeniaechinococcusserology", "taeniaandechinococcus"].includes(name)) return "taenia-echinococcus-serology";
   if (["testicularcancermonitorprofile", "testicularcancermonitoringprofile", "testicularcancermarkers", "testiculartumourmarkermonitoring"].includes(name)) return "testicular-cancer-monitor-profile";
@@ -3903,10 +3904,11 @@ function isDifferentialCellCount(parameter) {
 }
 
 function bloodCountHeadings(test, parameters) {
-  const dcPanel = isHbTcDcCombination(test);
+  const tcDcEsrPanel = tcDcEsr.matches(test);
+  const dcPanel = isHbTcDcCombination(test) || tcDcEsrPanel;
   const pcvPanel = dcPanel && normalizeParameterName(test.name).endsWith("pcv");
   const emphasize = dcPanel || isHbEsrCombination(test);
-  const isDcLabel = name => /^(?:dl?c|differential(?:leu[ck]ocyte|wbc)?count(?:dl?c)?)$/.test(name);
+  const { isDcLabel } = tcDcEsr;
   // A catalogue may store DC as one result or as individual cell counts.
   const firstDifferential = dcPanel && !parameters.some(p => isDcLabel(normalizeParameterName(p.parameter_name)))
     ? parameters.find(isDifferentialCellCount)
@@ -3919,7 +3921,9 @@ function bloodCountHeadings(test, parameters) {
     labelAttribute(parameter) {
       if (!emphasize) return '';
       const name = normalizeParameterName(parameter.parameter_name);
-      const bold = hbTcEsrHeadings.has(name) || (dcPanel && isDcLabel(name)) || (pcvPanel && pcvHeadings.has(name));
+      const count = tcDcEsrPanel && tcDcEsr.fieldFor(name);
+      const bold = hbTcEsrHeadings.has(name) || (count && count.section !== 'DIFFERENTIAL COUNT')
+        || (dcPanel && isDcLabel(name)) || (pcvPanel && pcvHeadings.has(name));
       return bold ? ' class="blood-count-heading"' : '';
     },
   };
@@ -3927,7 +3931,7 @@ function bloodCountHeadings(test, parameters) {
 
 function isTlcCountTest(test) {
   // A TLC component must not turn an explicitly named panel into a TLC-only report.
-  if (getCombinationDefinition(test) || isHbEsrCombination(test) || isHbTcDcCombination(test)) return false;
+  if (getCombinationDefinition(test) || isHbEsrCombination(test) || isHbTcDcCombination(test) || tcDcEsr.matches(test)) return false;
   const name = normalizeParameterName(test?.name);
   const code = String(test?.code || "").toLowerCase();
   const hasTlcParameter = (test?.parameters || []).some(parameter => {
@@ -4621,16 +4625,6 @@ function buildHemoglobinReportBody(test, patientGender) {
       </tbody>
     </table>
     <div class="hemoglobin-notes">
-      <div class="report-note-heading">Comment :</div>
-      <table class="hemoglobin-range-table">
-        <thead>
-          <tr><th>Gender</th><th>Normal Range (g/dL)</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>Male</td><td>13.5 - 17.5</td></tr>
-          <tr><td>Female</td><td>12.0 - 15.5</td></tr>
-        </tbody>
-      </table>
       <div class="report-note-heading">Interpretation :</div>
       <table class="hemoglobin-interpretation-table">
         <thead>
@@ -6731,6 +6725,17 @@ function buildOvarianFunctionProfileReportBody(test) {
 
 function buildAdditionalProfileReportBody(test) {
   const kind = getAdditionalProfileReportKind(test);
+  if (kind === 'total-differential-count-esr') {
+    return buildSelectedParameterReportBody([test]) + `
+      <div class="single-analyte-notes report-template-notes">
+        <div class="report-note-heading">Interpretation note :</div>
+        <ul>
+          <li>The total leukocyte count measures all white blood cells, while the differential reports the relative distribution of leukocyte types. Differential percentages and absolute counts are not interchangeable.</li>
+          <li>Erythrocyte sedimentation rate (ESR) is a nonspecific indicator of inflammation and cannot diagnose the underlying condition on its own. Its reference interval is affected by age, sex, method, and clinical context.</li>
+          <li>Abnormal or immature cells, when suspected or flagged, require confirmation using the laboratory's validated peripheral-smear and hematopathology workflow.</li>
+        </ul>
+      </div>`;
+  }
   const field = aliases => findReportParameter(test, aliases) || {};
   const value = parameter => String(parameter?.value ?? "").trim() || "-";
   const configurations = {
@@ -8074,30 +8079,6 @@ function buildAdditionalProfileReportBody(test) {
         "Abnormal or immature cells, when suspected or flagged, require confirmation using the laboratory's validated peripheral-smear and hematopathology workflow.",
       ],
     },
-    "total-differential-count-esr": {
-      title: "TOTAL & DIFFERENTIAL LEUKOCYTE COUNT + ESR",
-      sample: "EDTA Whole Blood",
-      scope: "Total white-cell count with differential leukocyte percentages and erythrocyte sedimentation rate",
-      rows: [
-        ["Total leukocyte count (TLC / TC)", ["Total Leukocyte Count (TLC / TC)", "Total Leukocyte Count", "TLC", "TC", "WBC"], "Age-specific laboratory reference interval", "cells/cumm or laboratory format"],
-        ["Neutrophils", ["Neutrophils", "Neutrophil"], "Laboratory-validated age-specific reference interval", "%"],
-        ["Lymphocytes", ["Lymphocytes", "Lymphocyte"], "Laboratory-validated age-specific reference interval", "%"],
-        ["Monocytes", ["Monocytes", "Monocyte"], "Laboratory-validated age-specific reference interval", "%"],
-        ["Eosinophils", ["Eosinophils", "Eosinophil"], "Laboratory-validated age-specific reference interval", "%"],
-        ["Basophils", ["Basophils", "Basophil"], "Laboratory-validated age-specific reference interval", "%"],
-        ["Immature / abnormal cells, if seen", ["Immature / Abnormal Cells, if seen", "Immature Cells", "Abnormal Cells", "Blasts"], "Report only observed or analyzer-flagged findings confirmed under the laboratory workflow", ""],
-        ["Erythrocyte sedimentation rate (ESR)", ["Erythrocyte Sedimentation Rate (ESR)", "ESR", "Sedimentation Rate"], "Laboratory-validated age- and sex-specific reference interval", "mm/hr"],
-        ["ESR method, if recorded", ["ESR Method, if recorded", "ESR Method", "Westergren Method"], "State only the documented validated method", ""],
-        ["Absolute differential counts, if reported", ["Absolute Differential Counts, if reported", "Absolute Differential Counts", "Absolute Counts"], "Report only calculated or measured absolute counts", "cells/cumm or laboratory format"],
-        ["Peripheral smear correlation, if performed", ["Peripheral Smear Correlation, if performed", "Peripheral Smear", "Smear Correlation"], "Refer only to a separately performed smear examination", ""],
-        ["Laboratory interpretation / comments", ["Laboratory Interpretation / Comments", "Interpretation", "Comments", "Remarks"], "", ""],
-      ],
-      notes: [
-        "The total leukocyte count measures all white blood cells, while the differential reports the relative distribution of leukocyte types. Differential percentages and absolute counts are not interchangeable.",
-        "ESR is a nonspecific indicator of inflammation and cannot diagnose the underlying condition on its own. Its reference interval is affected by age, sex, method, and clinical context.",
-        "Abnormal or immature cells, when suspected or flagged, require confirmation using the laboratory's validated peripheral-smear and hematopathology workflow.",
-      ],
-    },
     "total-differential-count-malaria-parasite": {
       title: "TOTAL & DIFFERENTIAL LEUKOCYTE COUNT + MALARIA PARASITE",
       sample: "EDTA Whole Blood / Peripheral Blood Smear",
@@ -8778,6 +8759,15 @@ function lftReportFields(lftWithGgt) {
 
 // Keep the original parameter objects, including calculation settings and lab ranges.
 function orderResultEntryParameters(test) {
+  if (tcDcEsr.matches(test)) {
+    const parameters = tcDcEsr.ordered(test.parameters || []);
+    const first = !parameters.some(p => tcDcEsr.isDcLabel(p.parameter_name)) && parameters.find(isDifferentialCellCount);
+    return parameters.map(p => {
+      if (p === first) return { ...p, cbcSection: 'Differential Count (DC)' };
+      if (tcDcEsr.legacyNotes.has(p.parameter_name)) return { ...p, showIfSaved: true };
+      return p;
+    });
+  }
   if (widal.standard(test)) return widal.fields;
   if (isAnfQualitativeTest(test) && !String(test.report_body || '').trim() && test.parameters?.length === 1) {
     return [{ ...test.parameters[0], entryLabel: "ANA / ANF, Qualitative", entryOptions: ["Negative", "Positive", "Equivocal"] }];
@@ -19452,7 +19442,7 @@ function buildRoutineReportBody(test) {
       }
       const label = smear ? parameter.parameter_name.replace(/^(?:Auramine|Ziehl[- ]Neelsen|AFB Smear) (Result|Grade)$/i, '$1')
         .replace(/^(?:Type of Specimen|Specimen \/ Sample Type)$/i, 'Specimen') : parameter.parameter_name;
-      rows.push(renderRow(label, parameter));
+      rows.push(renderRow(parameter.entryLabel || label, parameter));
     }
     return routineTable(profile.key || profile.specimen.toLowerCase() + '-routine-examination', rows, profile.note);
   }
@@ -22490,7 +22480,10 @@ const buildFactorXiiiTest = buildFactorXiiiReportBody;
 
 function buildSelectedParameterReportBody(tests) {
   const rows = tests.flatMap(test => {
-    const visible = (test.parameters || []).filter(parameter => parameter.include_in_report !== 0 && parameter.include_in_report !== false);
+    let visible = (test.parameters || []).filter(parameter => parameter.include_in_report !== 0 && parameter.include_in_report !== false);
+    if (tcDcEsr.matches(test)) {
+      visible = tcDcEsr.ordered(visible.filter(p => !tcDcEsr.legacyNotes.has(p.parameter_name) || String(p.value ?? '').trim()));
+    }
     const headings = bloodCountHeadings(test, visible);
     const mp = combinedMpResult(test);
     return visible.map(parameter => {
@@ -22500,7 +22493,8 @@ function buildSelectedParameterReportBody(tests) {
       return `${headings.sectionBefore(parameter)}<tr><td${headings.labelAttribute(parameter)}>${escapeHtml(parameter.parameter_name || '')}</td><td>${isAbnormal ? `<span class="${colorClass}">${value}</span>` : value}</td><td>${escapeHtml(reportReference(parameter, '-'))}</td><td>${escapeHtml(parameter.unit || '')}</td></tr>`;
     });
   }).join('');
-  return `<table class="results-table"><thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const content = tests.length === 1 && tcDcEsr.matches(tests[0]) ? ' data-report-content="total-differential-count-esr"' : '';
+  return `<table class="results-table"${content}><thead><tr><th>Investigation</th><th>Result</th><th>Reference Value</th><th>Unit</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 // Apply the saved whole-result emphasis to the rendered result cell. Work only
@@ -24087,10 +24081,9 @@ function buildReportHtml(reportData) {
         .hemoglobin-method { font-size: 10px; color: #333; font-weight: normal; margin-top: 2px; }
         .hemoglobin-status { font-size: 12px; margin-left: 10px; }
         .hemoglobin-notes { font-size: 10px; line-height: 1.18; margin: 5px 5px 3px; }
-        .hemoglobin-range-table, .hemoglobin-interpretation-table { border-collapse: collapse; margin: 4px 0 12px; font-size: 10px; }
-        .hemoglobin-range-table th, .hemoglobin-range-table td, .hemoglobin-interpretation-table th, .hemoglobin-interpretation-table td { border: 1px solid #bbb; padding: 4px 5px; text-align: left; vertical-align: top; }
-        .hemoglobin-range-table th, .hemoglobin-interpretation-table th { font-weight: bold; background: #fafafa; }
-        .hemoglobin-interpretation-table { width: 100%; }
+        .hemoglobin-interpretation-table { width: 100%; border-collapse: collapse; margin: 4px 0 12px; font-size: 10px; }
+        .hemoglobin-interpretation-table th, .hemoglobin-interpretation-table td { border: 1px solid #bbb; padding: 4px 5px; text-align: left; vertical-align: top; }
+        .hemoglobin-interpretation-table th { font-weight: bold; background: #fafafa; }
         .hemoglobin-interpretation-table th:first-child, .hemoglobin-interpretation-table td:first-child { width: 14%; }
         .hemoglobin-report .report-footer { margin-top: 3px; padding-top: 3px; font-size: 10px; }
         .pt-table, .aptt-table, .dlc-table { margin-bottom: 5px; }

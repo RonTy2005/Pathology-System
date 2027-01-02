@@ -11,7 +11,7 @@ async function main() {
     if (req.url === '/common.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end(source); }
     if (req.url === '/api/visits/urine-result-suggestions/1') {
       res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify({ suggestions: { colour: ['Light straw', 'Yellow'], appearanceclarity: ['Clear'] } }));
+      return res.end(JSON.stringify({ suggestions: { colour: ['Light straw', 'Yellow'], appearanceclarity: ['Clear'], reaction: ['Acidic'] } }));
     }
     res.setHeader('Content-Type', 'text/html');
     res.end('<form data-result-form><div id="holder"><div data-parameter-row data-parameter-name="Colour"><input></div><div data-parameter-row data-parameter-name="Appearance / Clarity"><input></div></div></form><script src="/common.js"></script>');
@@ -46,6 +46,24 @@ async function main() {
       assert.equal(result.selected, 'Light straw');
       assert.deepEqual(result.other, ['Clear']);
       assert.equal(result.unchanged, '', 'suggestions must not fill an unselected result');
+      if (name === 'Stool RE') {
+        const chemistry = await win.webContents.executeJavaScript(`(async () => {
+          const test = ${JSON.stringify(test)};
+          const holder = document.querySelector('#holder');
+          holder.innerHTML = renderResultEntryFields(test, [], {});
+          attachUrineResultSuggestions(holder, test, true);
+          await new Promise(resolve => setTimeout(resolve, 400));
+          return [...holder.querySelectorAll('[data-parameter-row]')].slice(4, 8).map(row => {
+            const input = row.querySelector('input:not([type=checkbox])');
+            return [row.dataset.parameterName, input.value, [...(input.list?.options || [])].map(o => o.value),
+              !!row.querySelector('.urine-result-suggestions')];
+          });
+        })()`);
+        assert.deepEqual(chemistry, [
+          ['Reaction', '', ['Acidic', 'Alkaline'], false], ['OBT', '', ['Positive', 'Negative'], false],
+          ['Reducing Substance', '', [], false], ['pH', '', [], false],
+        ]);
+      }
       console.log(name + ' suggestions support separate fields and keyboard selection.');
     }
   } finally { win.destroy(); server.close(); app.quit(); }

@@ -1,9 +1,18 @@
+const stoolChemistry = [
+  { name: 'Reaction', options: ['Acidic', 'Alkaline'], sample: 'Acidic' },
+  { name: 'OBT', aliases: ['Occult Blood', 'Occult Blood Test', 'Fecal Occult Blood Result'], options: ['Positive', 'Negative'], sample: 'Negative' },
+  { name: 'Reducing Substance', aliases: ['Reducing Substances'], sample: 'Negative' },
+  { name: 'pH', aliases: ['Stool pH'], sample: '6.5' },
+];
+
 // Only these standalone tests are seeded here. Other stool tests keep their catalogue schemas.
 const profiles = [
   {
     specimen: 'Stool', code: 'STOOLRE',
+    chemistry: stoolChemistry,
     sections: {
       'Physical examination': ['Colour', 'Consistency', 'Mucus', 'Visible Blood'],
+      'Chemical Reaction': stoolChemistry.map(field => field.name),
       'Microscopical examination': ['RBC', 'Pus Cells', 'Epithelial Cells', 'Ova', 'Cysts', 'Parasites', 'Yeast', 'Others'],
     },
   },
@@ -102,6 +111,13 @@ function routineProfile(test) {
   }) || stoolProfiles.find(p => p.names.includes(name)) || smearProfiles.find(p => p.names.includes(name));
 }
 
+function chemicalField(profile, name) {
+  if (!profile?.chemistry) return;
+  const key = normalize(name);
+  return profile.chemistry.find(field => normalize(field.name) === key
+    || field.aliases?.some(alias => normalize(alias) === key));
+}
+
 function routineRows(profile, parameters) {
   if (profile === stoolObt) {
     const result = stoolObt.result(parameters) || { parameter_name: stoolObt.parameterName };
@@ -124,9 +140,14 @@ function routineRows(profile, parameters) {
   for (const [section, fields] of Object.entries(profile.sections)) {
     let heading = section;
     for (const field of fields) {
-      const row = parameters.find(p => normalize(p.parameter_name) === normalize(field));
+      const chemical = profile.chemistry?.find(item => item.name === field);
+      const row = parameters.find(p => normalize(p.parameter_name) === normalize(field))
+        || (chemical && parameters.find(p => chemicalField(profile, p.parameter_name) === chemical));
       if (!remaining.delete(row)) continue;
-      rows.push({ ...row, routineSection: heading });
+      const entry = { ...row, routineSection: heading };
+      if (chemical) entry.entryLabel = chemical.name;
+      if (chemical?.options) entry.entryOptions = chemical.options;
+      rows.push(entry);
       heading = '';
     }
   }
@@ -135,4 +156,33 @@ function routineRows(profile, parameters) {
   return rows;
 }
 
-module.exports = { profiles, routineProfile, routineRows, stoolObt };
+// Upgrade already-used tests in place. Saved results are keyed by the lab's field names.
+async function upgradeStoolChemistry({ all, run, transaction }) {
+  await transaction(async () => {
+    const tests = await all("SELECT id, name, code FROM tests WHERE trim(coalesce(report_body, '')) = ''");
+    for (const test of tests) {
+      const profile = routineProfile(test);
+      if (!profile?.chemistry) continue;
+      const parameters = await all('SELECT id, parameter_name, display_order FROM test_parameters WHERE test_id = ? ORDER BY display_order, id', [test.id]);
+      if (!parameters.length) {
+        // A used test without catalogue rows previously relied on the full fallback schema.
+        for (const name of Object.values(profile.sections).flat()) parameters.push({ parameter_name: name });
+      } else {
+        const existing = new Set(parameters.map(p => chemicalField(profile, p.parameter_name)));
+        for (const field of profile.chemistry) {
+          if (!existing.has(field)) parameters.push({ parameter_name: field.name });
+        }
+      }
+      for (const [index, row] of routineRows(profile, parameters).entries()) {
+        if (!row.id) {
+          await run("INSERT INTO test_parameters(test_id, parameter_name, unit, normal_range, display_order) VALUES (?, ?, '', '', ?)",
+            [test.id, row.parameter_name, index + 1]);
+        } else if (row.display_order !== index + 1) {
+          await run('UPDATE test_parameters SET display_order = ? WHERE id = ?', [index + 1, row.id]);
+        }
+      }
+    }
+  });
+}
+
+module.exports = { profiles, routineProfile, routineRows, stoolObt, chemicalField, upgradeStoolChemistry };

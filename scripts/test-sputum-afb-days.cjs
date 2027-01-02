@@ -31,7 +31,7 @@ test('the billed Sputum AFB variant controls entry, preview and finalized rows',
   try {
     await initializeDatabase();
     const user = await get("SELECT * FROM users WHERE role='superadmin' LIMIT 1");
-    user.permissions = ['manage_patients', 'manage_billing', 'manage_tests', 'enter_blood_results', 'finalize_reports', 'view_reports'];
+    user.permissions = ['manage_patients', 'backdate_registration', 'manage_billing', 'manage_tests', 'enter_blood_results', 'finalize_reports', 'view_reports'];
     const app = express();
     app.use(express.json(), (req, res, next) => { req.user = user; next(); });
     app.use('/visits', visitRouter);

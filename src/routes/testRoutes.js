@@ -15,12 +15,13 @@ const { prepareCulturePreviewTests } = require('../services/combinedUrineService
 const { getCellReportPreviewValue } = require("../services/cellReportService");
 const typhidot = require('../services/typhidot');
 const widal = require('../services/widal');
-const { stoolObt } = require('../services/routineExaminations');
+const { stoolObt, routineProfile, chemicalField } = require('../services/routineExaminations');
+const tcDcEsr = require('../services/tcDcEsr');
 const { getReportContent } = require("../services/reportContentService");
 const { isBillingOnlyTest, BILLING_ONLY_MESSAGE } = require('../../frontend/scripts/reportEligibility');
 const { searchCatalogue, hasCatalogueMatch, isSemenSearch, isUrinePregnancySearch, isAnaSearch, isAnfQualitativeTest,
   isSerumTriglycerides, isTriglycerideSearch, isSodiumPotassiumSearch, isSerumSodiumPotassium,
-  isBtCtSearch, isBtCtPanel } = require('../../frontend/scripts/catalogueSearch');
+  isBtCtSearch, isBtCtPanel, isTcDcEsrSearch } = require('../../frontend/scripts/catalogueSearch');
 const urinePregnancy = require('../services/urinePregnancy');
 const { sanitizeRichReportBody } = require("../utils/richReportBody");
 
@@ -132,6 +133,12 @@ function decodeReportDescriptionText(value) {
 }
 
 function sampleResultValue(test, parameter) {
+  if (tcDcEsr.matches(test)) {
+    const name = parameter.parameter_name ?? parameter.parameterName;
+    if (tcDcEsr.legacyNotes.has(name)) return '';
+    const field = tcDcEsr.fieldFor(name);
+    if (field) return field.sample;
+  }
   if (isBtCtPanel(test)) {
     const field = String(parameter.parameter_name || parameter.parameterName).toLowerCase().replace(/[^a-z]/g, '');
     if (field === 'bt' || field.includes('bleedingtime')) return '3';
@@ -144,6 +151,8 @@ function sampleResultValue(test, parameter) {
     return urinePregnancy.isResult(parameter) ? 'Negative' : '';
   }
   if (stoolObt.matches(test) && stoolObt.isResult(parameter)) return 'Negative';
+  const chemical = chemicalField(routineProfile(test), parameter.parameter_name ?? parameter.parameterName);
+  if (chemical && !String(test.report_body || test.reportBody || '').trim()) return chemical.sample;
   return typhidot.sampleValue(test, parameter) ?? getCellReportPreviewValue(test, parameter);
 }
 
@@ -942,6 +951,7 @@ testRouter.get("/", async (req, res, next) => {
              OR (? AND t.name LIKE '%triglyceride%')
              OR (? AND (t.name LIKE '%sodium%' OR t.name LIKE 'Na%'))
              OR (? AND (t.name LIKE '%b%t%c%t%'))
+             OR (? AND t.name LIKE '%t%c%d%c%e%s%r%')
              OR (? AND (t.name LIKE '%semen analysis%' OR t.name LIKE '%seminogram%' OR t.code LIKE 'SEMEN001'))
              OR (? AND (t.name LIKE '%preg%' OR t.name LIKE '%hcg%' OR t.name LIKE 'UPT'))
              OR (? AND (t.name LIKE '%anf%' OR t.name LIKE 'ANA%' OR t.name LIKE '%nuclear%' OR t.code LIKE 'ANFQUAL001'))
@@ -952,7 +962,8 @@ testRouter.get("/", async (req, res, next) => {
       [Number(req.query.resultEntry === '1' && (require('../services/mantoux').matches({ name: searchText })
         || urinePregnancy.isUrinePregnancyTest({ name: searchText }) || widal.matches({ name: searchText }))),
         searchText, query, query, query, searchText.toLowerCase(), Number(isTriglycerideSearch(searchText.toLowerCase())),
-        Number(isSodiumPotassiumSearch(searchText)), Number(isBtCtSearch(searchText)), Number(isSemenSearch(searchText)),
+        Number(isSodiumPotassiumSearch(searchText)), Number(isBtCtSearch(searchText)), Number(isTcDcEsrSearch(searchText)),
+        Number(isSemenSearch(searchText)),
         Number(isUrinePregnancySearch(searchText)), Number(isAnaSearch(searchText)), searchText.toLowerCase()]
     );
     let tests = searchText ? searchCatalogue(candidates, searchText) : candidates;

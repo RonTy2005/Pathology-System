@@ -162,8 +162,8 @@
             </div>
             <div class="inline-grid">
               <label class="field">
-                <span>Registration time</span>
-                <input id="registrationTime" type="datetime-local" required />
+                <span>Registration time <span id="automaticRegistrationTime">(set automatically on save)</span></span>
+                <input id="registrationTime" type="datetime-local" required disabled />
               </label>
             </div>
             <div class="section-title tight">
@@ -425,14 +425,14 @@
             </label>
           </div>
           <div id="editSelectedAssociate" class="selection-card empty" hidden>No associate selected</div>
+          </div>
 
           <label class="field">
             <span>Referring doctor</span>
-            <input id="editDoctorSearch" placeholder="Search doctor by name or phone" autocomplete="off" />
+            <input id="editDoctorSearch" placeholder="Search or enter a doctor name, or leave blank for Self" autocomplete="off" maxlength="120" />
             <div id="editDoctorResults" class="autocomplete"></div>
           </label>
           <div id="editSelectedDoctor" class="selection-card empty">No doctor selected</div>
-          </div>
 
           <div class="section-title tight" style="margin-top: 8px;">
             <h2>Current tests on this visit</h2>
@@ -441,6 +441,7 @@
           <div id="existingVisitTests" class="selected-tests">
             <div class="empty-state">Loading...</div>
           </div>
+          <p id="visitEditNotice" class="helper" role="status" hidden></p>
 
           <div class="field">
             <span>Add tests</span>
@@ -528,8 +529,8 @@
             <button class="secondary-btn" id="cancelPatientEdit" type="button">Cancel</button>
             <button class="danger-btn" id="deleteSelectedPatientBtn" type="button" hidden>Delete patient</button>
           </div>
-            <p id="patientEditMessage" class="message"></p>
           </form>
+          <p id="patientEditMessage" class="message" role="status"></p>
           </div>
         </div>
       </section>

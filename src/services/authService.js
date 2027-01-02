@@ -19,7 +19,10 @@ function normalizePermissions(role, rawPermissions) {
     }
 
     const permissions = new Set(parsed.filter((permission) => KNOWN_PERMISSIONS.has(permission)));
-    if (role === 'superadmin') permissions.add(PERMISSIONS.ASSIGN_COLLECTION_CASES);
+    if (role === 'superadmin') {
+      permissions.add(PERMISSIONS.ASSIGN_COLLECTION_CASES);
+      permissions.add(PERMISSIONS.BACKDATE_REGISTRATION);
+    }
     if (permissions.has(PERMISSIONS.DOWNLOAD_REPORTS) || permissions.has(PERMISSIONS.SHARE_WHATSAPP_PDF)) {
       permissions.add(PERMISSIONS.VIEW_REPORTS);
     }

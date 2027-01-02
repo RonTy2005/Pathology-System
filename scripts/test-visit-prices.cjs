@@ -120,6 +120,13 @@ test("individual bill prices persist across registration, editing, catalogue cha
     assert.equal((await getBillBundle(reduced.visit.id)).tests[1].price, 36.75);
     const later = await request(patientRouter, { ...patient, tests: [{ id: second.id, visitPrice: 9.99 }] });
     assert.equal((await getBillBundle(later.visit.id)).tests[0].price, 9.99);
+    const line = (await getBillBundle(later.visit.id)).tests[0];
+    const swap = { visitId: later.visit.id, removeVisitTestIds: [line.id], tests: [{id: first.id, visitPrice: 24.50}] };
+    await assert.rejects(request(patientRouter, { ...swap, removeVisitTestIds: [bill.tests[0].id] }, later.patient.id), { statusCode: 400 });
+    assert.deepEqual((await getBillBundle(later.visit.id)).tests.map(t => t.price), [9.99]);
+    await request(patientRouter, swap, later.patient.id);
+    assert.deepEqual((await getBillBundle(later.visit.id)).tests.map(t => [t.test_id,t.price]), [[first.id,24.50]]);
+    assert.deepEqual((await getBillBundle(visit.id)).tests.map(t => t.price), [125.35,50]);
   } finally {
     await connection.closeDatabase();
   }

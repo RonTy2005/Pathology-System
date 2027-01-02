@@ -381,6 +381,7 @@ async function createTables() {
   await ensureColumn("visits", "sample_source", "TEXT DEFAULT 'lab'");
   await ensureColumn("visits", "collection_fee", "REAL NOT NULL DEFAULT 0");
   await ensureColumn("visits", "collection_address", "TEXT");
+  await ensureColumn("visits", "draft_report_dates", "TEXT");
   await ensureColumn("visits", "patient_portal_token", "TEXT");
   await run("CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_patient_portal_token ON visits(patient_portal_token)");
   await run("CREATE INDEX IF NOT EXISTS idx_visits_patient_id ON visits(patient_id, id)");
@@ -14440,6 +14441,8 @@ async function initializeDatabase() {
       });
     }
   });
+  await applyOneTimeMigration('stool-re-chemical-reaction-v1', () =>
+    require('../services/routineExaminations').upgradeStoolChemistry({ all, run, transaction }));
   await applyOneTimeMigration('pus-culture-test-v1', async () => {
     const cultures = require('../../frontend/scripts/urineCulture');
     const tests = await all('SELECT name, code FROM tests');
@@ -14470,6 +14473,8 @@ async function initializeDatabase() {
   await applyOneTimeMigration('serum-na-k-panel-v1', () => addSerumElectrolytePanel('NAK'));
   await applyOneTimeMigration('standalone-triglycerides-v1', addStandaloneTriglycerides);
   await applyOneTimeMigration('bt-ct-panel-v1', addBtCtPanel);
+  await applyOneTimeMigration('tc-dc-esr-panel-v1', () =>
+    require('../services/tcDcEsr').upgrade({ all, get, run, transaction }));
   // Run after restoring lab settings. Explicit urine assays have their own catalogue entries.
   await applyOneTimeMigration('po4-serum-specimen-v1', async () => {
     const rows = await all("SELECT id, name, code FROM tests WHERE lower(trim(sample_type)) LIKE '%urine%'");

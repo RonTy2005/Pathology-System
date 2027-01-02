@@ -146,6 +146,7 @@ const ROLE_DEFAULTS = {
     "manage_patients",
     "manage_billing",
     "collect_due_payments",
+    "backdate_registration",
     "edit_patient_entries",
     "delete_patients",
     "view_reports",
@@ -165,7 +166,8 @@ const ROLE_DEFAULTS = {
 
 const PERMISSION_LABELS = [
   ["manage_patients", "Patient registration (New Patient workspace)"],
-  ["edit_patient_entries", "Edit patient entries (change registration date and time, add or remove tests, edit prices and collection charges)"],
+  ["backdate_registration", "Back date registration (change registration date and time)"],
+  ["edit_patient_entries", "Edit patient entries (add or remove tests, edit prices, collection charges and referring doctor)"],
   ["manage_billing", "Billing and bill access"],
   ["collect_due_payments", "Bill collection (collect outstanding due amounts)"],
   ["delete_patients", "Delete patients"],

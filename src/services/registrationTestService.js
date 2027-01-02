@@ -135,6 +135,37 @@ async function insertRegistrationTests(visitId, tests, userId, offset = 0) {
   }
 }
 
+// Add the replacements first, then remove the old bill lines in the same
+// transaction. A failed replacement must leave the original visit intact.
+async function removeVisitTests(visitId, lineIds, userId) {
+  if (!Array.isArray(lineIds) || lineIds.length > 100 || new Set(lineIds).size !== lineIds.length
+      || lineIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+    throw createValidationError("Select valid bill items to remove.");
+  }
+  if (!lineIds.length) return 0;
+  const { count } = await get("SELECT COUNT(*) AS count FROM visit_tests WHERE visit_id = ?", [visitId]);
+  if (count <= lineIds.length) throw createValidationError("Add a replacement test before removing the last test.");
+  for (const id of lineIds) {
+    const line = await get(
+      `SELECT vt.*, COALESCE(vt.custom_test_name, t.name) AS name,
+              EXISTS(SELECT 1 FROM results WHERE visit_test_id = vt.id)
+              OR EXISTS(SELECT 1 FROM imaging_text_reports WHERE visit_test_id = vt.id)
+              OR EXISTS(SELECT 1 FROM imaging_report_files WHERE visit_test_id = vt.id) AS has_results
+       FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id
+       WHERE vt.visit_id = ? AND vt.id = ?`, [visitId, id]);
+    if (!line) throw createValidationError("This test is no longer on the selected bill. Reopen the bill.");
+    if (line.has_results || line.result_entered_at || line.finalized_at || line.scan_done || ["completed", "reported"].includes(line.status)) {
+      const error = new Error(`${line.name} has saved results or a completed scan. Review it before removal.`);
+      error.statusCode = 409;
+      throw error;
+    }
+    await run("DELETE FROM visit_tests WHERE id = ? AND visit_id = ?", [id, visitId]);
+    await logAction({ userId, action: "visit_test_removed", entityType: "visit", entityId: visitId,
+      meta: { visitTestId: id, testId: line.test_id, name: line.name } });
+  }
+  return lineIds.length;
+}
+
 // Run inside the same transaction as the visit total update.
 async function updateVisitPrices(visitId, changes, userId) {
   const recorded = [];
@@ -204,6 +235,7 @@ async function updateVisitRegistrationTime(visit, value, userId) {
 }
 
 module.exports = {
+  removeVisitTests,
   updateVisitRegistrationTime,
   resolveVisitCollectionFee,
   parseCollectionFee,

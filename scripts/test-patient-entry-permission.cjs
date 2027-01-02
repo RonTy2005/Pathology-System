@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { PERMISSIONS, ROLES } = require('../src/config/constants');
 
-test('user managers can select the separate patient-entry permission for an admin or technician', () => {
+test('user managers can select registration dates and patient-entry editing independently', () => {
   const fs = require('node:fs');
   const vm = require('node:vm');
   const source = fs.readFileSync(require.resolve('../frontend/scripts/admin.js'), 'utf8');
@@ -12,9 +12,17 @@ test('user managers can select the separate patient-entry permission for an admi
   const context = { permissionGrid: { innerHTML: '' }, isAdminRole: () => true, hasPermission: () => true, document: { getElementById: () => null } };
   vm.runInNewContext(`${labels}\n${render}\nrenderPermissionGrid('admin', ['edit_patient_entries']);`, context);
   assert.match(context.permissionGrid.innerHTML, /data-permission="edit_patient_entries" checked/);
-  assert.match(context.permissionGrid.innerHTML, /Edit patient entries \(change registration date and time, add or remove tests, edit prices and collection charges\)/);
+  assert.match(context.permissionGrid.innerHTML, /Edit patient entries \(add or remove tests, edit prices, collection charges and referring doctor\)/);
+  assert.match(context.permissionGrid.innerHTML, /Back date registration \(change registration date and time\)/);
+  assert.doesNotMatch(context.permissionGrid.innerHTML, /data-permission="backdate_registration" checked/);
   assert.match(context.permissionGrid.innerHTML, /Patient registration \(New Patient workspace\)/);
+  vm.runInNewContext("renderPermissionGrid('blood_sample_technician', ['backdate_registration']);", context);
+  assert.match(context.permissionGrid.innerHTML, /data-permission="backdate_registration" checked/);
+  assert.doesNotMatch(context.permissionGrid.innerHTML, /data-permission="(?:edit_patient_entries|manage_patients)" checked/);
   const { normalizePermissions } = require('../src/services/authService');
+  assert.deepEqual(normalizePermissions('blood_sample_technician', ['backdate_registration']), ['backdate_registration']);
+  assert.ok(!normalizePermissions('blood_sample_technician').includes('backdate_registration'));
+  assert.ok(!normalizePermissions('receptionist').includes('backdate_registration'));
   assert.deepEqual(normalizePermissions('blood_sample_technician', ['manage_patients']), ['manage_patients']);
   assert.deepEqual(normalizePermissions('blood_sample_technician', ['edit_patient_entries']), ['edit_patient_entries']);
 });
@@ -30,6 +38,8 @@ test('separate patient-entry permission adds and removes tests without granting 
     await run('CREATE TABLE visits (id INTEGER PRIMARY KEY, subtotal REAL, collection_fee REAL, discount REAL, total REAL, amount_paid REAL, amount_due REAL, payment_status TEXT, status TEXT, payment_mode TEXT)');
     await run('CREATE TABLE visit_tests (id INTEGER PRIMARY KEY, visit_id INTEGER, test_id INTEGER, assigned_to INTEGER, status TEXT, is_outside INTEGER, custom_test_price REAL, custom_test_name TEXT, external_lab_name TEXT)');
     await run('CREATE TABLE results (id INTEGER PRIMARY KEY, visit_test_id INTEGER, value TEXT)');
+    await run('CREATE TABLE imaging_text_reports (visit_test_id INTEGER)');
+    await run('CREATE TABLE imaging_report_files (visit_test_id INTEGER)');
     await run('CREATE TABLE logs (id INTEGER PRIMARY KEY, user_id INTEGER, action TEXT, entity_type TEXT, entity_id TEXT, meta TEXT, created_at TEXT)');
     await run("INSERT INTO tests VALUES (1, 'Hb', 'HB', 'Biochemistry', 100, 1), (2, 'FBS & PPBS', 'FBS_PPBS', 'Biochemistry', 50, 1)");
     await run("INSERT INTO visits VALUES (1, 100, 20, 10, 110, 20, 90, 'partial', 'registered', 'cash')");
@@ -104,5 +114,35 @@ test('separate patient-entry permission adds and removes tests without granting 
     const cleared = (await add(editor, { collectionFee: 0 })).body.visit;
     assert.deepEqual([cleared.collection_fee, cleared.total, cleared.amount_paid, cleared.amount_due, cleared.status], [0, 0, 20, 0, 'reported']);
     assert.equal((await get("SELECT COUNT(*) AS n FROM logs WHERE action = 'visit_collection_fee_updated'")).n, 3);
+
+    await run('ALTER TABLE visits ADD COLUMN doctor_id INTEGER');
+    await run('CREATE TABLE doctors (id INTEGER PRIMARY KEY, name TEXT, active INTEGER, specialization TEXT, commission_percent REAL, created_at TEXT)');
+    await run("INSERT INTO doctors (id, name, active) VALUES (1, 'Doctor A', 1), (2, 'Inactive doctor', 0)");
+    assert.equal((await add(editor, { doctorId: 2 })).statusCode, 400);
+    assert.equal((await add(editor, { doctorId: 1 })).body.visit.doctor_id, 1);
+    assert.equal((await add(editor, { doctorId: null })).body.visit.doctor_id, null);
+    assert.equal((await add(editor, { referringDoctorName: 'Doctor A' })).body.visit.doctor_id, 1);
+    const otherLine = await get('SELECT id FROM visit_tests WHERE test_id = 2');
+    assert.equal((await add(editor, { removeVisitTestIds: [otherLine.id] })).body.removed, 1);
+    assert.equal((await add(editor, { removeVisitTestIds: [1] })).statusCode, 400, 'must replace the last test');
+    const swap = { tests: [{ id: 2, visitPrice: 15.75 }], removeVisitTestIds: [1], referringDoctorName: 'New doctor' };
+    assert.equal((await add(editor, { ...swap, removeVisitTestIds: [999] })).statusCode, 400);
+    assert.equal((await add(editor, { ...swap, tests: [{ id: 999 }] })).statusCode, 400);
+    await run("INSERT INTO results VALUES (8, 1, '123')");
+    assert.equal((await add(editor, swap)).statusCode, 409, 'reject replacement of a test with saved results');
+    assert.equal((await get('SELECT COUNT(*) AS n FROM visit_tests')).n, 1);
+    assert.equal((await get('SELECT test_id FROM visit_tests WHERE id=1')).test_id, 1);
+    assert.equal((await get('SELECT COUNT(*) AS n FROM doctors')).n, 2, 'failed replacement rolls back doctor creation');
+    await run('DELETE FROM results WHERE id=8');
+    await run('INSERT INTO imaging_text_reports VALUES (1)');
+    assert.equal((await add(editor, swap)).statusCode, 409, 'a draft imaging report stays linked to the test');
+    await run('DELETE FROM imaging_text_reports WHERE visit_test_id=1');
+    const replacement = await add(editor, swap);
+    assert.equal(replacement.statusCode, 200);
+    assert.deepEqual([replacement.body.removed, replacement.body.added], [1, 1]);
+    assert.deepEqual(await get('SELECT test_id, custom_test_price FROM visit_tests'), {test_id: 2, custom_test_price: 15.75});
+    assert.deepEqual(await get('SELECT subtotal, total, amount_paid, amount_due, doctor_id FROM visits WHERE id=1'),
+      {subtotal: 15.75, total: 5.75, amount_paid: 20, amount_due: 0, doctor_id: 3});
+    assert.equal((await get('SELECT price FROM tests WHERE id=2')).price, 50);
   } finally { await connection.closeDatabase(); }
 });

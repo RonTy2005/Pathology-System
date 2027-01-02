@@ -172,10 +172,7 @@ async function saveResultForm(form) {
     }),
   };
 
-  await API.request(`/api/visits/${visitId}/results`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  await saveResultsWithReportDates(form, visitId, payload);
   markCultureSaved(form, payload.parameters);
   markAdditionalReportDataSaved(form);
   form.querySelectorAll('[data-value-bold]').forEach(input => { input.dataset.savedValueBold = input.dataset.valueBold; });
@@ -210,7 +207,7 @@ async function loadVisit(visitId) {
 
   const catalogue = await loadResultEntryCatalogue(pathologyTests);
   if (request !== assignedVisitRequest) return;
-  renderReportDateControls(document.getElementById('assignedReportDates'), { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
+  renderReportDateControls(document.getElementById('assignedReportDates'), { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results'), data.visit);
 
   visitDetails.innerHTML = pathologyTests
     .map(
@@ -307,7 +304,7 @@ async function loadPatientVisit(visitId) {
 
   const catalogue = await loadResultEntryCatalogue(pathologyTests);
   if (request !== patientVisitRequest) return;
-  renderReportDateControls(document.getElementById('searchReportDates'), { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results') && hasPermission('finalize_reports'), data.visit);
+  renderReportDateControls(document.getElementById('searchReportDates'), { display_received_at: data.visit.report_display_received_at, display_reported_at: data.visit.report_display_reported_at }, hasPermission('enter_blood_results'), data.visit);
 
   patientVisitDetails.innerHTML = pathologyTests
     .map(

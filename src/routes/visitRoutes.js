@@ -2,7 +2,7 @@ const express = require("express");
 const PatientAge = require("../../frontend/scripts/patient-age");
 const { all, get, run, transaction } = require("../db/helpers");
 const { nextDailyPatientCode, nextDailySequenceId } = require("../db/sequences");
-const { allowAnyPermission, allowPermissions, allowRoles, hasPermission } = require("../middleware/auth");
+const { allowAnyPermission, allowPermissions, allowRoles, hasPermission, requireRegistrationTimeAccess } = require("../middleware/auth");
 const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES, VISIT_STATUS } = require("../config/constants");
 const { logAction } = require("../services/logService");
 const { buildReportHtml } = require("../utils/reportFormatter");
@@ -22,7 +22,7 @@ const { listImagingReportDoctors, parseImagingReportDoctors, resolveImagingRepor
 const { buildQrCodeDataUrl } = require("../utils/qrCode");
 const { applyCalculatedParameters, normalizeParameterName, isOutsideBoldLimits } = require("../utils/resultCalculations");
 const { expandBundleReportTests } = require("../services/testBundleService");
-const { resolveRegistrationTests, insertRegistrationTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee, updateVisitRegistrationTime } = require("../services/registrationTestService");
+const { resolveRegistrationTests, insertRegistrationTests, removeVisitTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee, updateVisitRegistrationTime } = require("../services/registrationTestService");
 const { parseDisplayDate } = require("../utils/displayDate");
 const { getAllowedModalities, getImagingDepartmentForStudy } = require("../services/testAssignmentService");
 const { MODALITIES } = require("../../frontend/scripts/diagnostic-modalities");
@@ -33,6 +33,19 @@ const visitRouter = express.Router();
 function reportDisplayDate(value, label) {
   if (value == null || value === '') return null;
   return parseDisplayDate(value, label);
+}
+
+// Only explicitly edited display dates belong to a draft. Omitting a field
+// preserves its current value, while clearing it restores the automatic date.
+function reportDateChanges(body) {
+  const dates = {};
+  if (body?.receivedAt !== undefined) dates.receivedAt = reportDisplayDate(body.receivedAt, 'received');
+  if (body?.reportedAt !== undefined) dates.reportedAt = reportDisplayDate(body.reportedAt, 'reported');
+  return dates;
+}
+
+function draftReportDates(visit) {
+  return visit.draft_report_dates ? JSON.parse(visit.draft_report_dates) : {};
 }
 
 function reportPaymentComplete(visit) {
@@ -825,6 +838,31 @@ async function resolveReportReferringDoctor(value) {
   return { ...requested, doctor, created: true };
 }
 
+async function updateVisitDoctor(visit, body, userId) {
+  if (body.doctorId === undefined && body.referringDoctorName === undefined) return false;
+  let doctorId = body.doctorId;
+  if (body.referringDoctorName !== undefined) {
+    if (doctorId !== undefined || typeof body.referringDoctorName !== "string") {
+      throw httpError("Choose a referring doctor or enter one name.", 400);
+    }
+    const { doctor, created } = await resolveReportReferringDoctor(body.referringDoctorName);
+    doctorId = doctor?.id ?? null;
+    if (created) {
+      await logAction({ userId, action: "doctor_create", entityType: "doctor", entityId: doctorId,
+        meta: { name: doctor.name, autoCreated: true } });
+    }
+  }
+  if (doctorId === (visit.doctor_id ?? null)) return false;
+  if (doctorId !== null && (!Number.isSafeInteger(doctorId)
+      || !await get("SELECT id FROM doctors WHERE id = ? AND active = 1", [doctorId]))) {
+    throw httpError("Select an active referring doctor.", 400);
+  }
+  await run("UPDATE visits SET doctor_id = ? WHERE id = ?", [doctorId, visit.id]);
+  await logAction({ userId, action: "visit_doctor_updated", entityType: "visit", entityId: visit.id,
+    meta: { previousDoctorId: visit.doctor_id ?? null, doctorId } });
+  return true;
+}
+
 async function getReportUserAction(reportId, userId) {
   let action = await get(
     `SELECT * FROM report_user_actions WHERE report_id = ? AND user_id = ?`,
@@ -931,6 +969,11 @@ async function getVisitDetails(visitId, user = null) {
   if (!visit) {
     return null;
   }
+
+  const draftDates = draftReportDates(visit);
+  if (draftDates.receivedAt !== undefined) visit.report_display_received_at = draftDates.receivedAt;
+  if (draftDates.reportedAt !== undefined) visit.report_display_reported_at = draftDates.reportedAt;
+  delete visit.draft_report_dates;
 
   let testQuery = `
     SELECT
@@ -1331,7 +1374,7 @@ visitRouter.get("/patient/:patientId", async (req, res, next) => {
        FROM visits v
        LEFT JOIN doctors d ON d.id = v.doctor_id
        WHERE v.patient_id = ?
-       ORDER BY v.created_at DESC`,
+       ORDER BY datetime(v.created_at) DESC, v.id DESC`,
       [req.params.patientId]
     );
 
@@ -1344,22 +1387,25 @@ visitRouter.get("/patient/:patientId", async (req, res, next) => {
 visitRouter.post(
   "/:id/tests",
   allowPermissions(PERMISSIONS.EDIT_PATIENT_ENTRIES),
+  requireRegistrationTimeAccess,
   async (req, res, next) => {
     try {
-      const { tests, testIds = [], priceChanges = [], collectionFee: requestedFee, registrationTime } = req.body || {};
+      const { tests, testIds = [], priceChanges = [], removeVisitTestIds = [], collectionFee: requestedFee, registrationTime } = req.body || {};
       const additions = tests ?? (Array.isArray(testIds) && testIds.map(id => ({ id })));
+      const editsDoctor = req.body.doctorId !== undefined || req.body.referringDoctorName !== undefined;
       if (!Array.isArray(additions) || !Array.isArray(priceChanges) || additions.length > 100
-          || (!additions.length && !priceChanges.length && requestedFee === undefined && registrationTime === undefined)
+          || (!additions.length && !priceChanges.length && !removeVisitTestIds?.length && requestedFee === undefined && registrationTime === undefined && !editsDoctor)
           || additions.some(t => !Number.isSafeInteger(Number(t?.id)) || Number(t.id) <= 0)) {
         return res.status(400).json({ message: 'Select valid tests to add or update.' });
       }
-      // Entry editors may correct registration time, tests, visit prices and the collection charge.
-      // Never pass through catalogue creation, payment or referral fields.
+      // Registration time requires a separate permission from tests, prices and collection charges.
+      // Keep payment, sample source and catalogue changes outside entry editing.
       const configs = additions.map(t => ({ id: Number(t.id), visitPrice: t.visitPrice }));
       const updated = await transaction(async () => {
         const visit = await get('SELECT * FROM visits WHERE id = ?', [req.params.id]);
         if (!visit) throw httpError('Visit not found', 404);
         const dateChanged = await updateVisitRegistrationTime(visit, registrationTime, req.user.id);
+        const doctorChanged = await updateVisitDoctor(visit, req.body, req.user.id);
         const { collectionFee, feeChanged } = await resolveVisitCollectionFee(visit, requestedFee, req.user.id);
         const repriced = await updateVisitPrices(visit.id, priceChanges, req.user.id);
         // A price or collection charge edit only needs the saved bill, even if a
@@ -1371,9 +1417,10 @@ visitRouter.post(
           if (toAdd.length) await insertRegistrationTests(visit.id, toAdd, req.user.id, existing.length);
         }
         const added = toAdd.length;
-        if (!added && !repriced && !feeChanged) {
-          const current = dateChanged ? await get('SELECT * FROM visits WHERE id = ?', [visit.id]) : visit;
-          return { visit: current, added, repriced, dateChanged };
+        const removed = await removeVisitTests(visit.id, removeVisitTestIds, req.user.id);
+        if (!added && !removed && !repriced && !feeChanged) {
+          const current = dateChanged || doctorChanged ? await get('SELECT * FROM visits WHERE id = ?', [visit.id]) : visit;
+          return { visit: current, added, repriced, dateChanged, doctorChanged };
         }
         const sum = await get('SELECT COALESCE(SUM(COALESCE(vt.custom_test_price, t.price)), 0) AS subtotal FROM visit_tests vt LEFT JOIN tests t ON t.id = vt.test_id WHERE vt.visit_id = ?', [visit.id]);
         const subtotal = billAmount(Number(sum.subtotal || 0));
@@ -1383,9 +1430,9 @@ visitRouter.post(
         const paymentStatus = due <= 0.005 ? 'paid' : paid > 0 ? 'partial' : 'due';
         await run('UPDATE visits SET subtotal = ?, collection_fee = ?, total = ?, amount_due = ?, payment_status = ?, status = CASE WHEN ? > 0 THEN ? ELSE status END WHERE id = ?', [subtotal, collectionFee, total, due, paymentStatus, added, VISIT_STATUS.IN_PROGRESS, visit.id]);
         if (added) await logAction({ userId: req.user.id, action: 'patient_tests_updated', entityType: 'visit', entityId: visit.id, meta: { addedTestCount: added, addedTestIds: toAdd.map(t => t.id) } });
-        return { visit: await get('SELECT * FROM visits WHERE id = ?', [visit.id]), added, repriced, feeChanged, dateChanged };
+        return { visit: await get('SELECT * FROM visits WHERE id = ?', [visit.id]), added, removed, repriced, feeChanged, dateChanged, doctorChanged };
       });
-      if (updated.added || updated.repriced || updated.feeChanged || updated.dateChanged) require('../services/cloudSyncNotifier').notifyCloudSync();
+      if (updated.added || updated.removed || updated.repriced || updated.feeChanged || updated.dateChanged || updated.doctorChanged) require('../services/cloudSyncNotifier').notifyCloudSync();
       res.json(updated);
     } catch (error) { next(error); }
   },
@@ -1805,6 +1852,7 @@ visitRouter.post(
   // deliberately separate so a registration-only technician cannot open the
   // wider billing workspace or print other patients' bills.
   allowPermissions(PERMISSIONS.MANAGE_PATIENTS),
+  requireRegistrationTimeAccess,
   async (req, res, next) => {
   try {
     const {
@@ -1987,6 +2035,7 @@ visitRouter.post(
   async (req, res, next) => {
   try {
     const { visitTestId, parameters = [], additionalReportRows } = req.body;
+    const dateChanges = reportDateChanges(req.body);
     const ordered = req.body.additionalReportBlocks === undefined ? null : normalizeAdditionBlocks(req.body.additionalReportBlocks);
     if (ordered?.error) return res.status(400).json({ message: ordered.error });
     const additionalReportText = ordered?.text ?? req.body.additionalReportText;
@@ -2125,6 +2174,11 @@ visitRouter.post(
     const saved = await transaction(async () => {
     report = await get("SELECT id, finalized FROM reports WHERE visit_id = ?", [req.params.id]);
     if (report?.finalized && !hasAccessControl(req.user, ACCESS_CONTROLS.MULTIPLE_REPORT_EDIT)) return false;
+    if (Object.keys(dateChanges).length) {
+      const visit = await get('SELECT draft_report_dates FROM visits WHERE id = ?', [req.params.id]);
+      await run('UPDATE visits SET draft_report_dates = ? WHERE id = ?',
+        [JSON.stringify({ ...draftReportDates(visit), ...dateChanges }), req.params.id]);
+    }
     if (singleResult) {
       // Replacing the single result must not erase notes saved by an older app.
       await run('DELETE FROM results WHERE visit_test_id = ? AND parameter_name IN (?, ?)',
@@ -2217,7 +2271,7 @@ visitRouter.post(
       action: "result_entered",
       entityType: "visit_test",
       entityId: visitTestId,
-      meta: { parameterCount: parameters.length },
+      meta: { parameterCount: parameters.length, ...dateChanges },
     });
 
     require('../services/cloudSyncNotifier').notifyCloudSync();
@@ -2254,10 +2308,7 @@ visitRouter.post(
     }
 
     const hasReferringDoctorInput = Object.prototype.hasOwnProperty.call(req.body || {}, "referringDoctorName");
-    const hasReceivedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'receivedAt');
-    const hasReportedAt = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportedAt');
-    const receivedAt = hasReceivedAt ? reportDisplayDate(req.body.receivedAt, 'received') : null;
-    const reportedAt = hasReportedAt ? reportDisplayDate(req.body.reportedAt, 'reported') : null;
+    const dateChanges = reportDateChanges(req.body);
     let resolvedReferringDoctor = null;
     let referringDoctorCreated = false;
     let linkedDoctorId = visit.doctor_id || null;
@@ -2265,6 +2316,10 @@ visitRouter.post(
     const finalized = await transaction(async () => {
       const existingReport = await get("SELECT id, finalized FROM reports WHERE visit_id = ?", [req.params.id]);
       if (existingReport?.finalized && !hasAccessControl(req.user, ACCESS_CONTROLS.MULTIPLE_REPORT_EDIT)) return false;
+      const currentVisit = await get("SELECT * FROM visits WHERE id = ?", [req.params.id]);
+      const { receivedAt, reportedAt } = { ...draftReportDates(currentVisit), ...dateChanges };
+      const hasReceivedAt = receivedAt !== undefined;
+      const hasReportedAt = reportedAt !== undefined;
       if (hasReferringDoctorInput) {
         resolvedReferringDoctor = await resolveReportReferringDoctor(req.body.referringDoctorName);
         if (resolvedReferringDoctor.provided) {
@@ -2294,6 +2349,9 @@ visitRouter.post(
         await run(`UPDATE reports SET display_received_at = CASE WHEN ? THEN ? ELSE display_received_at END,
                    display_reported_at = CASE WHEN ? THEN ? ELSE display_reported_at END WHERE visit_id = ?`,
           [hasReceivedAt ? 1 : 0, receivedAt, hasReportedAt ? 1 : 0, reportedAt, req.params.id]);
+      }
+      if (currentVisit.draft_report_dates) {
+        await run('UPDATE visits SET draft_report_dates = NULL WHERE id = ?', [req.params.id]);
       }
 
       await run(

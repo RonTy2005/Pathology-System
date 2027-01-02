@@ -66,6 +66,14 @@ function hasPermission(user, permission) {
   return Array.isArray(user.permissions) && user.permissions.includes(permission);
 }
 
+// A missing time uses the server clock on registration and preserves the saved time on edits.
+function requireRegistrationTimeAccess(req, res, next) {
+  if (req.body?.registrationTime !== undefined && !hasPermission(req.user, PERMISSIONS.BACKDATE_REGISTRATION)) {
+    return res.status(403).json({ message: "Back date registration permission is required to change the registration date or time." });
+  }
+  next();
+}
+
 function allowPermissions(...permissions) {
   return (req, res, next) => {
     const allowed = permissions.every((permission) => hasPermission(req.user, permission));
@@ -92,6 +100,7 @@ module.exports = {
   allowRoles,
   allowPermissions,
   allowAnyPermission,
+  requireRegistrationTimeAccess,
   hasPermission,
   PERMISSIONS,
 };

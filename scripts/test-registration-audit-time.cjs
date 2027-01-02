@@ -41,7 +41,7 @@ test('backdated registrations retain their billing date but log the actual actio
     ]) await run(sql);
     await run("INSERT INTO users VALUES (1, 'Test user', 'receptionist', 1, 'test')");
     await run("INSERT INTO tests VALUES (1, 'Test CBC', 'CBC', 'blood', 100, 1)");
-    const user = { id: 1, role: ROLES.RECEPTIONIST, permissions: [PERMISSIONS.MANAGE_PATIENTS] };
+    const user = { id: 1, role: ROLES.RECEPTIONIST, permissions: [PERMISSIONS.MANAGE_PATIENTS, PERMISSIONS.BACKDATE_REGISTRATION] };
     const entered = '2020-01-02T10:15:00.000Z';
     const before = Date.now();
     const patientRouter = require('../src/routes/patientRoutes').patientRouter;
@@ -65,16 +65,36 @@ test('backdated registrations retain their billing date but log the actual actio
     const original = visit.body.visit;
     const patientId = original.patient_id;
     await run("INSERT INTO visits (patient_id, bill_no, created_at) VALUES (?, 'SECOND-VISIT', ?)", [patientId, entered]);
-    const editor = { id: 2, role: ROLES.BLOOD_SAMPLE_TECHNICIAN, permissions: [PERMISSIONS.EDIT_PATIENT_ENTRIES] };
+    const editor = { id: 2, role: ROLES.BLOOD_SAMPLE_TECHNICIAN, permissions: [PERMISSIONS.EDIT_PATIENT_ENTRIES, PERMISSIONS.BACKDATE_REGISTRATION] };
     const editEntry = (body, actor = editor) => invoke(visitRouter, 'post', '/:id/tests', body, actor, { id: original.id });
     const editPatient = (body, actor = user) => invoke(patientRouter, 'patch', '/:id', body, actor, { id: patientId });
     const corrected = '2019-12-30T19:00:00.000Z';
     const correction = { visitId: original.id, registrationTime: corrected };
     const originalEvent = await get("SELECT * FROM logs WHERE action = 'visit_create'");
+    const staff = { ...editor, permissions: [PERMISSIONS.MANAGE_PATIENTS, PERMISSIONS.EDIT_PATIENT_ENTRIES, PERMISSIONS.MANAGE_BILLING],
+      accessControls: { edit_patient_details: true } };
+    const demographics = { name: 'Current patient', age: 30, gender: 'Female' };
+    const booking = { patient: { ...demographics, name: 'Current visit' }, tests: [{id:1}], paymentMode: 'cash' };
+    const counts = () => get('SELECT (SELECT COUNT(*) FROM patients) AS patients, (SELECT COUNT(*) FROM visits) AS visits, (SELECT COUNT(*) FROM logs) AS logs');
+    const initial = await counts();
+    for (const role of [ROLES.BLOOD_SAMPLE_TECHNICIAN, ROLES.RECEPTIONIST, ROLES.ADMIN]) {
+      const actor = { ...staff, role };
+      for (const response of [
+        await invoke(patientRouter, 'post', '/', { ...demographics, registrationTime: entered }, actor),
+        await invoke(visitRouter, 'post', '/', { ...booking, registrationTime: entered }, actor),
+        await editPatient(correction, actor),
+        await editEntry({ ...correction, collectionFee: 123 }, actor),
+      ]) {
+        assert.equal(response.statusCode, 403);
+        assert.match(response.body.message, /Back date registration/);
+      }
+    }
+    assert.deepEqual(await counts(), initial);
+    assert.deepEqual(await get('SELECT created_at, collection_fee FROM visits WHERE id = ?', [original.id]), {created_at: entered, collection_fee: 0});
     const detailsOnly = { ...editor, permissions: [], accessControls: { edit_patient_details: true } };
     assert.equal((await editEntry(correction, detailsOnly)).statusCode, 403);
     assert.equal((await editPatient(correction, detailsOnly)).statusCode, 403);
-    assert.equal((await editPatient(correction, { ...editor, permissions: [PERMISSIONS.MANAGE_PATIENTS] })).statusCode, 403);
+    assert.equal((await editPatient(correction, { ...editor, permissions: [PERMISSIONS.MANAGE_PATIENTS, PERMISSIONS.BACKDATE_REGISTRATION] })).statusCode, 403);
     assert.equal((await editPatient({ registrationTime: corrected })).statusCode, 400);
     await assert.rejects(editPatient({ ...correction, visitId: patientWithTests.body.visit.id }), { statusCode: 404 });
     for (const registrationTime of ['', null, 'bad', '2026-02-30T00:00:00Z']) {
@@ -106,10 +126,20 @@ test('backdated registrations retain their billing date but log the actual actio
     const oldBill = await get('SELECT * FROM visits WHERE id = ?', [original.id]);
     const restored = await editPatient({ ...correction, registrationTime: entered });
     assert.deepEqual(restored.body.visit, { ...oldBill, created_at: entered });
-    const combined = await editPatient({ ...correction, collectionFee: 25 }, { ...user, permissions: [PERMISSIONS.MANAGE_PATIENTS, PERMISSIONS.MANAGE_BILLING] });
+    const combined = await editPatient({ ...correction, collectionFee: 25 }, { ...user, permissions: [...user.permissions, PERMISSIONS.MANAGE_BILLING] });
     assert.equal(combined.body.visit.created_at, corrected);
     assert.equal(combined.body.visit.collection_fee, 25);
     assert.equal((await get("SELECT COUNT(*) AS count FROM logs WHERE action = 'visit_registration_updated'")).count, 3);
+
+    const start = Date.now() - 1000;
+    const automaticPatient = await invoke(patientRouter, 'post', '/', demographics, staff);
+    const automaticVisit = await invoke(visitRouter, 'post', '/', booking, staff);
+    assert.equal(automaticPatient.statusCode, 201);
+    assert.equal(automaticVisit.statusCode, 201);
+    for (const item of [automaticPatient.body.patient, automaticVisit.body.visit]) {
+      const time = Date.parse(item.created_at.replace(' ', 'T').replace(/Z?$/, 'Z'));
+      assert.ok(time >= start && time <= Date.now(), 'Use the server time when no date is supplied');
+    }
   } finally {
     notifier.notifyCloudSync = oldNotify;
     await connection.closeDatabase();

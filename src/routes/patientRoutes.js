@@ -2,10 +2,10 @@ const express = require("express");
 const PatientAge = require("../../frontend/scripts/patient-age");
 const { all, get, run, transaction } = require("../db/helpers");
 const { nextDailyPatientCode, nextDailySequenceId } = require("../db/sequences");
-const { allowPermissions, allowRoles, hasPermission } = require("../middleware/auth");
+const { allowPermissions, allowRoles, hasPermission, requireRegistrationTimeAccess } = require("../middleware/auth");
 const { logAction } = require("../services/logService");
 const { ACCESS_CONTROLS, PAYMENT_MODES, PERMISSIONS, ROLES, TECHNICIAN_ROLES } = require("../config/constants");
-const { resolveRegistrationTests, insertRegistrationTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee, updateVisitRegistrationTime } = require("../services/registrationTestService");
+const { resolveRegistrationTests, insertRegistrationTests, removeVisitTests, updateVisitPrices, billAmount, parseCollectionFee, resolveVisitCollectionFee, updateVisitRegistrationTime } = require("../services/registrationTestService");
 const { createPatientPortalToken } = require("../utils/patientPortal");
 
 const patientRouter = express.Router();
@@ -101,7 +101,7 @@ async function createRegistrationVisit({ patientId, tests: testConfigs, user, am
   );
 }
 
-patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIAN_ROLES), allowPermissions(PERMISSIONS.MANAGE_PATIENTS), async (req, res, next) => {
+patientRouter.post("/", allowRoles(ROLES.ADMIN, ROLES.RECEPTIONIST, ...TECHNICIAN_ROLES), allowPermissions(PERMISSIONS.MANAGE_PATIENTS), requireRegistrationTimeAccess, async (req, res, next) => {
   try {
     const name = String(req.body.name || "").trim();
     const age = PatientAge.parse(req.body.age);
@@ -190,9 +190,9 @@ patientRouter.get("/search", async (req, res, next) => {
         (SELECT GROUP_CONCAT(COALESCE(vt2.custom_test_name, t2.name), ', ')
          FROM visit_tests vt2
          LEFT JOIN tests t2 ON t2.id = vt2.test_id
-         WHERE vt2.visit_id = (SELECT id FROM visits WHERE patient_id = p.id ORDER BY created_at DESC LIMIT 1)
+         WHERE vt2.visit_id = (SELECT id FROM visits WHERE patient_id = p.id ORDER BY datetime(created_at) DESC, id DESC LIMIT 1)
         ) AS tests,
-        (SELECT status FROM visits WHERE patient_id = p.id ORDER BY created_at DESC LIMIT 1) AS latest_visit_status,
+        (SELECT status FROM visits WHERE patient_id = p.id ORDER BY datetime(created_at) DESC, id DESC LIMIT 1) AS latest_visit_status,
         MAX(COALESCE(v.created_at, p.created_at)) as latest_activity
       FROM patients p
       LEFT JOIN visits v ON v.patient_id = p.id
@@ -327,7 +327,7 @@ patientRouter.delete("/:id", allowPermissions(PERMISSIONS.DELETE_PATIENTS), asyn
   }
 });
 
-patientRouter.patch("/:id", async (req, res, next) => {
+patientRouter.patch("/:id", requireRegistrationTimeAccess, async (req, res, next) => {
   try {
     const canEditDetails = !!req.user.accessControls?.[ACCESS_CONTROLS.EDIT_PATIENT_DETAILS];
     const canManageVisits = hasPermission(req.user, PERMISSIONS.MANAGE_PATIENTS);
@@ -375,6 +375,15 @@ patientRouter.patch("/:id", async (req, res, next) => {
     const testConfigs = Array.isArray(req.body.tests) ? req.body.tests : (req.body.testIds || []).map(id => ({ id }));
 
     const priceChanges = req.body.priceChanges ?? [];
+    const removeVisitTestIds = req.body.removeVisitTestIds ?? [];
+    const editsDoctor = req.body.doctorId !== undefined;
+    if (!Array.isArray(removeVisitTestIds) || (removeVisitTestIds.length && !req.body.visitId)) {
+      return res.status(400).json({ message: "Select a bill before removing tests." });
+    }
+    if (removeVisitTestIds.length && !hasPermission(req.user, PERMISSIONS.EDIT_PATIENT_ENTRIES)
+        && ![ROLES.ADMIN, ROLES.SUPERADMIN, ROLES.RECEPTIONIST].includes(req.user.role)) {
+      return res.status(403).json({ message: "Permission denied to edit patient entries" });
+    }
     const editsCharges = priceChanges.length || req.body.collectionFee !== undefined;
     const editsDate = req.body.registrationTime !== undefined;
     const dateOnly = editsDate && Object.keys(req.body).every(field => field === "visitId" || field === "registrationTime");
@@ -391,7 +400,8 @@ patientRouter.patch("/:id", async (req, res, next) => {
         && !hasPermission(req.user, PERMISSIONS.EDIT_PATIENT_ENTRIES)) {
       return res.status(403).json({ message: "Billing or Edit patient entries permission is required to edit existing prices." });
     }
-    if (!canEditDetails && !testConfigs.length && !editsCharges && !dateOnly) {
+    if (!canEditDetails && !testConfigs.length && !editsCharges && !dateOnly && !removeVisitTestIds.length
+        && !(editsDoctor && req.body.visitId && !TECHNICIAN_ROLES.includes(req.user.role))) {
       return res.status(403).json({ message: "Patient editing is disabled for this user" });
     }
 
@@ -458,6 +468,7 @@ patientRouter.patch("/:id", async (req, res, next) => {
         ({ tests: toAdd } = await resolveRegistrationTests(testConfigs, existingTestIds));
         await insertRegistrationTests(latestVisit.id, toAdd, req.user.id, existingTestIds.length);
       }
+      await removeVisitTests(latestVisit.id, removeVisitTestIds, req.user.id);
 
       // Recalculate billing from all current tests on the visit
       const sum = await get(
@@ -523,7 +534,7 @@ patientRouter.patch("/:id", async (req, res, next) => {
       return { patient, visit };
     });
 
-    if (result.visit && (editsCharges || editsDate)) require('../services/cloudSyncNotifier').notifyCloudSync();
+    if (result.visit && (editsCharges || editsDate || editsDoctor || removeVisitTestIds.length || testConfigs.length)) require('../services/cloudSyncNotifier').notifyCloudSync();
     res.json(result);
   } catch (error) {
     next(error);

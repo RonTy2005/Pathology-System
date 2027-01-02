@@ -1662,6 +1662,19 @@ test('Hepatitis C RNA PCR (Quantitative) retains quantitative and logarithmic vi
   );
 });
 
+test('standalone Hb retains the result reference and interpretation without a separate gender table', () => {
+  const report = sampleReport({
+    name: 'Hb(Haemoglobin)', code: 'HBX3289', sample_type: 'Whole Blood',
+    parameters: [{ parameter_name: 'Hemoglobin (Hb)', value: '13.8', normal_range: 'Lab Hb range', unit: 'g/dL' }],
+  });
+  for (const preview of [true, false]) {
+    const html = buildReportHtml({ ...report, isPreview: preview, embeddedPreview: preview });
+    assert.match(html, /class="results-table hemoglobin-table"[\s\S]*?>13\.8<\/span>[\s\S]*?<td>Lab Hb range<\/td>/);
+    assert.doesNotMatch(html, /hemoglobin-range-table|<th>Gender<\/th>|<div class="report-note-heading">Comment :<\/div>/);
+    assert.match(html, /class="hemoglobin-interpretation-table"[\s\S]*?>Low Levels<[\s\S]*?>High Levels</);
+  }
+});
+
 test('standard CBC uses the requested sections and preserves selected and historical results', () => {
   const params = [
     { parameter_name: 'Hb(Haemoglobin)', value: '10.6', normal_range: 'Lab Hb range' },

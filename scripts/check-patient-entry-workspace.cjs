@@ -84,6 +84,7 @@ async function main() {
             if (document.activeElement.id !== 'savePatientEditBtn') throw Error('Enter should skip disabled discount');
           };
           try {
+            if (!document.getElementById('editPatientDate').disabled) throw Error('Visit date unlocked without permission');
             changePrice('#existingVisitTests', '68.25');
             changePrice('#editSelectedTests', '0');
             const fee = document.getElementById('editCollectionFee');
@@ -142,6 +143,8 @@ async function main() {
       })()`);
       assert.deepEqual(result, {url, method, body:{...expectedBody,registrationTime:new Date('2026-03-04T09:11').toISOString()}});
     };
+    user.permissions.push('backdate_registration');
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/reception.html?techDate=1#patient-management`);
     await checkVisitDate('/api/visits/2/tests', 'POST', {priceChanges:[]});
     user.permissions = [];
     user.accessControls = {edit_patient_details:true};
@@ -165,6 +168,9 @@ async function main() {
         input.value = value;
         input.dispatchEvent(new Event('input', {bubbles:true}));
       };
+      if (!el('registrationTime').disabled || press(el('patientGender'), 'Enter') !== 'sampleSource') {
+        throw Error('Registration time should be locked and skipped without permission');
+      }
       el('testSearch').value = 'FBS';
       await searchTests('FBS');
       document.querySelector('[data-test-id="2"]').click();
@@ -189,6 +195,7 @@ async function main() {
       const original = API.request;
       API.request = async (url, options) => {
         if (url === '/api/visits' && options?.method === 'POST') {
+          result.hasTime = 'registrationTime' in JSON.parse(options.body);
           result.age = JSON.parse(options.body).patient.age;
           result.tests = JSON.parse(options.body).tests;
           result.fee = JSON.parse(options.body).collectionFee;
@@ -212,6 +219,7 @@ async function main() {
     assert.equal(billing.due, 'Rs. 105.50');
     assert.deepEqual(billing.withFee, ['Rs. 130.75', 'Rs. 156.25', 'Rs. 151.25', 'Rs. 131.00']);
     assert.equal(billing.afterClearing, billing.due);
+    assert.equal(billing.hasTime, false);
     assert.equal(billing.age, '5 years 6 months');
     assert.equal(billing.fee, 25.50);
     assert.equal(billing.nextPatientFee, '');
@@ -269,7 +277,27 @@ async function main() {
       'Rs. 20.50', ['saved',1,11,0,20.50], ['print',1,0,20.50],
       'Rs. 0.00', ['saved',1,null,0,0], ['view',1,0,0], 'Rs. 120.00', ['saved',1,11,120,0]]);
     console.log('Existing bill saves prices and collection charges before preview and print, including clearing the fee alone.');
+    user.permissions.push('backdate_registration');
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/reception.html?backdate=1#new-visit`);
+    const enteredTime = await win.webContents.executeJavaScript(`(async () => {
+      const field = document.getElementById('registrationTime');
+      if (field.disabled || field.readOnly) throw Error('Registration time should be editable');
+      const original = API.request;
+      let submitted;
+      API.request = async (url, options) => {
+        if (url !== '/api/patients' || options?.method !== 'POST') return original(url, options);
+        submitted = JSON.parse(options.body);
+        return {patient:{patient_code:'TEST'}};
+      };
+      document.getElementById('patientName').value = 'Sample';
+      document.getElementById('patientAge').value = '32';
+      field.value = '2025-12-10T09:45';
+      document.getElementById('savePatientDetailsBtn').click();
+      return submitted.registrationTime;
+    })()`);
+    assert.equal(enteredTime, '2025-12-10T09:45');
     await win.loadURL(`http://127.0.0.1:${server.address().port}/reception.html?date=1#patient-management`);
+    assert.equal(await win.webContents.executeJavaScript("document.getElementById('registrationTime').disabled"), false);
     await checkVisitDate('/api/patients/1', 'PATCH', {visitId:2});
     console.log('Visit date changes work for both entry editors and reception. Details-only users cannot change them.');
 
@@ -333,19 +361,34 @@ async function main() {
         const test = { id: 11, test_id: 1, name: 'Sputum AFB (2 Days)', category:'Microbiology', status:'pending', results:[],
           sputum_dates: {'Day 1 date':'2025-12-31','Day 2 date':'2026-01-01'} };
         const parameters = ['Day 1 date','Day 1 result','Day 2 date','Day 2 result'].map(parameter_name => ({parameter_name}));
+        let submittedDates;
         API.request = async (url, options) => {
           if (url === '/api/visits/1') return { visit:{}, tests:[test] };
           if (url.startsWith('/api/tests?')) return { tests:[{id:1, name:test.name, parameters}] };
-          if (url.endsWith('/results')) test.results = JSON.parse(options.body).parameters;
+          if (url.endsWith('/results')) {
+            submittedDates = JSON.parse(options.body);
+            test.results = submittedDates.parameters;
+          }
           return {};
         };
         await load(1);
+        const dates = document.getElementById(tech ? 'searchReportDates' : 'resultsReportDates');
+        for (const input of ['[data-report-received]', '[data-report-reported]']) {
+          const field = dates.querySelector(input);
+          if (!field || field.disabled || field.readOnly) throw Error('Report date locked without backdating permission');
+        }
+        dates.querySelector('[data-report-received]').value = '2025-12-30T10:00';
+        dates.querySelector('[data-report-reported]').value = '2026-01-03T15:00';
         const fields = () => [...document.querySelectorAll('[data-result-form] [data-parameter-row] [data-value-bold]')];
         const initial = fields().map(input => [input.type,input.value]);
         fields()[1].value = 'First result';
         fields()[2].value = '2026-01-03';
         fields()[3].value = 'Second result';
         await save(fields()[0].closest('form'));
+        if (submittedDates.receivedAt !== new Date('2025-12-30T10:00').toISOString()
+            || submittedDates.reportedAt !== new Date('2026-01-03T15:00').toISOString()
+            || 'registrationTime' in submittedDates) throw Error('Report dates not saved independently');
+        if (Object.keys(getReportDisplayDateValues(dates)).length) throw Error('Saved report dates still marked as changed');
         await load(1);
         return {initial, reopened: fields().map(input => input.value)};
       })()`);

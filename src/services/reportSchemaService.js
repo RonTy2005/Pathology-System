@@ -4,6 +4,7 @@ const { WELL_WOMEN_FIELDS, isWellWomenProfileName } = require('./wellWomenProfil
 const { isBillingOnlyTest } = require('../../frontend/scripts/reportEligibility');
 const { sputumAfbDays, dailyFields } = require('../config/sputumAfb');
 const { routineProfile, stoolObt } = require('./routineExaminations');
+const tcDcEsr = require('./tcDcEsr');
 const urinePregnancy = require('./urinePregnancy');
 const { isAnfQualitativeTest, isSerumTriglycerides, isSerumSodiumPotassium, isBtCtPanel } = require('../../frontend/scripts/catalogueSearch');
 
@@ -335,21 +336,8 @@ function getFallbackReportParameters(test = {}) {
     ];
   }
 
-  if (["tcdcesr", "totalcountdifferentialcountesr", "tlcdlcesr"].includes(normalizedName)) {
-    return [
-      createParameter("Total Leukocyte Count (TLC / TC)", { unit: "cells/cumm", normalRange: "Age-specific laboratory reference interval" }),
-      createParameter("Neutrophils", { unit: "%", normalRange: "Laboratory-validated age-specific reference interval" }),
-      createParameter("Lymphocytes", { unit: "%", normalRange: "Laboratory-validated age-specific reference interval" }),
-      createParameter("Monocytes", { unit: "%", normalRange: "Laboratory-validated age-specific reference interval" }),
-      createParameter("Eosinophils", { unit: "%", normalRange: "Laboratory-validated age-specific reference interval" }),
-      createParameter("Basophils", { unit: "%", normalRange: "Laboratory-validated age-specific reference interval" }),
-      createParameter("Immature / Abnormal Cells, if seen"),
-      createParameter("Erythrocyte Sedimentation Rate (ESR)", { unit: "mm/hr", normalRange: "Laboratory-validated age- and sex-specific reference interval" }),
-      createParameter("ESR Method, if recorded"),
-      createParameter("Absolute Differential Counts, if reported"),
-      createParameter("Peripheral Smear Correlation, if performed"),
-      createParameter("Laboratory Interpretation / Comments"),
-    ];
+  if (tcDcEsr.matches(test)) {
+    return tcDcEsr.fields.map(field => createParameter(field.name, field));
   }
 
   if (["tcdcmp", "totalcountdifferentialcountmp", "tlcdlcmp", "totalcountdifferentialcountmalarialparasite"].includes(normalizedName)) {

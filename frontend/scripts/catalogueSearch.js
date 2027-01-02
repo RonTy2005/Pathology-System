@@ -8,6 +8,8 @@
   const serumPhosphorusNames = new Set(["phosphorus (serum)", "inorganic phosphorus (serum)"]);
 
   const compact = value => normalize(value).replace(/[^a-z0-9]/g, '');
+  const isTcDcEsrSearch = term => /^(?:tl?cdl?c|totalcountdifferentialcount)esr$/.test(compact(term).replace(/and/g, ''));
+  const isTcDcEsrPanel = test => !test?.is_bundle && isTcDcEsrSearch(test?.name);
   const btCtNames = ['BT & CT (Bleeding Time & Clotting Time)', 'Bleeding Time & Clotting Time (BT & CT)',
     'BT & CT', 'BT and CT', 'Bleeding Time & Clotting Time', 'Bleeding Time and Clotting Time',
     'Bleeding Time (BT) & Clotting Time (CT)', 'BT (Bleeding Time) & CT (Clotting Time)'];
@@ -99,6 +101,7 @@
     const triglycerideSearch = isTriglycerideSearch(term);
     const sodiumPotassiumSearch = isSodiumPotassiumSearch(term);
     const btCtSearch = isBtCtSearch(term);
+    const tcDcEsrSearch = isTcDcEsrSearch(term);
     for (const test of tests) {
       const name = normalize(test.name);
       const code = normalize(test.code);
@@ -111,6 +114,7 @@
       const exactMatch = name === term || code === term;
       if (standaloneHb || (semenAnalysis && code === "semen001") || (anaSearch && isAnfQualitativeTest(test))
         || (btCtSearch && isBtCtPanel(test))
+        || (tcDcEsrSearch && isTcDcEsrPanel(test))
         || (sodiumPotassiumSearch && isSerumSodiumPotassium(test)) || (urinePregnancy && exactMatch)) groups[0].push(test);
       else if (exactMatch || urinePregnancy || (triglycerideSearch && isSerumTriglycerides(test))) groups[1].push(test);
       else if (semenAnalysis || serumPhosphate
@@ -124,6 +128,7 @@
     const term = normalize(name).replace(/\s+/g, " ");
     return tests.some(test => normalize(test.name).replace(/\s+/g, " ") === term)
       || (isBtCtSearch(term) && tests.some(isBtCtPanel))
+      || (isTcDcEsrSearch(term) && tests.some(isTcDcEsrPanel))
       || (isSodiumPotassiumSearch(term) && tests.some(isSerumSodiumPotassium))
       || (isTriglycerideSearch(term) && tests.some(isSerumTriglycerides))
       || (isAnaSearch(term) && tests.some(isAnfQualitativeTest));
@@ -132,6 +137,7 @@
   const catalogue = { searchCatalogue, hasCatalogueMatch, catalogueDisplayName, isAnfQualitativeTest, isAnaSearch, isUrinePregnancyTest };
   if (typeof module !== "undefined" && module.exports) module.exports = {
     btCtNames, isBtCtSearch, isBtCtPanel,
+    isTcDcEsrSearch, isTcDcEsrPanel,
     sodiumPotassiumNames, isSodiumPotassiumSearch, isSerumSodiumPotassium,
     ...catalogue, isSemenSearch, isUrinePregnancySearch, triglycerideNames, isSerumTriglycerides, isTriglycerideSearch,
   };
