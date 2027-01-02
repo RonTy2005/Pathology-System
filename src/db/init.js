@@ -10740,14 +10740,16 @@ async function ensureUltrasoundCatalogueTests() {
   for (const study of studies) {
     const names = [study.name, ...study.aliases];
     const namePlaceholders = names.map(() => "LOWER(?)").join(", ");
+    // A previous launch may have expanded an older alias alongside the
+    // standard study. Never rename the alias over an existing catalogue name.
     const existing = await get(
       `SELECT id, name, code
        FROM tests
        WHERE LOWER(TRIM(COALESCE(name, ''))) IN (${namePlaceholders})
           OR LOWER(TRIM(COALESCE(code, ''))) = LOWER(?)
-       ORDER BY id ASC
+       ORDER BY (name = ?) DESC, id ASC
        LIMIT 1`,
-      [...names, study.code]
+      [...names, study.code, study.name]
     );
 
     if (existing) {

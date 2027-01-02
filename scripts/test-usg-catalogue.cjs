@@ -10,7 +10,7 @@ test("standard USG services are present once and are routed to the USG departmen
   try {
     await run(`CREATE TABLE tests (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT,
+      name TEXT UNIQUE,
       code TEXT UNIQUE,
       category TEXT,
       sample_type TEXT,
@@ -42,6 +42,15 @@ test("standard USG services are present once and are routed to the USG departmen
       active: 1,
     });
     assert.ok(studies.every((study) => study.category === "Radiology" && study.sample_type === "Imaging"));
+
+    // On a later startup, both an older alias and the standard name can exist.
+    await run("UPDATE tests SET name='USG Whole Abdomen' WHERE code='LEGACY-WA'");
+    await run("INSERT INTO tests (name, code, price) VALUES ('USG W/A (Whole Abdomen)', 'USG-WA', 1200)");
+    await ensureUltrasoundCatalogueTests();
+    assert.deepEqual(await all("SELECT name, code, price FROM tests WHERE code IN ('LEGACY-WA','USG-WA') ORDER BY id"), [
+      { name: 'USG Whole Abdomen', code: 'LEGACY-WA', price: 900 },
+      { name: 'USG W/A (Whole Abdomen)', code: 'USG-WA', price: 1200 },
+    ]);
   } finally {
     await connection.closeDatabase();
   }
